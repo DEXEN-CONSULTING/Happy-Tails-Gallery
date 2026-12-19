@@ -74,20 +74,30 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   });
 });
 
-document.querySelectorAll("select[data-autosubmit]").forEach((select) => {
-  select.addEventListener("change", () => select.form.submit());
-});
-
 const moveBar = document.querySelector("#move-many");
 if (moveBar) {
   const picks = [...document.querySelectorAll("[data-pick]")];
   const count = moveBar.querySelector("[data-pick-count]");
+  const target = moveBar.querySelector("select");
   const refresh = () => {
-    const chosen = picks.filter((pick) => pick.checked).length;
-    moveBar.hidden = chosen === 0;
-    count.textContent = `${chosen} selected`;
+    const chosen = picks.filter((pick) => pick.checked);
+    moveBar.hidden = chosen.length === 0;
+    const sources = [...new Set(chosen.map((pick) => pick.dataset.from))];
+    const who = chosen.length === 1 ? chosen[0].dataset.name : `${chosen.length} dogs`;
+    const from = sources.length === 1 ? sources[0] || "No section" : `${sources.length} sections`;
+    count.textContent = `Move ${who} from ${from} to`;
+    [...target.options].forEach((option) => {
+      if (option.hidden) return;
+      option.disabled = sources.length === 1 && option.value === sources[0];
+      if (option.disabled && option.selected) target.selectedIndex = 0;
+    });
   };
   picks.forEach((pick) => pick.addEventListener("change", refresh));
+  moveBar.querySelector("[data-pick-clear]").addEventListener("click", () => {
+    picks.forEach((pick) => { pick.checked = false; });
+    target.selectedIndex = 0;
+    refresh();
+  });
   document.querySelectorAll(".move-dog").forEach((dog) => {
     dog.addEventListener("dragstart", (event) => { event.dataTransfer.setData("text/plain", dog.dataset.dogId); });
   });

@@ -3,25 +3,16 @@
 {% macro dog_row(dog) %}
 <li class="move-dog" draggable="true" data-dog-id="{{ dog.id }}">
   <label class="move-pick">
-    <input type="checkbox" name="dog_ids" value="{{ dog.id }}" form="move-many" data-pick>
+    <input type="checkbox" name="dog_ids" value="{{ dog.id }}" form="move-many" data-pick data-name="{{ dog.name }}" data-from="{{ dog.section if dog.section in names else '' }}">
     {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
     <span class="move-name">{{ dog.name }}</span>
   </label>
-  <form method="post" action="/dogs/move" class="move-one">
-    <input type="hidden" name="dog_ids" value="{{ dog.id }}">
-    <label class="sr-only" for="move-{{ dog.id }}">Move {{ dog.name }} to</label>
-    <select id="move-{{ dog.id }}" name="section" data-autosubmit>
-      {% for name in names %}<option value="{{ name }}"{% if dog.section == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
-      <option value=""{% if dog.section not in names %} selected{% endif %}>No section</option>
-    </select>
-    <noscript><button class="button" type="submit">Move</button></noscript>
-  </form>
 </li>
 {% endmacro %}
 {% block content %}
 <a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>Sections</h1>
-<p class="muted">Choose where each dog stays. Pick a new section next to a dog to move it, or tick several dogs and move them together.</p>
+<p class="muted">Tap a dog to choose it, then pick where it goes. You can choose several dogs and move them together.</p>
 {% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}
 <section class="card">
   <form method="post" action="/sections" class="add-row">
@@ -59,11 +50,12 @@
   {% endif %}
 </div>
 <form method="post" action="/dogs/move" id="move-many" class="move-bar" hidden>
-  <span data-pick-count></span>
-  <label class="sr-only" for="move-many-section">Move selected dogs to</label>
-  <select id="move-many-section" name="section">
+  <p class="move-summary"><span data-pick-count></span> <button class="quiet" type="button" data-pick-clear>Cancel</button></p>
+  <label class="sr-only" for="move-many-section">New section</label>
+  <select id="move-many-section" name="section" required>
+    <option value="" disabled selected hidden>Choose a section</option>
     {% for name in names %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-    <option value="">No section</option>
+    <option value="" data-none>No section</option>
   </select>
   <button class="primary" type="submit">Move</button>
 </form>
