@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Upload photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/">‹ All dogs</a>
+<h1>Whose photos are these?</h1>
+<p class="muted">Tap the dog, then choose the photos from your phone.</p>
+<label class="search">
+  <span class="sr-only">Find a dog</span>
+  <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
+</label>
+<ul class="pick-list" data-section>
+  {% for dog in dogs %}
+  <li data-name="{{ dog.name|lower }}">
+    <a href="/dogs/{{ dog.id }}?add=1">
+      {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true">🐶</span>{% endif %}
+      <span>{{ dog.name }}<small>{{ dog.section or "No section yet" }}</small></span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

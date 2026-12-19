@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ dog.name }} · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/">‹ All dogs</a>
+<section class="profile">
+  {% if dog.cover %}<img class="avatar" src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="avatar no-photo" aria-hidden="true">🐶</span>{% endif %}
+  <div>
+    <h1>{{ dog.name }}</h1>
+    <p class="muted">{{ dog.section or "No section yet" }}{% if dog.size %} · {{ dog.size }}{% endif %}</p>
+  </div>
+</section>
+
+<section class="card send">
+  <h2>Send photos to {{ dog.owner_name or "the owner" }}</h2>
+  {% if share.whatsapp or share.email %}
+  <div class="actions">
+    {% if share.whatsapp %}<a class="button whatsapp" href="{{ share.whatsapp }}" target="_blank" rel="noopener">Send on WhatsApp</a>{% endif %}
+    {% if share.email %}<a class="button" href="{{ share.email }}">Send by email</a>{% endif %}
+  </div>
+  <p class="muted small-text">It opens a message with {{ dog.name }}'s photo link already written. Just tap Send.</p>
+  {% else %}
+  <p>Add the owner's WhatsApp number or email to send photos. <a class="link" href="/dogs/{{ dog.id }}/edit">Add it now</a></p>
+  {% endif %}
+  <button class="quiet copy" type="button" data-copy="{{ share.link }}">Copy photo link</button>
+</section>
+
+<section class="card">
+  <form class="upload" method="post" action="/dogs/{{ dog.id }}/photos" enctype="multipart/form-data" data-upload{% if request.query_params.get('add') %} data-open{% endif %}>
+    <label class="button primary block">📷 Add photos of {{ dog.name }}
+      <input type="file" name="files" accept="image/*" multiple hidden>
+    </label>
+    <p class="progress muted" hidden aria-live="polite"></p>
+    <noscript><button type="submit">Upload</button></noscript>
+  </form>
+  <h2>Photos <span class="muted">({{ dog.photos|length }})</span></h2>
+  {% include "_gallery.html" %}
+</section>
+
+<section class="card details">
+  <h2>Details</h2>
+  <dl>
+    <dt>Arrived</dt><dd>{{ dog.arrival.strftime("%b %-d, %Y") if dog.arrival else "Not set" }}</dd>
+    <dt>Leaves</dt><dd>{{ dog.departure.strftime("%b %-d, %Y") if dog.departure else "Not set" }}</dd>
+    <dt>Owner</dt><dd>{{ dog.owner_name or "Not set" }}</dd>
+    <dt>WhatsApp</dt><dd>{{ dog.owner_phone or "Not set" }}</dd>
+    <dt>Email</dt><dd>{{ dog.owner_email or "Not set" }}</dd>
+    <dt>Notes</dt><dd class="notes">{{ dog.notes or "None yet" }}</dd>
+  </dl>
+  <a class="button" href="/dogs/{{ dog.id }}/edit">Edit details</a>
+</section>
+{% endblock %}

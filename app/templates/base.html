@@ -1,28 +1,22 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <script>const root = document.documentElement; root.classList.add("js", "intro"); root.classList.toggle("view-film", localStorage.getItem("albumView") === "film")</script>
-  <title>{% block title %}Traveler Gallery{% endblock %}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+  <meta name="theme-color" content="#2f6b4f">
+  <title>{% block title %}Happy Tails{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v={{ asset_version }}">
 </head>
-<body class="{% block body_class %}{% endblock %}">
+<body>
   <header class="topbar">
-    <a class="brand" href="/">Traveler Gallery</a>
-    <nav class="topnav">
-      {% block nav %}{% endblock %}
-      {% if request.session.admin %}
-      <a href="/admin"{% if request.url.path.startswith("/admin") %} aria-current="page"{% endif %}>Panel</a>
-      <a href="/invites"{% if request.url.path == "/invites" %} aria-current="page"{% endif %}>Invitaciones</a>
-      <form method="post" action="/logout"><button class="link-button" type="submit">Salir</button></form>
-      {% endif %}
-    </nav>
+    <a class="brand" href="{% if request.session.admin %}/{% else %}#{% endif %}"><span class="paw" aria-hidden="true">🐾</span> Happy Tails</a>
+    {% if request.session.admin %}
+    <form method="post" action="/logout"><button class="quiet" type="submit">Sign out</button></form>
+    {% endif %}
   </header>
-  {% block content %}{% endblock %}
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
   <script src="{{ url_for('static', path='app.js') }}?v={{ asset_version }}" defer></script>
 </body>
 </html>

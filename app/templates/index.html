@@ -1,18 +1,30 @@
 {% extends "base.html" %}
-{% block body_class %}page-home{% endblock %}
-{% block nav %}{% if not request.session.admin %}<a href="/subir">Sube tu álbum</a>{% endif %}{% endblock %}
 {% block content %}
-<h1 class="backdrop-title">Traveler Gallery</h1>
-
-
-<main class="scatter">
-  {% for photo in tiles %}
-  <a class="scatter-item" href="/albums/{{ photo.album_id }}" style="--z: {{ photo.id * 13 % 5 }}">
-    <img src="{{ photo_url(photo.thumb_key) }}" width="{{ photo.width }}" height="{{ photo.height }}" alt="{{ photo.album.title }}" loading="lazy">
-  </a>
-  {% else %}
-  <p class="empty">Todavía no hay fotos.</p>
-  {% endfor %}
-</main>
-
+<div class="actions">
+  <a class="button primary" href="/upload">📷 Upload photos</a>
+  <a class="button" href="/dogs/new">＋ Add a dog</a>
+</div>
+<label class="search">
+  <span class="sr-only">Find a dog</span>
+  <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
+</label>
+<p class="muted count">{{ total }} dog{{ "" if total == 1 else "s" }} staying with us</p>
+{% for section, dogs in sections %}
+<section class="section" data-section>
+  <h2>{{ section }}</h2>
+  <ul class="dog-grid">
+    {% for dog in dogs %}
+    <li data-name="{{ dog.name|lower }}">
+      <a class="dog-card" href="/dogs/{{ dog.id }}">
+        {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo" aria-hidden="true">🐶</span>{% endif %}
+        <span class="dog-name">{{ dog.name }}</span>
+        <span class="dog-meta">{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}{% if dog.size %} · {{ dog.size }}{% endif %}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<section class="card"><p>No dogs yet. Tap <strong>Add a dog</strong> to start.</p></section>
+{% endfor %}
 {% endblock %}

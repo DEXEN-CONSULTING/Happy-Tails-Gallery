@@ -1,13 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Entrar · Traveler Gallery{% endblock %}
-{% block body_class %}page-login{% endblock %}
+{% block title %}Sign in · Happy Tails{% endblock %}
 {% block content %}
-<main class="login">
-  <h1 class="display">Entrar</h1>
-  <form method="post" action="/login" class="stack-form">
-    <input type="password" name="password" placeholder="Contraseña" required autofocus>
-    {% if error %}<p class="error">Contraseña incorrecta.</p>{% endif %}
-    <button class="button solid" type="submit">Entrar</button>
+<section class="card narrow">
+  <h1>Welcome</h1>
+  <p class="muted">Sign in to see the dogs and their photos.</p>
+  <form method="post" action="/login" class="stack">
+    <label>Password
+      <input type="password" name="password" autocomplete="current-password" required autofocus>
+    </label>
+    {% if error %}<p class="error">That password didn't work. Please try again.</p>{% endif %}
+    <button class="primary" type="submit">Sign in</button>
   </form>
-</main>
+</section>
 {% endblock %}

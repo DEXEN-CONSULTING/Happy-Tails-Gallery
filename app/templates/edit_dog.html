@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ dog.name }} · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/dogs/{{ dog.id }}">‹ {{ dog.name }}</a>
+<section class="card">
+  <h1>{{ dog.name }}'s details</h1>
+  <form method="post" action="/dogs/{{ dog.id }}" class="stack">
+    <label>Name
+      <input name="name" value="{{ dog.name }}" required>
+    </label>
+    <label>Section
+      <input name="section" value="{{ dog.section }}" list="sections" autocomplete="off">
+    </label>
+    <datalist id="sections">{% for section in sections %}<option value="{{ section }}">{% endfor %}</datalist>
+    <fieldset class="choices">
+      <legend>Size</legend>
+      {% for size in sizes %}<label class="choice"><input type="radio" name="size" value="{{ size }}"{% if dog.size == size %} checked{% endif %}> {{ size }}</label>{% endfor %}
+    </fieldset>
+    <div class="two">
+      <label>Arrived
+        <input type="date" name="arrival" value="{{ dog.arrival or '' }}">
+      </label>
+      <label>Leaves
+        <input type="date" name="departure" value="{{ dog.departure or '' }}">
+      </label>
+    </div>
+    <h2>Owner</h2>
+    <label>Name
+      <input name="owner_name" value="{{ dog.owner_name }}" autocomplete="off">
+    </label>
+    <label>WhatsApp number
+      <input type="tel" name="owner_phone" value="{{ dog.owner_phone }}" placeholder="+1 416 555 0100" autocomplete="off">
+    </label>
+    <label>Email
+      <input type="email" name="owner_email" value="{{ dog.owner_email }}" autocomplete="off">
+    </label>
+    <label>Notes
+      <textarea name="notes" rows="4" placeholder="Special needs, food, who they get along with">{{ dog.notes }}</textarea>
+    </label>
+    <button class="primary" type="submit">Save</button>
+  </form>
+</section>
+<form method="post" action="/dogs/{{ dog.id }}/delete" class="danger-zone" data-confirm="Remove {{ dog.name }} and all their photos? This can't be undone.">
+  <button class="danger" type="submit">Remove {{ dog.name }}</button>
+</form>
+{% endblock %}

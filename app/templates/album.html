@@ -1,8 +1,0 @@
-{% extends "base.html" %}
-{% block title %}{{ album.title }} · Traveler Gallery{% endblock %}
-{% block body_class %}page-album{% endblock %}
-{% block nav %}<a href="/">Álbumes</a>{% if not request.session.admin %}<a href="/subir">Sube tu álbum</a>{% endif %}{% endblock %}
-{% block content %}
-{% set download_base = "/photos/" %}
-{% include "_stack.html" %}
-{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ dog.name }} at Happy Tails{% endblock %}
+{% block content %}
+<section class="owner-hero">
+  {% if dog.cover %}<img class="avatar big" src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% endif %}
+  <h1>{{ dog.name }} at Happy Tails</h1>
+  <p class="muted">The latest photos from the farm. Tap a photo to see it big or download it.</p>
+</section>
+{% include "_gallery.html" %}
+{% endblock %}

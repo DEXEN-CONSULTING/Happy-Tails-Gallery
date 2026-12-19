@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Add a dog · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/">‹ All dogs</a>
+<section class="card">
+  <h1>Add a dog</h1>
+  <p class="muted">A name is enough. You can fill in the rest later.</p>
+  <form method="post" action="/dogs" enctype="multipart/form-data" class="stack">
+    <label>Name
+      <input name="name" required autofocus autocomplete="off">
+    </label>
+    <label>Photo <span class="muted">(optional)</span>
+      <input type="file" name="photo" accept="image/*">
+    </label>
+    <label>Section <span class="muted">(optional)</span>
+      <input name="section" list="sections" autocomplete="off">
+    </label>
+    <datalist id="sections">{% for section in sections %}<option value="{{ section }}">{% endfor %}</datalist>
+    <fieldset class="choices">
+      <legend>Size <span class="muted">(optional)</span></legend>
+      {% for size in sizes %}<label class="choice"><input type="radio" name="size" value="{{ size }}"> {{ size }}</label>{% endfor %}
+    </fieldset>
+    <button class="primary" type="submit">Save dog</button>
+  </form>
+</section>
+{% endblock %}
