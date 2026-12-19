@@ -14,6 +14,14 @@ class Base(DeclarativeBase):
     pass
 
 
+class Section(Base):
+    __tablename__ = "sections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    position: Mapped[int] = mapped_column(default=0)
+
+
 class Dog(Base):
     __tablename__ = "dogs"
 
@@ -31,7 +39,7 @@ class Dog(Base):
     cover_photo_id: Mapped[int | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", order_by="Photo.id.desc()")
+    photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
 
     @property
     def cover(self):
@@ -51,6 +59,11 @@ class Photo(Base):
     width: Mapped[int]
     height: Mapped[int]
     size_bytes: Mapped[int]
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     dog: Mapped[Dog] = relationship(back_populates="photos")
+
+    @property
+    def when(self):
+        return self.taken_at or self.created_at

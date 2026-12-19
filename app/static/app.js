@@ -43,6 +43,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const photos = [...document.querySelectorAll(".photo")];
   const image = viewer.querySelector("img");
   const download = viewer.querySelector("[data-download-link]");
+  const age = viewer.querySelector("[data-age-label]");
   const cover = viewer.querySelector("[data-cover-form]");
   const remove = viewer.querySelector("[data-delete-form]");
   let current = 0;
@@ -51,6 +52,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     const photo = photos[current].dataset;
     image.src = photo.full;
     download.href = photo.download;
+    age.textContent = photo.age;
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
   };
@@ -70,3 +72,35 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (Math.abs(distance) > 50) show(current + (distance < 0 ? 1 : -1));
   });
 });
+
+document.querySelectorAll("select[data-autosubmit]").forEach((select) => {
+  select.addEventListener("change", () => select.form.submit());
+});
+
+const moveBar = document.querySelector("#move-many");
+if (moveBar) {
+  const picks = [...document.querySelectorAll("[data-pick]")];
+  const count = moveBar.querySelector("[data-pick-count]");
+  const refresh = () => {
+    const chosen = picks.filter((pick) => pick.checked).length;
+    moveBar.hidden = chosen === 0;
+    count.textContent = `${chosen} selected`;
+  };
+  picks.forEach((pick) => pick.addEventListener("change", refresh));
+  document.querySelectorAll(".move-dog").forEach((dog) => {
+    dog.addEventListener("dragstart", (event) => { event.dataTransfer.setData("text/plain", dog.dataset.dogId); });
+  });
+  document.querySelectorAll(".drop-zone").forEach((zone) => {
+    zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("drop-over"); });
+    zone.addEventListener("dragleave", () => zone.classList.remove("drop-over"));
+    zone.addEventListener("drop", async (event) => {
+      event.preventDefault();
+      zone.classList.remove("drop-over");
+      const body = new FormData();
+      body.append("dog_ids", event.dataTransfer.getData("text/plain"));
+      body.append("section", zone.dataset.sectionName);
+      await fetch("/dogs/move", { method: "POST", body });
+      location.reload();
+    });
+  });
+}

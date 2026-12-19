@@ -3,11 +3,11 @@ import io
 import os
 import re
 import secrets
-from datetime import date
-from itertools import groupby
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
@@ -15,12 +15,12 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import select
+from sqlalchemy import func, inspect, select, text, update
 from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Base, Dog, Photo, SessionLocal, engine
+from app.db import Base, Dog, Photo, Section, SessionLocal, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -28,9 +28,21 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
 VARIANT_SIZES = {"web": 2048, "thumb": 720}
 SIZES = ["Small", "Medium", "Large"]
+LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 ASSET_VERSION = hashlib.sha1(b"".join(path.read_bytes() for path in sorted(STATIC_DIR.iterdir()))).hexdigest()[:10]
 
 Base.metadata.create_all(engine)
+with engine.begin() as connection:
+    if "taken_at" not in {column["name"] for column in inspect(connection).get_columns("dog_photos")}:
+        connection.execute(text("ALTER TABLE dog_photos ADD COLUMN taken_at TIMESTAMP WITH TIME ZONE"))
+with SessionLocal() as db:
+    known = set(db.scalars(select(Section.name)))
+    position = db.scalar(select(func.max(Section.position))) or 0
+    for name in db.scalars(select(Dog.section).where(Dog.section != "").distinct().order_by(Dog.section)):
+        if name not in known:
+            position += 1
+            db.add(Section(name=name, position=position))
+    db.commit()
 
 app = FastAPI(title="Happy Tails")
 app.add_middleware(
@@ -45,6 +57,16 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals["photo_url"] = storage.url
 templates.env.globals["asset_version"] = ASSET_VERSION
+
+
+def photo_age(moment: datetime):
+    local = moment.astimezone(LOCAL_TZ)
+    days = (datetime.now(LOCAL_TZ).date() - local.date()).days
+    relative = "Today" if days <= 0 else "Yesterday" if days == 1 else f"{days} days ago" if days < 30 else local.strftime("%b %-d, %Y")
+    return relative if days >= 30 else f"{relative} · {local.strftime('%b %-d')}"
+
+
+templates.env.filters["age"] = photo_age
 
 
 @app.middleware("http")
@@ -79,8 +101,28 @@ def get_photo(photo_id: int, db: Session):
     return photo
 
 
+def section_names(db: Session):
+    return list(db.scalars(select(Section.name).order_by(Section.position, Section.id)))
+
+
+def get_section(section_id: int, db: Session):
+    section = db.get(Section, section_id)
+    if not section:
+        raise HTTPException(status_code=404)
+    return section
+
+
+def taken_at(image: Image.Image):
+    value = image.getexif().get_ifd(0x8769).get(0x9003) or image.getexif().get(0x0132)
+    try:
+        return datetime.strptime(str(value).strip(), "%Y:%m:%d %H:%M:%S").replace(tzinfo=LOCAL_TZ) if value else None
+    except ValueError:
+        return None
+
+
 def render_variants(data: bytes):
-    image = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+    original = Image.open(io.BytesIO(data))
+    image = ImageOps.exif_transpose(original)
     rgb = image.convert("RGB")
     variants = {}
     for name, size in VARIANT_SIZES.items():
@@ -89,12 +131,12 @@ def render_variants(data: bytes):
         buffer = io.BytesIO()
         resized.save(buffer, "JPEG", quality=85, optimize=True, progressive=True)
         variants[name] = buffer.getvalue()
-    return image.width, image.height, variants
+    return image.width, image.height, variants, taken_at(original)
 
 
 def add_photo(dog: Dog, data: bytes, filename: str, content_type: str, db: Session):
     try:
-        width, height, variants = render_variants(data)
+        width, height, variants, taken = render_variants(data)
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
         raise HTTPException(status_code=400, detail=f"{filename} is not a photo we can read")
     stem = uuid4().hex
@@ -109,6 +151,7 @@ def add_photo(dog: Dog, data: bytes, filename: str, content_type: str, db: Sessi
         width=width,
         height=height,
         size_bytes=len(data),
+        taken_at=taken,
     )
     storage.put(photo.original_key, data, content_type)
     storage.put(photo.web_key, variants["web"], "image/jpeg")
@@ -163,8 +206,11 @@ def logout(request: Request):
 
 @app.get("/", dependencies=[Depends(require_admin)])
 def index(request: Request, db: Session = Depends(get_db)):
-    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.section, Dog.name)).all()
-    sections = [(section or "No section yet", list(group)) for section, group in groupby(dogs, key=lambda dog: dog.section)]
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
+    names = section_names(db)
+    sections = [(name, [dog for dog in dogs if dog.section == name]) for name in names]
+    sections.append(("No section yet", [dog for dog in dogs if dog.section not in names]))
+    sections = [(name, group) for name, group in sections if group]
     return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs)})
 
 
@@ -174,15 +220,78 @@ def upload_picker(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "upload.html", {"dogs": dogs})
 
 
+@app.get("/sections", dependencies=[Depends(require_admin)])
+def sections_page(request: Request, error: str = "", db: Session = Depends(get_db)):
+    sections = db.scalars(select(Section).order_by(Section.position, Section.id)).all()
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
+    names = [section.name for section in sections]
+    groups = {name: [dog for dog in dogs if dog.section == name] for name in names}
+    unsorted = [dog for dog in dogs if dog.section not in names]
+    return templates.TemplateResponse(request, "sections.html", {"sections": sections, "groups": groups, "unsorted": unsorted, "names": names, "error": error})
+
+
+@app.post("/dogs/move", dependencies=[Depends(require_admin)])
+def move_dogs(dog_ids: list[int] = Form([]), section: str = Form(""), db: Session = Depends(get_db)):
+    if dog_ids:
+        db.execute(update(Dog).where(Dog.id.in_(dog_ids)).values(section=section if section in section_names(db) else ""))
+        db.commit()
+    return RedirectResponse("/sections", status_code=303)
+
+
+@app.post("/sections", dependencies=[Depends(require_admin)])
+def create_section(name: str = Form(...), db: Session = Depends(get_db)):
+    name = name.strip()[:80]
+    if not name or name in section_names(db):
+        return RedirectResponse("/sections?error=exists" if name else "/sections", status_code=303)
+    db.add(Section(name=name, position=(db.scalar(select(func.max(Section.position))) or 0) + 1))
+    db.commit()
+    return RedirectResponse("/sections", status_code=303)
+
+
+@app.post("/sections/{section_id}", dependencies=[Depends(require_admin)])
+def rename_section(section_id: int, name: str = Form(...), db: Session = Depends(get_db)):
+    section = get_section(section_id, db)
+    name = name.strip()[:80]
+    if not name or name == section.name:
+        return RedirectResponse("/sections", status_code=303)
+    if name in section_names(db):
+        return RedirectResponse("/sections?error=exists", status_code=303)
+    db.execute(update(Dog).where(Dog.section == section.name).values(section=name))
+    section.name = name
+    db.commit()
+    return RedirectResponse("/sections", status_code=303)
+
+
+@app.post("/sections/{section_id}/move", dependencies=[Depends(require_admin)])
+def move_section(section_id: int, direction: str = Form(...), db: Session = Depends(get_db)):
+    sections = list(db.scalars(select(Section).order_by(Section.position, Section.id)))
+    index = sections.index(get_section(section_id, db))
+    target = index - 1 if direction == "up" else index + 1
+    if 0 <= target < len(sections):
+        sections[index], sections[target] = sections[target], sections[index]
+        for position, section in enumerate(sections):
+            section.position = position
+        db.commit()
+    return RedirectResponse("/sections", status_code=303)
+
+
+@app.post("/sections/{section_id}/delete", dependencies=[Depends(require_admin)])
+def delete_section(section_id: int, db: Session = Depends(get_db)):
+    section = get_section(section_id, db)
+    db.execute(update(Dog).where(Dog.section == section.name).values(section=""))
+    db.delete(section)
+    db.commit()
+    return RedirectResponse("/sections", status_code=303)
+
+
 @app.get("/dogs/new", dependencies=[Depends(require_admin)])
 def new_dog(request: Request, db: Session = Depends(get_db)):
-    sections = db.scalars(select(Dog.section).where(Dog.section != "").distinct().order_by(Dog.section)).all()
-    return templates.TemplateResponse(request, "new_dog.html", {"sections": sections, "sizes": SIZES})
+    return templates.TemplateResponse(request, "new_dog.html", {"sections": section_names(db), "sizes": SIZES})
 
 
 @app.post("/dogs", dependencies=[Depends(require_admin)])
 def create_dog(name: str = Form(...), section: str = Form(""), size: str = Form(""), photo: UploadFile | None = None, db: Session = Depends(get_db)):
-    dog = Dog(name=name.strip()[:120], section=section.strip()[:80], size=size if size in SIZES else "", share_token=secrets.token_urlsafe(16), arrival=date.today())
+    dog = Dog(name=name.strip()[:120], section=section if section in section_names(db) else "", size=size if size in SIZES else "", share_token=secrets.token_urlsafe(16), arrival=date.today())
     db.add(dog)
     db.commit()
     if photo and photo.filename:
@@ -198,8 +307,7 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
 
 @app.get("/dogs/{dog_id}/edit", dependencies=[Depends(require_admin)])
 def edit_dog(request: Request, dog_id: int, db: Session = Depends(get_db)):
-    sections = db.scalars(select(Dog.section).where(Dog.section != "").distinct().order_by(Dog.section)).all()
-    return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": sections, "sizes": SIZES})
+    return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": section_names(db), "sizes": SIZES})
 
 
 @app.post("/dogs/{dog_id}", dependencies=[Depends(require_admin)])
@@ -218,7 +326,7 @@ def update_dog(
 ):
     dog = get_dog(dog_id, db)
     dog.name = name.strip()[:120] or dog.name
-    dog.section = section.strip()[:80]
+    dog.section = section if section in section_names(db) else ""
     dog.size = size if size in SIZES else ""
     dog.arrival = parse_date(arrival)
     dog.departure = parse_date(departure)

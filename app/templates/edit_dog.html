@@ -9,9 +9,12 @@
       <input name="name" value="{{ dog.name }}" required>
     </label>
     <label>Section
-      <input name="section" value="{{ dog.section }}" list="sections" autocomplete="off">
+      <select name="section">
+        <option value="">No section yet</option>
+        {% for section in sections %}<option value="{{ section }}"{% if dog.section == section %} selected{% endif %}>{{ section }}</option>{% endfor %}
+      </select>
     </label>
-    <datalist id="sections">{% for section in sections %}<option value="{{ section }}">{% endfor %}</datalist>
+    <a class="link small-text" href="/sections">Manage sections</a>
     <fieldset class="choices">
       <legend>Size</legend>
       {% for size in sizes %}<label class="choice"><input type="radio" name="size" value="{{ size }}"{% if dog.size == size %} checked{% endif %}> {{ size }}</label>{% endfor %}

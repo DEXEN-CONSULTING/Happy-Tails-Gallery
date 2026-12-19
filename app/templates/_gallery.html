@@ -2,14 +2,16 @@
 <ul class="photo-grid">
   {% for photo in dog.photos %}
   <li>
-    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}"{% if request.session.admin and not public %} data-id="{{ photo.id }}"{% endif %}>
+    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-age="{{ photo.when|age }}"{% if request.session.admin and not public %} data-id="{{ photo.id }}"{% endif %}>
       <img src="{{ photo_url(photo.thumb_key) }}" alt="Photo of {{ dog.name }}" loading="lazy" width="{{ photo.width }}" height="{{ photo.height }}">
     </button>
+    <span class="photo-age">{{ photo.when|age }}</span>
   </li>
   {% endfor %}
 </ul>
 <dialog class="viewer">
   <img alt="">
+  <p class="viewer-age" data-age-label></p>
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <a class="button" data-download-link download>Download</a>

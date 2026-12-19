@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Sections · Happy Tails{% endblock %}
+{% macro dog_row(dog) %}
+<li class="move-dog" draggable="true" data-dog-id="{{ dog.id }}">
+  <label class="move-pick">
+    <input type="checkbox" name="dog_ids" value="{{ dog.id }}" form="move-many" data-pick>
+    {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="no-photo small" aria-hidden="true">🐶</span>{% endif %}
+    <span class="move-name">{{ dog.name }}</span>
+  </label>
+  <form method="post" action="/dogs/move" class="move-one">
+    <input type="hidden" name="dog_ids" value="{{ dog.id }}">
+    <label class="sr-only" for="move-{{ dog.id }}">Move {{ dog.name }} to</label>
+    <select id="move-{{ dog.id }}" name="section" data-autosubmit>
+      {% for name in names %}<option value="{{ name }}"{% if dog.section == name %} selected{% endif %}>{{ name }}</option>{% endfor %}
+      <option value=""{% if dog.section not in names %} selected{% endif %}>No section</option>
+    </select>
+    <noscript><button class="button" type="submit">Move</button></noscript>
+  </form>
+</li>
+{% endmacro %}
+{% block content %}
+<a class="back" href="/">‹ All dogs</a>
+<h1>Sections</h1>
+<p class="muted">Choose where each dog stays. Pick a new section next to a dog to move it, or tick several dogs and move them together.</p>
+{% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}
+<section class="card">
+  <form method="post" action="/sections" class="add-row">
+    <label class="sr-only" for="new-section">New section name</label>
+    <input id="new-section" name="name" placeholder="New section, like Back field" required autocomplete="off">
+    <button class="primary" type="submit">Add</button>
+  </form>
+</section>
+<div class="section-board">
+  {% for section in sections %}
+  <section class="card drop-zone" data-section-name="{{ section.name }}">
+    <form method="post" action="/sections/{{ section.id }}" class="add-row">
+      <label class="sr-only" for="section-{{ section.id }}">Section name</label>
+      <input id="section-{{ section.id }}" name="name" value="{{ section.name }}" required autocomplete="off">
+      <button class="button" type="submit">Rename</button>
+    </form>
+    <div class="section-tools">
+      <span class="muted">{{ groups[section.name]|length }} dog{{ "" if groups[section.name]|length == 1 else "s" }}</span>
+      <form method="post" action="/sections/{{ section.id }}/move"><input type="hidden" name="direction" value="up"><button class="round-light" type="submit" aria-label="Move {{ section.name }} up" title="Move up"{% if loop.first %} disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button></form>
+      <form method="post" action="/sections/{{ section.id }}/move"><input type="hidden" name="direction" value="down"><button class="round-light" type="submit" aria-label="Move {{ section.name }} down" title="Move down"{% if loop.last %} disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></form>
+      <form method="post" action="/sections/{{ section.id }}/delete" data-confirm="Remove the {{ section.name }} section? Its {{ groups[section.name]|length }} dogs will stay, with no section."><button class="quiet danger-text" type="submit">Remove</button></form>
+    </div>
+    <ul class="move-list">
+      {% for dog in groups[section.name] %}{{ dog_row(dog) }}{% else %}<li class="muted empty">No dogs here yet.</li>{% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  {% if unsorted %}
+  <section class="card drop-zone" data-section-name="">
+    <h2>No section yet</h2>
+    <ul class="move-list">
+      {% for dog in unsorted %}{{ dog_row(dog) }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+<form method="post" action="/dogs/move" id="move-many" class="move-bar" hidden>
+  <span data-pick-count></span>
+  <label class="sr-only" for="move-many-section">Move selected dogs to</label>
+  <select id="move-many-section" name="section">
+    {% for name in names %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+    <option value="">No section</option>
+  </select>
+  <button class="primary" type="submit">Move</button>
+</form>
+{% endblock %}

@@ -13,9 +13,12 @@
       <input type="file" name="photo" accept="image/*">
     </label>
     <label>Section <span class="muted">(optional)</span>
-      <input name="section" list="sections" autocomplete="off">
+      <select name="section">
+        <option value="">No section yet</option>
+        {% for section in sections %}<option value="{{ section }}">{{ section }}</option>{% endfor %}
+      </select>
     </label>
-    <datalist id="sections">{% for section in sections %}<option value="{{ section }}">{% endfor %}</datalist>
+    <a class="link small-text" href="/sections">Manage sections</a>
     <fieldset class="choices">
       <legend>Size <span class="muted">(optional)</span></legend>
       {% for size in sizes %}<label class="choice"><input type="radio" name="size" value="{{ size }}"> {{ size }}</label>{% endfor %}
