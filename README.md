@@ -18,6 +18,10 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 - `/dogs/{id}/edit`: section, size, dates, owner contact and notes; remove the dog.
 - `/p/{token}`: the owner's private gallery. No sign-in and no owner data on it.
 
+## Photos from the camera
+
+`tools/happy_tails_photos.py` groups a folder of photos by dog and uploads the named groups. See `tools/README.md` (in Spanish) for how to run it on Windows.
+
 ## Environment variables
 
 | Variable | Use |

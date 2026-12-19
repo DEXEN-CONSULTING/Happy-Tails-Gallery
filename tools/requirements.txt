@@ -1,0 +1,7 @@
+numpy
+pillow
+requests
+scikit-learn
+torch
+transformers
+ultralytics

@@ -5,3 +5,5 @@ venv/
 .env
 *.db
 .DS_Store
+.venv-fotos/
+happy-tails-scan/

@@ -214,6 +214,15 @@ def index(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs)})
 
 
+@app.get("/api/dogs", dependencies=[Depends(require_admin)])
+def api_dogs(db: Session = Depends(get_db)):
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
+    return {
+        "sections": section_names(db),
+        "dogs": [{"id": dog.id, "name": dog.name, "section": dog.section, "photos": len(dog.photos), "thumbs": [storage.url(photo.thumb_key) for photo in dog.photos[:6]]} for dog in dogs],
+    }
+
+
 @app.get("/upload", dependencies=[Depends(require_admin)])
 def upload_picker(request: Request, db: Session = Depends(get_db)):
     dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
