@@ -14,7 +14,7 @@
   <p class="viewer-age" data-age-label></p>
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <a class="button" data-download-link download>Download</a>
+    <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
     {% if request.session.admin and not public %}
     <form method="post" data-cover-form><button class="quiet" type="submit">Use as main photo</button></form>
     <form method="post" data-delete-form data-confirm="Delete this photo?"><button class="quiet danger-text" type="submit">Delete</button></form>
@@ -24,5 +24,10 @@
   </div>
 </dialog>
 {% else %}
-<p class="muted">No photos yet.</p>
+<div class="empty-state">
+  <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+  {% if public %}<p><strong>Photos are on their way</strong></p>
+  <p class="muted">Check back soon to see what {{ dog.name }} has been up to.</p>{% else %}<p><strong>No photos yet</strong></p>
+  <p class="muted">Tap Add photos above to add the first ones.</p>{% endif %}
+</div>
 {% endif %}

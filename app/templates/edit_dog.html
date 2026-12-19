@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Edit {{ dog.name }} · Happy Tails{% endblock %}
 {% block content %}
-<a class="back" href="/dogs/{{ dog.id }}">‹ {{ dog.name }}</a>
+<a class="back" href="/dogs/{{ dog.id }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ dog.name }}</a>
 <section class="card">
   <h1>{{ dog.name }}'s details</h1>
   <form method="post" action="/dogs/{{ dog.id }}" class="stack">

@@ -4,7 +4,7 @@
 <li class="move-dog" draggable="true" data-dog-id="{{ dog.id }}">
   <label class="move-pick">
     <input type="checkbox" name="dog_ids" value="{{ dog.id }}" form="move-many" data-pick>
-    {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="no-photo small" aria-hidden="true">🐶</span>{% endif %}
+    {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
     <span class="move-name">{{ dog.name }}</span>
   </label>
   <form method="post" action="/dogs/move" class="move-one">
@@ -19,7 +19,7 @@
 </li>
 {% endmacro %}
 {% block content %}
-<a class="back" href="/">‹ All dogs</a>
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>Sections</h1>
 <p class="muted">Choose where each dog stays. Pick a new section next to a dog to move it, or tick several dogs and move them together.</p>
 {% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}

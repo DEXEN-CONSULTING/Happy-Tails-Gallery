@@ -2,14 +2,49 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#2f6b4f">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#FFF8EF">
   <title>{% block title %}Happy Tails{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}?v={{ asset_version }}" type="image/svg+xml">
+  <link rel="icon" href="{{ url_for('static', path='favicon-32.png') }}?v={{ asset_version }}" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}?v={{ asset_version }}">
+  <link rel="manifest" href="{{ url_for('static', path='manifest.webmanifest') }}?v={{ asset_version }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito+Sans:wght@400;600;700;800&display=swap">
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v={{ asset_version }}">
 </head>
 <body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="32" fill="#1D5470"/>
+      <g fill="#FFF8EF">
+        <ellipse cx="17.5" cy="29" rx="5" ry="6.4" transform="rotate(-24 17.5 29)"/>
+        <ellipse cx="26" cy="19.5" rx="5.2" ry="6.8" transform="rotate(-8 26 19.5)"/>
+        <ellipse cx="38" cy="19.5" rx="5.2" ry="6.8" transform="rotate(8 38 19.5)"/>
+        <ellipse cx="46.5" cy="29" rx="5" ry="6.4" transform="rotate(24 46.5 29)"/>
+      </g>
+      <path fill="#F4B740" d="M32 52.5c-1.2 0-12.5-6.6-12.5-14.6 0-4.1 3-7 6.6-7 2.6 0 4.6 1.4 5.9 3.6 1.3-2.2 3.3-3.6 5.9-3.6 3.6 0 6.6 2.9 6.6 7 0 8-11.3 14.6-12.5 14.6z"/>
+    </symbol>
+    <symbol id="i-paw" viewBox="0 0 64 64">
+      <ellipse cx="17.5" cy="29" rx="5" ry="6.4" transform="rotate(-24 17.5 29)"/>
+      <ellipse cx="26" cy="19.5" rx="5.2" ry="6.8" transform="rotate(-8 26 19.5)"/>
+      <ellipse cx="38" cy="19.5" rx="5.2" ry="6.8" transform="rotate(8 38 19.5)"/>
+      <ellipse cx="46.5" cy="29" rx="5" ry="6.4" transform="rotate(24 46.5 29)"/>
+      <path d="M32 52.5c-1.2 0-12.5-6.6-12.5-14.6 0-4.1 3-7 6.6-7 2.6 0 4.6 1.4 5.9 3.6 1.3-2.2 3.3-3.6 5.9-3.6 3.6 0 6.6 2.9 6.6 7 0 8-11.3 14.6-12.5 14.6z"/>
+    </symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.5-2h5.6l1.5 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-sections" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 19l1.2-3.6A7.5 7.5 0 1 1 9 18.6z"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="M4 7.5l8 5.5 8-5.5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  </svg>
   <header class="topbar">
-    <a class="brand" href="{% if request.session.admin %}/{% else %}#{% endif %}"><span class="paw" aria-hidden="true">🐾</span> Happy Tails</a>
+    <a class="brand" href="{% if request.session.admin %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg><span>Happy <span class="brand-accent">Tails</span></span></a>
     {% if request.session.admin %}
     <form method="post" action="/logout"><button class="quiet" type="submit">Sign out</button></form>
     {% endif %}
@@ -17,6 +52,7 @@
   <main class="page">
     {% block content %}{% endblock %}
   </main>
+  {% block footer %}{% endblock %}
   <script src="{{ url_for('static', path='app.js') }}?v={{ asset_version }}" defer></script>
 </body>
 </html>

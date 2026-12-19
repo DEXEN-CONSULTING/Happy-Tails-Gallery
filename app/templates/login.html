@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Sign in · Happy Tails{% endblock %}
 {% block content %}
-<section class="card narrow">
-  <h1>Welcome</h1>
+<section class="card narrow login">
+  <svg class="login-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+  <h1>Welcome back</h1>
   <p class="muted">Sign in to see the dogs and their photos.</p>
   <form method="post" action="/login" class="stack">
     <label>Password

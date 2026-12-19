@@ -13,9 +13,10 @@ document.querySelectorAll("form[data-confirm]").forEach((form) => {
 document.querySelectorAll("[data-copy]").forEach((button) => {
   button.addEventListener("click", async () => {
     await navigator.clipboard.writeText(button.dataset.copy);
-    const label = button.textContent;
-    button.textContent = "Link copied";
-    setTimeout(() => { button.textContent = label; }, 2000);
+    const text = button.querySelector("span") || button;
+    const label = text.textContent;
+    text.textContent = "Link copied";
+    setTimeout(() => { text.textContent = label; }, 2000);
   });
 });
 
