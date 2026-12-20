@@ -68,8 +68,8 @@ def best_dog(vector, refs, match, margin):
 
 def link(connection, upload_id: int, dog_id: int):
     connection.execute(text("""
-        insert into dog_photos (dog_id, upload_id, filename, content_type, original_key, web_key, thumb_key, width, height, size_bytes, taken_at, indexed, created_at)
-        select :dog_id, u.id, u.filename, u.content_type, u.original_key, u.web_key, u.thumb_key, u.width, u.height, u.size_bytes, u.taken_at, true, now()
+        insert into dog_photos (dog_id, upload_id, filename, content_type, original_key, web_key, thumb_key, width, height, size_bytes, taken_at, camera_taken_at, indexed, created_at)
+        select :dog_id, u.id, u.filename, u.content_type, u.original_key, u.web_key, u.thumb_key, u.width, u.height, u.size_bytes, u.taken_at, u.camera_taken_at, true, now()
         from uploads u
         where u.id = :upload_id and not exists (select 1 from dog_photos p where p.upload_id = u.id and p.dog_id = :dog_id)
     """), {"dog_id": dog_id, "upload_id": upload_id})
@@ -112,7 +112,7 @@ def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'confirmed'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'dog_photos' and column_name = 'camera_taken_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())

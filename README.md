@@ -31,6 +31,7 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 | `PUBLIC_URL` | Base address used in the links sent to owners |
 | `DATABASE_URL` | Postgres connection |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_URL_STYLE` | Photo bucket |
+| `PHOTO_DATE_MAX_AGE_MONTHS` | If a photo's camera date is older than this many months before it was uploaded, or in the future, the upload date is used instead. Default 2 |
 | `SEED_SAMPLES` | `true` adds the 8 sample dogs from `samples/` (drawn pictures, made-up owners) on start |
 
 ## Deploy on Railway

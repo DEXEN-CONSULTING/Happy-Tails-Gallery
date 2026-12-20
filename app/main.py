@@ -39,6 +39,7 @@ PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
+PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
 ASSET_VERSION = hashlib.sha1(b"".join(path.read_bytes() for path in sorted(STATIC_DIR.iterdir()))).hexdigest()[:10]
 
 Base.metadata.create_all(engine)
@@ -50,6 +51,11 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE dog_photos ADD COLUMN upload_id INTEGER REFERENCES uploads(id) ON DELETE SET NULL"))
     if "indexed" not in photo_columns:
         connection.execute(text("ALTER TABLE dog_photos ADD COLUMN indexed BOOLEAN NOT NULL DEFAULT false"))
+    for table in ("uploads", "dog_photos"):
+        if "camera_taken_at" not in {column["name"] for column in inspect(connection).get_columns(table)}:
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN camera_taken_at TIMESTAMP WITH TIME ZONE"))
+            connection.execute(text(f"UPDATE {table} SET camera_taken_at = taken_at"))
+            connection.execute(text(f"UPDATE {table} SET taken_at = NULL WHERE taken_at < created_at - :window OR taken_at > created_at + interval '1 day'"), {"window": PHOTO_DATE_WINDOW})
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
     if "confirmed" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
@@ -198,6 +204,7 @@ def link_photo(upload: Upload, dog_id: int, db: Session):
         height=upload.height,
         size_bytes=upload.size_bytes,
         taken_at=upload.taken_at,
+        camera_taken_at=upload.camera_taken_at,
         indexed=True,
     ))
 
@@ -226,6 +233,11 @@ def taken_at(image: Image.Image):
         return datetime.strptime(str(value).strip(), "%Y:%m:%d %H:%M:%S").replace(tzinfo=LOCAL_TZ) if value else None
     except ValueError:
         return None
+
+
+def trusted_date(camera: datetime | None):
+    now = datetime.now(UTC)
+    return camera if camera and now - PHOTO_DATE_WINDOW <= camera <= now + timedelta(days=1) else None
 
 
 def render_variants(data: bytes):
@@ -259,7 +271,8 @@ def add_photo(dog: Dog, data: bytes, filename: str, content_type: str, db: Sessi
         width=width,
         height=height,
         size_bytes=len(data),
-        taken_at=taken,
+        taken_at=trusted_date(taken),
+        camera_taken_at=taken,
     )
     storage.put(photo.original_key, data, content_type)
     storage.put(photo.web_key, variants["web"], "image/jpeg")
@@ -714,7 +727,8 @@ def inbox_upload(files: list[UploadFile], db: Session = Depends(get_db)):
             height=height,
             size_bytes=len(data),
             sha256=digest,
-            taken_at=taken,
+            taken_at=trusted_date(taken),
+            camera_taken_at=taken,
         )
         storage.put(upload.original_key, data, upload.content_type)
         storage.put(upload.web_key, variants["web"], "image/jpeg")
@@ -810,7 +824,7 @@ def skip_photo(request: Request, photo_id: int, keep: str = Form("yes"), db: Ses
         set_aside(upload, True, db)
     else:
         db.execute(delete(Face).where(Face.photo_id == photo.id))
-        db.add(Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, status="kept"))
+        db.add(Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="kept"))
         db.delete(photo)
     if db.scalar(select(Dog.cover_photo_id).where(Dog.id == dog_id)) == photo_id:
         db.execute(update(Dog).where(Dog.id == dog_id).values(cover_photo_id=None))
