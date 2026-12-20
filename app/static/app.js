@@ -248,3 +248,37 @@ document.querySelectorAll("select[data-dog-picker]").forEach((select) => {
   ["touchstart", "touchend"].forEach((type) => panel.addEventListener(type, (event) => event.stopPropagation(), { passive: true }));
   document.addEventListener("click", (event) => { if (!picker.contains(event.target)) close(false); });
 });
+
+document.querySelectorAll("[data-cleanup-pick]").forEach((form) => {
+  const limit = Number(form.dataset.limit);
+  const boxes = [...form.querySelectorAll("input[type=checkbox]")];
+  const count = form.querySelector("[data-pick-count]");
+  const submit = form.querySelector("button[type=submit]");
+  const refresh = () => {
+    const picked = boxes.filter((box) => box.checked).length;
+    boxes.forEach((box) => { box.disabled = !box.checked && picked >= limit; });
+    count.textContent = picked < 2 ? `Choose ${2 - picked} more` : `${picked} of ${limit} chosen`;
+    submit.disabled = picked < 2;
+  };
+  boxes.forEach((box) => box.addEventListener("change", refresh));
+  refresh();
+});
+
+document.querySelectorAll("[data-cleanup-form]").forEach((form) => {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const item = form.closest("[data-cleanup-item]");
+    const button = event.submitter || form.querySelector("button");
+    item.querySelectorAll("button").forEach((each) => { each.disabled = true; });
+    const response = await fetch(form.action, { method: "POST", body: new FormData(form) });
+    if (!response.ok) {
+      item.querySelectorAll("button").forEach((each) => { each.disabled = false; });
+      return;
+    }
+    const done = item.querySelector("[data-cleanup-done]");
+    done.textContent = button.dataset.done;
+    done.hidden = false;
+    item.querySelector(".cleanup-actions").hidden = true;
+    item.classList.add("cleaned");
+  });
+});

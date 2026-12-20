@@ -6,4 +6,5 @@ itsdangerous==2.2.0
 sqlalchemy==2.1.10
 psycopg[binary]==3.3.10
 boto3==1.45.0
+numpy==2.5.5
 pillow==13.0.0

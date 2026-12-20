@@ -12,7 +12,8 @@ from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
+import numpy as np
+from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -33,6 +34,7 @@ VARIANT_SIZES = {"web": 2048, "thumb": 720}
 SIZES = ["Small", "Medium", "Large"]
 ROLES = {"staff": "Volunteer or staff", "admin": "Admin"}
 ACTIONS = {"check_in": "Check dogs in", "check_out": "Check dogs out"}
+CLEANUP_MAX = 4
 PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
@@ -617,18 +619,21 @@ def delete_photo(photo_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/photos/{photo_id}/reassign", dependencies=[Depends(require_staff)])
-def reassign_photo(photo_id: int, target: str = Form(""), db: Session = Depends(get_db)):
+def reassign_photo(photo_id: int, target: str = Form(""), next: str = Form(""), db: Session = Depends(get_db)):
     photo = get_photo(photo_id, db)
     dog_id = photo.dog_id
+    back = next if next.startswith("/") and not next.startswith("//") else f"/dogs/{dog_id}"
     new_dog = db.get(Dog, int(target)) if target.isdigit() else None
     if new_dog and new_dog.id == dog_id:
-        return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+        db.execute(update(Face).where((Face.photo_id == photo.id) | ((Face.upload_id == photo.upload_id) & (Face.dog_id == dog_id))).values(confirmed=True))
+        db.commit()
+        return RedirectResponse(back, status_code=303)
     if not photo.upload_id:
         if new_dog:
             photo.dog_id = new_dog.id
             db.execute(update(Face).where(Face.photo_id == photo.id).values(dog_id=new_dog.id, confirmed=True))
             db.commit()
-        return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+        return RedirectResponse(back, status_code=303)
     upload = db.get(Upload, photo.upload_id)
     faces = db.scalars(select(Face).where(Face.upload_id == upload.id, Face.dog_id == dog_id)).all()
     db.delete(photo)
@@ -639,7 +644,44 @@ def reassign_photo(photo_id: int, target: str = Form(""), db: Session = Depends(
     if new_dog:
         link_photo(upload, new_dog.id, db)
     db.commit()
-    return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+    return RedirectResponse(back, status_code=303)
+
+
+@app.get("/cleanup", dependencies=[Depends(require_staff)])
+def cleanup_page(request: Request, dogs: list[int] = Query([]), db: Session = Depends(get_db)):
+    everyone = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
+    pending = db.scalar(select(func.count(Face.id)).where(Face.dog_id.is_(None), Face.predicted_dog_id.is_(None), Face.group_key > 0, Face.upload_id.is_not(None)))
+    chosen = [dog for dog in everyone if dog.id in dogs[:CLEANUP_MAX]]
+    if len(chosen) < 2:
+        return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "chosen": chosen, "pending": pending, "limit": CLEANUP_MAX, "review": None})
+    ids = [dog.id for dog in chosen]
+    faces = db.scalars(select(Face).where(Face.dog_id.in_(ids))).all()
+    labels = np.array([face.dog_id for face in faces])
+    vectors = np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in faces]) if faces else np.zeros((0, 1), dtype=np.float32)
+    sims = vectors @ vectors.T
+    np.fill_diagonal(sims, -1.0)
+    by_photo = {(face.upload_id, face.dog_id) if face.upload_id else ("photo", face.photo_id): index for index, face in enumerate(faces)}
+    review = {"check": [], "fine": [], "unknown": []}
+    for dog in chosen:
+        for photo in dog.photos:
+            index = by_photo.get((photo.upload_id, dog.id) if photo.upload_id else ("photo", photo.id))
+            if index is None:
+                review["unknown"].append({"photo": photo, "dog": dog})
+                continue
+            others = np.arange(len(faces)) != index
+            scores = {other.id: float(np.sort(sims[index, others & (labels == other.id)])[-3:].mean()) if (others & (labels == other.id)).any() else -1.0 for other in chosen}
+            best = max(scores, key=scores.get)
+            entry = {"photo": photo, "dog": dog, "scores": scores, "best": best, "confirmed": faces[index].confirmed, "gap": scores[best] - scores[dog.id]}
+            review["check" if best != dog.id and entry["gap"] > 0.02 and not faces[index].confirmed else "fine"].append(entry)
+    review["check"].sort(key=lambda entry: -entry["gap"])
+    query = "&".join(f"dogs={dog_id}" for dog_id in ids)
+    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "chosen": chosen, "pending": pending, "limit": CLEANUP_MAX, "review": review, "names": {dog.id: dog.name for dog in chosen}, "back": f"/cleanup?{query}"})
+
+
+@app.post("/cleanup/resort", dependencies=[Depends(require_staff)])
+def cleanup_resort(next: str = Form("/cleanup")):
+    start_recognizer()
+    return RedirectResponse((next if next.startswith("/") and not next.startswith("//") else "/cleanup") + ("&" if "?" in next else "?") + "started=1", status_code=303)
 
 
 @app.get("/inbox", dependencies=[Depends(require_staff)])

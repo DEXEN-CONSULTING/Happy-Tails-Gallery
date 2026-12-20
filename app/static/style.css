@@ -534,3 +534,28 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .viewer-bar .skip-ask { justify-content: center; text-align: center; }
 .viewer-bar .skip-ask .danger-text { color: var(--danger); }
 .other-link { margin: 24px 0 0; text-align: center; }
+
+.cleanup-dogs { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; max-height: 420px; overflow-y: auto; }
+.cleanup-dog { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 6px 10px; border: 1.5px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; font-weight: 700; min-width: 0; }
+.cleanup-dog:has(input:checked) { border-color: var(--lake); background: var(--lake-tint); }
+.cleanup-dog:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
+.cleanup-dog input { width: 22px; height: 22px; min-height: 0; flex: none; padding: 0; accent-color: var(--lake); }
+.cleanup-dog img, .cleanup-dog .no-photo { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; flex: none; }
+.cleanup-dog > span { min-width: 0; overflow-wrap: anywhere; }
+.cleanup-dog small { display: block; color: var(--muted); font-weight: 400; font-size: 0.8rem; }
+[data-cleanup-pick] > .primary { margin-top: 14px; }
+.cleanup-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.cleanup-item { display: flex; gap: 14px; align-items: flex-start; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); min-width: 0; }
+.cleanup-item > a { flex: none; }
+.cleanup-item img { width: 132px; height: 132px; object-fit: cover; border-radius: 12px; display: block; }
+.cleanup-info { min-width: 0; flex: 1; }
+.cleanup-info p { margin: 0 0 6px; }
+.cleanup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.cleanup-actions form { margin: 0; }
+.cleanup-actions .button { min-height: 44px; padding: 0 14px; }
+.cleanup-done { font-weight: 700; color: var(--whatsapp-dark); }
+.cleanup-item.cleaned { opacity: 0.6; }
+@media (max-width: 480px) {
+  .cleanup-item { flex-direction: column; }
+  .cleanup-item > a, .cleanup-item img { width: 100%; height: auto; aspect-ratio: 4 / 3; }
+}

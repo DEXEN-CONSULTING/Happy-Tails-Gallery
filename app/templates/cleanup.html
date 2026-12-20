@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Clean up photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Clean up photos</h1>
+{% if request.query_params.get("started") %}<p class="card notice">Sorting started. It takes about a second per photo, and it tunes itself again at the end.</p>{% endif %}
+
+<section class="card">
+  <h2>Sort the unnamed photos again</h2>
+  <p class="muted">{% if pending %}{{ pending }} dog{{ "" if pending == 1 else "s" }} in Unnamed still {{ "has" if pending == 1 else "have" }} no name.{% else %}Nothing is waiting in Unnamed.{% endif %} This checks them again against every dog, using what the app knows now. Photos people already sorted stay as they are.</p>
+  <form method="post" action="/cleanup/resort">
+    <input type="hidden" name="next" value="{{ back or '/cleanup' }}">
+    <button class="button" type="submit">Sort them again</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Check dogs that got mixed up</h2>
+  <p class="muted">Choose 2 to {{ limit }} dogs. You'll see their photos together, starting with the ones that look more like one of the others. Nothing moves until you tap.</p>
+  <form method="get" action="/cleanup" data-cleanup-pick data-limit="{{ limit }}">
+    <label class="search">
+      <span class="sr-only">Find a dog</span>
+      <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
+    </label>
+    <ul class="cleanup-dogs" data-section>
+      {% for dog in everyone %}
+      <li data-name="{{ dog.name|lower }}">
+        <label class="cleanup-dog">
+          <input type="checkbox" name="dogs" value="{{ dog.id }}"{% if dog in chosen %} checked{% endif %}>
+          {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+          <span>{{ dog.name }}<small>{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}</small></span>
+        </label>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="muted small-text" data-pick-count aria-live="polite"></p>
+    <button class="primary" type="submit">Show their photos</button>
+  </form>
+</section>
+
+{% if review %}
+{% set sections = [("check", "Check these first", "These look more like another of the dogs you chose."), ("fine", "Look right", "These look most like the dog they're with. Tap Right dog to count them as checked."), ("unknown", "Couldn't compare", "The app found no dog in these, so it can't tell.")] %}
+{% for key, title, note in sections %}{% if review[key] %}
+<section class="card">
+  <h2>{{ title }} <span class="muted">({{ review[key]|length }})</span></h2>
+  <p class="muted small-text">{{ note }}</p>
+  <ul class="cleanup-list">
+    {% for entry in review[key] %}
+    <li class="cleanup-item" data-cleanup-item>
+      <a href="{{ photo_url(entry.photo.web_key) }}" target="_blank" rel="noopener"><img src="{{ photo_url(entry.photo.thumb_key) }}" alt="Photo with {{ entry.dog.name }}" loading="lazy"></a>
+      <div class="cleanup-info">
+        <p><strong>With {{ entry.dog.name }}</strong>{% if entry.confirmed %} <span class="status here">Checked</span>{% endif %}</p>
+        {% if entry.best is defined and entry.best != entry.dog.id %}<p class="muted">Looks more like {{ names[entry.best] }}</p>{% endif %}
+        <p class="cleanup-done" data-cleanup-done hidden></p>
+        <div class="cleanup-actions">
+          {% for dog in chosen %}
+          <form method="post" action="/photos/{{ entry.photo.id }}/reassign" data-cleanup-form>
+            <input type="hidden" name="target" value="{{ dog.id }}">
+            <input type="hidden" name="next" value="{{ back }}">
+            <button class="button{% if entry.best is defined and dog.id == entry.best %} primary{% endif %}" type="submit" data-done="{{ 'Checked' if dog.id == entry.dog.id else 'Moved to ' ~ dog.name }}">{{ "Right dog" if dog.id == entry.dog.id else "It's " ~ dog.name }}</button>
+          </form>
+          {% endfor %}
+          <form method="post" action="/photos/{{ entry.photo.id }}/reassign" data-cleanup-form>
+            <input type="hidden" name="target" value="unnamed">
+            <input type="hidden" name="next" value="{{ back }}">
+            <button class="quiet" type="submit" data-done="Sent to Unnamed">Someone else</button>
+          </form>
+        </div>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}{% endfor %}
+<section class="card">
+  <h2>Done checking?</h2>
+  <p class="muted">The app tunes itself again with your fixes, and sorts the unnamed photos once more.</p>
+  <form method="post" action="/cleanup/resort">
+    <input type="hidden" name="next" value="{{ back }}">
+    <button class="primary" type="submit">Finish and re-tune</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
