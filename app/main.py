@@ -1263,9 +1263,10 @@ def create_album(request: Request, name: str = Form(...), description: str = For
 
 
 @app.get("/albums/{album_id}", dependencies=[Depends(require_viewer)])
-def album_page(request: Request, album_id: int, db: Session = Depends(get_db)):
+def album_page(request: Request, album_id: int, view: str = "", db: Session = Depends(get_db)):
     album = get_album(request, album_id, db)
-    return templates.TemplateResponse(request, "album.html", {"album": album, "share": album_share(request, album), "manage": can_manage(request, album)})
+    manage = can_manage(request, album)
+    return templates.TemplateResponse(request, "album.html", {"album": album, "share": album_share(request, album), "manage": manage, "grid": manage and view != "cards"})
 
 
 @app.post("/albums/{album_id}", dependencies=[Depends(require_staff)])

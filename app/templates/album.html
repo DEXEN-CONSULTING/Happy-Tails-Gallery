@@ -42,5 +42,11 @@
   </details>
 </section>
 {% endif %}
-{% include "_album_stack.html" %}
+{% if manage and album.items %}
+<nav class="tabs album-view" aria-label="How to see the album">
+  <a href="/albums/{{ album.id }}"{% if grid %} aria-current="page"{% endif %}>Grid</a>
+  <a href="/albums/{{ album.id }}?view=cards"{% if not grid %} aria-current="page"{% endif %}>As owners see it</a>
+</nav>
+{% endif %}
+{% if grid %}{% include "_album_grid.html" %}{% else %}{% with manage=False %}{% include "_album_stack.html" %}{% endwith %}{% endif %}
 {% endblock %}

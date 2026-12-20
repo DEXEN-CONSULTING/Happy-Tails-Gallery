@@ -1,0 +1,31 @@
+{% if album.items %}
+<ul class="album-grid">
+  {% for item in album.items %}
+  {% set image = item.image %}
+  <li>
+    <button type="button" class="photo" data-full="{{ photo_url(image.web_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
+      <img src="{{ small_url(image.thumb_key) }}" width="{{ image.width }}" height="{{ image.height }}" alt="Photo {{ loop.index }} of {{ album.name }}" loading="lazy">
+    </button>
+    <form method="post" action="/albums/{{ album.id }}/items/{{ item.id }}/remove" class="album-grid-remove">
+      <button class="round-light" type="submit" aria-label="Take this photo out of the album" title="Take out of the album"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+<dialog class="viewer">
+  <img alt="">
+  <p class="viewer-age" data-age-label></p>
+  <div class="viewer-bar">
+    <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
+    <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button type="button" class="round close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+</dialog>
+{% else %}
+<div class="empty-state">
+  <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+  <p><strong>No photos yet</strong></p>
+  <a class="button primary" href="/albums/{{ album.id }}/add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add photos</a>
+</div>
+{% endif %}
