@@ -112,7 +112,7 @@ def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'dog_photos' and column_name = 'camera_taken_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'not_dogs'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
@@ -155,8 +155,8 @@ def run():
             print(f"sorted upload={upload.id} dogs={len(vectors)} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             refs = refs_from(connection)
-            for face in connection.execute(text("select id, upload_id, vector from faces where dog_id is null and predicted_dog_id is null and group_key > 0 and upload_id is not null")).all():
-                dog_id, score = best_dog(np.frombuffer(face.vector, dtype=np.float32), refs, match, margin)
+            for face in connection.execute(text("select id, upload_id, vector, not_dogs from faces where dog_id is null and predicted_dog_id is null and group_key > 0 and upload_id is not null")).all():
+                dog_id, score = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
                 if dog_id is not None:
                     connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
                     link(connection, face.upload_id, dog_id)

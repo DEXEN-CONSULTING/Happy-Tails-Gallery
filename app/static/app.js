@@ -257,7 +257,7 @@ document.querySelectorAll("[data-cleanup-pick]").forEach((form) => {
   const refresh = () => {
     const picked = boxes.filter((box) => box.checked).length;
     boxes.forEach((box) => { box.disabled = !box.checked && picked >= limit; });
-    count.textContent = picked < 2 ? `Choose ${2 - picked} more` : `${picked} of ${limit} chosen`;
+    count.textContent = picked < 2 ? `Choose ${2 - picked} more` : "Ready";
     submit.disabled = picked < 2;
   };
   boxes.forEach((box) => box.addEventListener("change", refresh));
@@ -295,5 +295,82 @@ document.querySelectorAll("form[data-pick-photos]").forEach((form) => {
     submit.textContent = picked ? `Add ${picked} photo${picked === 1 ? "" : "s"}` : "Add photos";
   };
   form.addEventListener("change", refresh);
+  refresh();
+});
+
+document.querySelectorAll("[data-swipe]").forEach((swipe) => {
+  const deck = swipe.querySelector("[data-deck]");
+  const empty = swipe.querySelector("[data-empty]");
+  const progress = swipe.querySelector("[data-progress]");
+  const finish = swipe.querySelector("[data-finish]");
+  const ids = { left: swipe.dataset.left, right: swipe.dataset.right };
+  const counts = { [ids.left]: 0, [ids.right]: 0 };
+  let left = Number(swipe.dataset.total);
+  let busy = false;
+  const top = () => deck.querySelector(".swipe-card:not(.is-gone)");
+  const refresh = () => {
+    progress.textContent = left ? `${left} photo${left === 1 ? "" : "s"} to go` : "All done";
+    swipe.querySelectorAll("[data-count]").forEach((count) => { count.textContent = counts[count.dataset.count]; });
+    finish.disabled = !counts[ids.left] || !counts[ids.right];
+    empty.hidden = Boolean(top());
+  };
+  const send = async (card, direction) => {
+    if (busy || !card) return;
+    busy = true;
+    card.classList.add("is-gone", `to-${direction}`);
+    const body = new FormData();
+    body.append("photo_id", card.dataset.photo);
+    body.append("choice", direction === "up" ? "neither" : ids[direction]);
+    body.append("dogs", ids.left);
+    body.append("dogs", ids.right);
+    const response = await fetch("/cleanup/swipe", { method: "POST", body }).catch(() => null);
+    busy = false;
+    if (!response || !response.ok) {
+      card.classList.remove("is-gone", `to-${direction}`);
+      card.style.transform = "";
+      progress.textContent = "That one didn't save. Please try again.";
+      return;
+    }
+    if (direction !== "up") counts[ids[direction]] += 1;
+    left -= 1;
+    setTimeout(() => card.remove(), 400);
+    refresh();
+  };
+  let start = null;
+  deck.addEventListener("pointerdown", (event) => {
+    const card = top();
+    if (!card || !card.contains(event.target)) return;
+    start = { x: event.clientX, y: event.clientY, card };
+    card.setPointerCapture(event.pointerId);
+    card.classList.add("is-dragging");
+  });
+  deck.addEventListener("pointermove", (event) => {
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    start.card.style.transform = `translate(${dx}px, ${Math.min(dy, 40)}px) rotate(${dx / 18}deg)`;
+    start.card.dataset.lean = dy < -60 && Math.abs(dy) > Math.abs(dx) ? "up" : dx > 40 ? "right" : dx < -40 ? "left" : "";
+  });
+  const release = (event) => {
+    if (!start) return;
+    const { card } = start;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    start = null;
+    card.classList.remove("is-dragging");
+    card.dataset.lean = "";
+    if (dy < -90 && Math.abs(dy) > Math.abs(dx)) send(card, "up");
+    else if (Math.abs(dx) > 90) send(card, dx > 0 ? "right" : "left");
+    else card.style.transform = "";
+  };
+  deck.addEventListener("pointerup", release);
+  deck.addEventListener("pointercancel", release);
+  swipe.querySelectorAll("[data-choice]").forEach((button) => button.addEventListener("click", () => send(top(), button.dataset.choice)));
+  document.addEventListener("keydown", (event) => {
+    const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up" }[event.key];
+    if (!direction || event.target.closest?.("input, textarea, select, dialog[open]")) return;
+    event.preventDefault();
+    send(top(), direction);
+  });
   refresh();
 });

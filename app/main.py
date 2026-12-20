@@ -34,7 +34,6 @@ VARIANT_SIZES = {"web": 2048, "thumb": 720}
 SIZES = ["Small", "Medium", "Large"]
 ROLES = {"staff": "Volunteer or staff", "admin": "Admin"}
 ACTIONS = {"check_in": "Check dogs in", "check_out": "Check dogs out"}
-CLEANUP_MAX = 4
 PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
@@ -58,6 +57,9 @@ with engine.begin() as connection:
             connection.execute(text(f"UPDATE {table} SET taken_at = NULL WHERE taken_at < created_at - :window OR taken_at > created_at + interval '1 day'"), {"window": PHOTO_DATE_WINDOW})
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
+    if "not_dogs" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
+        connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS checked_at TIMESTAMP WITH TIME ZONE"))
+        connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS not_dogs INTEGER[] NOT NULL DEFAULT '{}'"))
     if "confirmed" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
         connection.execute(text("ALTER TABLE faces ADD COLUMN predicted_dog_id INTEGER REFERENCES dogs(id) ON DELETE SET NULL"))
         connection.execute(text("ALTER TABLE faces ADD COLUMN confirmed BOOLEAN NOT NULL DEFAULT false"))
@@ -667,34 +669,103 @@ def reassign_photo(photo_id: int, target: str = Form(""), next: str = Form(""), 
 
 
 @app.get("/cleanup", dependencies=[Depends(require_staff)])
-def cleanup_page(request: Request, dogs: list[int] = Query([]), db: Session = Depends(get_db)):
+def cleanup_page(request: Request, db: Session = Depends(get_db)):
     everyone = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
     pending = db.scalar(select(func.count(Face.id)).where(Face.dog_id.is_(None), Face.predicted_dog_id.is_(None), Face.group_key > 0, Face.upload_id.is_not(None)))
-    chosen = [dog for dog in everyone if dog.id in dogs[:CLEANUP_MAX]]
-    if len(chosen) < 2:
-        return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "chosen": chosen, "pending": pending, "limit": CLEANUP_MAX, "review": None})
-    ids = [dog.id for dog in chosen]
+    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending})
+
+
+def cleanup_pair(dogs: list[int], db: Session):
+    pair = [db.get(Dog, dog_id) for dog_id in dict.fromkeys(dogs)]
+    if len(pair) != 2 or None in pair:
+        raise HTTPException(status_code=303, headers={"Location": "/cleanup"})
+    return pair
+
+
+@app.get("/cleanup/swipe", dependencies=[Depends(require_staff)])
+def swipe_page(request: Request, dogs: list[int] = Query([]), db: Session = Depends(get_db)):
+    pair = cleanup_pair(dogs, db)
+    ids = [dog.id for dog in pair]
     faces = db.scalars(select(Face).where(Face.dog_id.in_(ids))).all()
     labels = np.array([face.dog_id for face in faces])
     vectors = np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in faces]) if faces else np.zeros((0, 1), dtype=np.float32)
     sims = vectors @ vectors.T
     np.fill_diagonal(sims, -1.0)
     by_photo = {(face.upload_id, face.dog_id) if face.upload_id else ("photo", face.photo_id): index for index, face in enumerate(faces)}
-    review = {"check": [], "fine": [], "unknown": []}
-    for dog in chosen:
+    cards = []
+    for dog, other in (pair, pair[::-1]):
         for photo in dog.photos:
             index = by_photo.get((photo.upload_id, dog.id) if photo.upload_id else ("photo", photo.id))
-            if index is None:
-                review["unknown"].append({"photo": photo, "dog": dog})
-                continue
-            others = np.arange(len(faces)) != index
-            scores = {other.id: float(np.sort(sims[index, others & (labels == other.id)])[-3:].mean()) if (others & (labels == other.id)).any() else -1.0 for other in chosen}
-            best = max(scores, key=scores.get)
-            entry = {"photo": photo, "dog": dog, "scores": scores, "best": best, "confirmed": faces[index].confirmed, "gap": scores[best] - scores[dog.id]}
-            review["check" if best != dog.id and entry["gap"] > 0.02 and not faces[index].confirmed else "fine"].append(entry)
-    review["check"].sort(key=lambda entry: -entry["gap"])
-    query = "&".join(f"dogs={dog_id}" for dog_id in ids)
-    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "chosen": chosen, "pending": pending, "limit": CLEANUP_MAX, "review": review, "names": {dog.id: dog.name for dog in chosen}, "back": f"/cleanup?{query}"})
+            score = {}
+            for each in pair:
+                mask = (labels == each.id) & (np.arange(len(faces)) != index) if index is not None else labels == each.id
+                score[each.id] = float(np.sort(sims[index, mask])[-3:].mean()) if index is not None and mask.any() else 0.0
+            cards.append({"photo": photo, "dog": dog, "doubt": score[other.id] - score[dog.id] if index is not None else -9.0})
+    cards.sort(key=lambda card: -card["doubt"])
+    return templates.TemplateResponse(request, "swipe.html", {"pair": pair, "cards": cards, "since": int(datetime.now(UTC).timestamp())})
+
+
+@app.post("/cleanup/swipe", dependencies=[Depends(require_staff)])
+def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = Form([]), db: Session = Depends(get_db)):
+    pair = cleanup_pair(dogs, db)
+    ids = [dog.id for dog in pair]
+    photo = get_photo(photo_id, db)
+    now = datetime.now(UTC)
+    if choice.isdigit() and int(choice) in ids:
+        target = int(choice)
+        upload_id = photo.upload_id
+        reassign_photo(photo_id, choice, "", db)
+        db.execute(update(Face).where((Face.upload_id == upload_id) & (Face.dog_id == target) if upload_id else Face.photo_id == photo_id).values(checked_at=now, confirmed=True))
+        db.commit()
+        return JSONResponse({"ok": True})
+    upload_id = photo.upload_id
+    if not upload_id:
+        upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
+        db.add(upload)
+        db.flush()
+        db.execute(update(Face).where(Face.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
+        upload_id = upload.id
+    db.execute(update(Face).where(Face.upload_id == upload_id, Face.dog_id.in_(ids)).values(dog_id=None, predicted_dog_id=None, confirmed=False, checked_at=now, not_dogs=ids, group_key=Face.id))
+    db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload_id))
+    for each in db.scalars(select(Photo).where(Photo.upload_id == upload_id, Photo.dog_id.in_(ids))).all():
+        db.delete(each)
+    if photo.upload_id is None:
+        db.delete(photo)
+    db.flush()
+    upload = db.get(Upload, upload_id)
+    if not db.scalar(select(Face.id).where(Face.upload_id == upload_id)) and not db.scalar(select(Photo.id).where(Photo.upload_id == upload_id)):
+        upload.status = "no_dog"
+    db.commit()
+    return JSONResponse({"ok": True})
+
+
+@app.post("/cleanup/finish", dependencies=[Depends(require_staff)])
+def swipe_finish(dogs: list[int] = Form([]), since: int = Form(0), db: Session = Depends(get_db)):
+    pair = cleanup_pair(dogs, db)
+    ids = [dog.id for dog in pair]
+    started = datetime.fromtimestamp(since, UTC)
+    faces = db.scalars(select(Face).where(Face.dog_id.in_(ids))).all()
+    truth = [face for face in faces if face.checked_at and face.checked_at >= started]
+    if {face.dog_id for face in truth} != set(ids):
+        return RedirectResponse(f"/cleanup/swipe?dogs={ids[0]}&dogs={ids[1]}&need=1", status_code=303)
+    examples = {dog_id: np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in truth if face.dog_id == dog_id]) for dog_id in ids}
+    moved = 0
+    for face in [face for face in faces if face not in truth]:
+        vector = np.frombuffer(face.vector, dtype=np.float32)
+        scores = {dog_id: float(np.sort(examples[dog_id] @ vector)[-3:].mean()) for dog_id in ids}
+        target = max(scores, key=scores.get)
+        if target == face.dog_id:
+            continue
+        photo = db.scalar(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == face.dog_id) if face.upload_id else select(Photo).where(Photo.id == face.photo_id))
+        if not photo:
+            continue
+        upload_id, photo_id = photo.upload_id, photo.id
+        reassign_photo(photo_id, str(target), "", db)
+        db.execute(update(Face).where((Face.upload_id == upload_id) & (Face.dog_id == target) if upload_id else Face.photo_id == photo_id).values(confirmed=False, predicted_dog_id=target))
+        db.commit()
+        moved += 1
+    start_recognizer()
+    return RedirectResponse(f"/cleanup?moved={moved}&checked={len(truth)}", status_code=303)
 
 
 @app.post("/cleanup/resort", dependencies=[Depends(require_staff)])
