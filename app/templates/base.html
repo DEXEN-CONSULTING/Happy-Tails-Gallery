@@ -47,18 +47,31 @@
   </svg>
   <header class="topbar">
     <a class="brand" href="{% if request.session.admin or request.session.staff or request.session.guest %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg><span>Happy <span class="brand-accent">Tails</span></span></a>
-    {% if request.session.guest %}
-    <nav class="topnav">
-      <a class="quiet" href="/albums">Albums</a>
-      <form method="post" action="/logout"><button class="quiet" type="submit">Leave</button></form>
-    </nav>
-    {% endif %}
-    {% if request.session.admin or request.session.staff %}
-    <nav class="topnav">
-      {% if request.session.admin %}<a class="quiet" href="/people">People</a>{% endif %}
-      {% if request.session.person and request.session.person != "Owner" %}<a class="quiet" href="/me">My profile</a>{% endif %}
-      <form method="post" action="/logout"><button class="quiet" type="submit">{% if request.session.person %}Sign out {{ request.session.person }}{% else %}Sign out{% endif %}</button></form>
-    </nav>
+    {% if request.session.admin or request.session.staff or request.session.guest %}
+    <details class="menu" data-menu>
+      <summary aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
+      <nav class="menu-panel" aria-label="Menu">
+        <a href="/"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>All dogs</a>
+        <a href="/albums"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Albums</a>
+        {% if request.session.guest %}
+        <form method="post" action="/logout"><button type="submit"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg>Leave</button></form>
+        {% else %}
+        <a href="/inbox"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Upload photos</a>
+        <a href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
+        <a href="/checkin"><svg class="icon" aria-hidden="true"><use href="#i-in"/></svg>Check in or out</a>
+        <hr>
+        <a href="/sort"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Quick sort</a>
+        <a href="/unnamed"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Unnamed</a>
+        <a href="/cleanup"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Clean up photos</a>
+        <a href="/other-photos"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Other photos</a>
+        <hr>
+        {% if request.session.person and request.session.person != "Owner" %}<a href="/me"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>My profile</a>{% endif %}
+        <a href="/crew"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Crew in photos</a>
+        {% if request.session.admin %}<a href="/people"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>People</a>{% endif %}
+        <form method="post" action="/logout"><button type="submit"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg>{% if request.session.person %}Sign out {{ request.session.person }}{% else %}Sign out{% endif %}</button></form>
+        {% endif %}
+      </nav>
+    </details>
     {% endif %}
   </header>
   {% if request.session.guest %}<p class="guest-banner" role="note"><strong>Guest pass.</strong> You can look around but not change anything. If you are part of the crew, ask {{ request.session.contact or "Arturo" }} for an invitation link.</p>{% endif %}

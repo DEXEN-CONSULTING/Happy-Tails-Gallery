@@ -31,7 +31,7 @@
 
 [hidden] { display: none !important; }
 
-html { font-size: 18px; -webkit-text-size-adjust: 100%; }
+html { font-size: 18px; -webkit-text-size-adjust: 100%; overflow-x: clip; }
 
 body {
   margin: 0;
@@ -44,7 +44,7 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 a { color: inherit; }
@@ -714,3 +714,18 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .album-grid img { display: block; width: 100%; height: auto; }
 .album-grid-remove { position: absolute; top: 6px; right: 6px; margin: 0; }
 @media (min-width: 900px) { .album-grid { columns: 5 180px; } }
+.menu { position: relative; flex: none; }
+.menu summary { list-style: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; cursor: pointer; color: var(--ink); }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.menu[open] summary { background: var(--sand); }
+.menu-panel { position: absolute; right: 0; top: calc(100% + 8px); width: min(300px, calc(100vw - 24px)); max-height: calc(100vh - 88px); overflow-y: auto; display: grid; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+.menu-panel a, .menu-panel button { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; font-weight: 700; text-decoration: none; text-align: left; width: 100%; cursor: pointer; }
+.menu-panel a:hover, .menu-panel button:hover { background: var(--sand); }
+.menu-panel .icon { color: var(--lake); }
+.menu-panel hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; width: auto; }
+.menu-panel form { margin: 0; }
+@media (max-width: 560px) {
+  .tabs { width: 100%; flex-wrap: wrap; border-radius: 18px; }
+  .tabs a { flex: 1 1 auto; justify-content: center; padding: 0 12px; border-radius: 14px; }
+}

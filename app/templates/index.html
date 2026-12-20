@@ -1,13 +1,5 @@
 {% extends "base.html" %}
 {% block content %}
-{% if not request.session.guest %}
-<div class="actions">
-  <a class="button primary" href="/inbox"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Upload photos</a>
-  <a class="button" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
-  <a class="button" href="/checkin"><svg class="icon" aria-hidden="true"><use href="#i-in"/></svg>Check in or out</a>
-  <a class="button" href="/albums"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Albums</a>
-</div>
-{% endif %}
 {% if asking and not request.session.guest %}
 <a class="card notice" href="/sort"><strong>{{ asking }} photo{{ "" if asking == 1 else "s" }} need a quick swipe.</strong> The app has it down to two dogs. Tap to choose.</a>
 {% endif %}
