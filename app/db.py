@@ -1,7 +1,7 @@
 import os
 from datetime import date, datetime
 
-from sqlalchemy import ARRAY, Boolean, Integer, Date, DateTime, Float, ForeignKey, LargeBinary, SmallInteger, String, Text, create_engine, false, func, true
+from sqlalchemy import ARRAY, Boolean, Integer, Date, DateTime, Float, ForeignKey, LargeBinary, SmallInteger, String, Text, UniqueConstraint, create_engine, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./happytails.db").replace("postgres://", "postgresql://", 1)
@@ -24,7 +24,11 @@ class Person(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     failed_attempts: Mapped[int] = mapped_column(default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    faces_on: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    faces_on_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    refs: Mapped[list["PersonRef"]] = relationship(cascade="all, delete-orphan")
 
 
 class RolePermission(Base):
@@ -123,6 +127,7 @@ class Upload(Base):
     camera_taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     people: Mapped[int | None] = mapped_column(SmallInteger)
+    people_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")
@@ -217,3 +222,29 @@ class Invite(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     used_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
 
+
+
+class PersonRef(Base):
+    __tablename__ = "person_refs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"), index=True)
+    image_key: Mapped[str] = mapped_column(String(300))
+    vector: Mapped[bytes | None] = mapped_column(LargeBinary)
+    found: Mapped[bool | None] = mapped_column(Boolean)
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PersonPhoto(Base):
+    __tablename__ = "person_photos"
+    __table_args__ = (UniqueConstraint("person_id", "upload_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id", ondelete="CASCADE"), index=True)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"), index=True)
+    score: Mapped[float] = mapped_column(Float, default=0)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    upload: Mapped[Upload] = relationship()

@@ -10,6 +10,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 RUN python -c "from ultralytics import YOLO; YOLO('yolov8n.pt'); YOLO('yolov8n-seg.pt'); from transformers import AutoImageProcessor, AutoModel; AutoImageProcessor.from_pretrained('facebook/dinov2-small'); AutoModel.from_pretrained('facebook/dinov2-small')"
 
+RUN python -c "import urllib.request, os; [urllib.request.urlretrieve(url, path) for url, path in (('https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx', '/srv/yunet.onnx'), ('https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx', '/srv/sface.onnx'))]; assert min(os.path.getsize(path) for path in ('/srv/yunet.onnx', '/srv/sface.onnx')) > 100000"
 COPY main.py .
 
 CMD uvicorn main:app --host :: --port ${PORT:-8080}

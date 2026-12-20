@@ -688,3 +688,8 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .swipe-middle { display: grid; gap: 2px; }
 .swipe-middle .quiet { min-height: 40px; }
 .swipe-hint { text-align: center; margin: 0; }
+.facts { margin: 0 0 18px; padding-left: 20px; display: grid; gap: 6px; }
+.crew-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.crew-list li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.crew-list li:last-child { border-bottom: 0; }
+.facts li { line-height: 1.45; }

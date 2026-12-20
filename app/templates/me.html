@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}My profile · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+{% if not person %}
+<h1>My profile</h1>
+<section class="card"><p class="muted">Profiles are for people who sign in with their name and PIN. Sign out and choose your name to use yours.</p></section>
+{% else %}
+<h1>{{ person.name }}</h1>
+{% if request.query_params.get("error") == "agree" %}<p class="error">Tick the box to say you agree before turning this on.</p>{% elif request.query_params.get("error") == "photo" %}<p class="error">Add at least one photo of yourself that we can read.</p>{% elif request.query_params.get("off") %}<p class="muted">Turned off. Your face fingerprint, the photos you added and the list of photos of you are deleted.</p>{% endif %}
+<section class="card">
+  <h2>Find me in photos</h2>
+  {% if not person.faces_on %}
+  <p>When this is on, the app looks for your face in the crew's photos and shows the ones it finds here and on your crew page, the same way each dog has its photos.</p>
+  <ul class="facts">
+    <li>To find you, it keeps a face fingerprint made from the photos of yourself that you add below. It's used only for this.</li>
+    <li>Only people who turn this on are looked for. Other faces in the photos are not recognized and nothing about them is kept.</li>
+    <li>Only you can turn it on for yourself. Admins can't.</li>
+    <li>You can turn it off at any time. Your fingerprint, the photos you added and the list of photos of you are deleted then.</li>
+  </ul>
+  <form method="post" action="/me/faces" enctype="multipart/form-data" class="stack">
+    <label>1 to 3 clear photos of your face, on your own<input type="file" name="files" accept="image/*" multiple required></label>
+    <label class="check"><input type="checkbox" name="agree" required> I understand and want the app to find me in photos</label>
+    <button class="primary" type="submit">Turn on</button>
+  </form>
+  {% else %}
+  <p>On since {{ person.faces_on_at|age }}. {{ ready }} photo{{ "" if ready == 1 else "s" }} of you ready{% if waiting %}, {{ waiting }} being checked{% endif %}{% if no_face %}, {{ no_face }} without a clear face (add another){% endif %}.</p>
+  <form method="post" action="/me/faces" enctype="multipart/form-data" class="stack">
+    <label>Add another photo of yourself<input type="file" name="files" accept="image/*" multiple required></label>
+    <button class="button" type="submit">Add</button>
+  </form>
+  <form method="post" action="/me/faces/off" data-confirm="Turn off and delete your face fingerprint, the photos you added and the list of photos of you?">
+    <button class="quiet danger-text" type="submit">Turn off and delete my face data</button>
+  </form>
+  {% endif %}
+</section>
+{% if person.faces_on %}
+<section class="card">
+  <h2>Photos of you</h2>
+  {% if photos %}
+  <p class="muted">If one isn't you, open it and tap Not me.</p>
+  {% with dog={"name": person.name, "photos": photos}, public=True, mine=True %}{% include "_gallery.html" %}{% endwith %}
+  {% else %}<p class="muted">None found yet. New and older photos are checked in the background, so come back in a while.</p>{% endif %}
+</section>
+{% endif %}
+<p><a href="/crew">See the crew in photos</a></p>
+{% endif %}
+{% endblock %}

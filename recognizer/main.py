@@ -4,6 +4,7 @@ import threading
 import time
 
 import boto3
+import cv2
 import numpy as np
 import torch
 from botocore.config import Config
@@ -24,6 +25,8 @@ BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
 MAX_WRONG = float(os.getenv("MAX_WRONG_RATE", "0.01"))
 PERSON_CONFIDENCE = float(os.getenv("PERSON_CONFIDENCE", "0.35"))
 PEOPLE_BATCH = int(os.getenv("PEOPLE_BATCH", "300"))
+FACE_MATCH = float(os.getenv("FACE_MATCH", "0.42"))
+FACE_SCORE = float(os.getenv("FACE_SCORE", "0.8"))
 DOG_CLASS = 16
 PERSON_CLASS = 0
 NEUTRAL = (124, 116, 104)
@@ -31,6 +34,12 @@ NEUTRAL = (124, 116, 104)
 torch.set_num_threads(int(os.getenv("THREADS", "2")))
 detector = YOLO("yolov8n.pt")
 segmenter = YOLO("yolov8n-seg.pt")
+try:
+    face_finder = cv2.FaceDetectorYN.create("/srv/yunet.onnx", "", (320, 320), FACE_SCORE, 0.3, 5000)
+    face_reader = cv2.FaceRecognizerSF.create("/srv/sface.onnx", "")
+except cv2.error as error:
+    print(f"face models not loaded {error}", flush=True)
+    face_finder = face_reader = None
 processor = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
 model = AutoModel.from_pretrained("facebook/dinov2-small").eval()
 bucket = os.getenv("S3_BUCKET", "")
@@ -141,6 +150,63 @@ def clean_people(engine):
     return len(images) == PEOPLE_BATCH
 
 
+def load(key: str):
+    return Image.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=key)["Body"].read())).convert("RGB")
+
+
+def faces_in(image):
+    pixels = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+    face_finder.setInputSize((pixels.shape[1], pixels.shape[0]))
+    _, found = face_finder.detect(pixels)
+    vectors = []
+    for face in found if found is not None else []:
+        vector = face_reader.feature(face_reader.alignCrop(pixels, face)).flatten()
+        vectors.append((float(face[2] * face[3]), vector / np.linalg.norm(vector)))
+    return vectors
+
+
+def find_people(engine):
+    if face_finder is None:
+        return False
+    with engine.begin() as connection:
+        pending = connection.execute(text("select id, image_key from person_refs where found is null order by id")).all()
+    for ref in pending:
+        try:
+            found = faces_in(load(ref.image_key))
+        except Exception as error:
+            print(f"person example failed ref={ref.id} {error}", flush=True)
+            found = []
+        with engine.begin() as connection:
+            if found:
+                connection.execute(text("update person_refs set vector = :vector, found = true, ready_at = now() where id = :id"), {"vector": max(found, key=lambda item: item[0])[1].astype(np.float32).tobytes(), "id": ref.id})
+            else:
+                connection.execute(text("update person_refs set found = false where id = :id"), {"id": ref.id})
+    with engine.begin() as connection:
+        refs = connection.execute(text("select r.person_id, r.vector, r.ready_at from person_refs r join people p on p.id = r.person_id where p.faces_on and p.active and r.found")).all()
+        if not refs:
+            return False
+        uploads = connection.execute(text("select id, web_key from uploads where people > 0 and (people_scanned_at is null or people_scanned_at < :latest) order by id desc limit :limit"), {"latest": max(ref.ready_at for ref in refs), "limit": PEOPLE_BATCH}).all()
+    owners = np.array([ref.person_id for ref in refs])
+    matrix = np.stack([np.frombuffer(ref.vector, dtype=np.float32) for ref in refs])
+    matches = 0
+    for upload in uploads:
+        try:
+            found = faces_in(load(upload.web_key))
+        except Exception as error:
+            print(f"people search failed upload={upload.id} {error}", flush=True)
+            found = []
+        with engine.begin() as connection:
+            for _, vector in found:
+                scores = matrix @ vector
+                best = int(scores.argmax())
+                if scores[best] >= FACE_MATCH:
+                    matches += connection.execute(text("insert into person_photos (person_id, upload_id, score, hidden, created_at) select :person_id, :upload_id, :score, false, now() where exists (select 1 from people where id = :person_id and faces_on) on conflict (person_id, upload_id) do nothing"), {"person_id": int(owners[best]), "upload_id": upload.id, "score": float(scores[best])}).rowcount
+            connection.execute(text("update uploads set people_scanned_at = now() where id = :id"), {"id": upload.id})
+    if uploads or pending:
+        print(f"people search examples={len(pending)} uploads={len(uploads)} found={matches}", flush=True)
+    return len(uploads) == PEOPLE_BATCH
+
+
 def best_dog(vector, refs, match, margin):
     if not refs:
         return None, 0.0, []
@@ -202,7 +268,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'people'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'people_scanned_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
@@ -246,6 +312,7 @@ def run():
                 connection.execute(text("update uploads set status = :status, people = :people where id = :id"), {"status": "done" if vectors else "no_dog", "people": people, "id": upload.id})
             print(f"sorted upload={upload.id} dogs={len(vectors)} people={people} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         more = clean_people(engine)
+        more = find_people(engine) or more
         with engine.begin() as connection:
             refs = refs_from(connection)
             for face in connection.execute(text("select id, upload_id, vector, not_dogs, group_key from faces where dog_id is null and predicted_dog_id is null and upload_id is not null and (group_key > 0 or (group_key is null and cardinality(candidates) > 0))")).all():
@@ -280,6 +347,9 @@ def run():
 
 @app.on_event("startup")
 def startup():
+    if face_finder is not None:
+        from ultralytics.utils import ASSETS
+        print(f"face check sample_faces={len(faces_in(Image.open(ASSETS / 'zidane.jpg').convert('RGB')))}", flush=True)
     if lock.acquire(blocking=False):
         threading.Thread(target=run, daemon=True).start()
 

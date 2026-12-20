@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Crew · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/me"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>My profile</a>
+<h1>Crew in photos</h1>
+<p class="muted">Only people who turned on Find me in photos in their profile are here.</p>
+<section class="card">
+  {% if rows %}
+  <ul class="crew-list">
+    {% for person, count in rows %}<li><a href="/crew/{{ person.id }}">{{ person.name }}</a><span class="muted">{{ count }} photo{{ "" if count == 1 else "s" }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted">Nobody has turned it on yet.</p>{% endif %}
+</section>
+{% endblock %}

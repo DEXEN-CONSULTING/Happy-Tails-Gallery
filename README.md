@@ -22,6 +22,10 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 
 `tools/happy_tails_photos.py` groups a folder of photos by dog and uploads the named groups. See `tools/README.md` (in Spanish) for how to run it on Windows.
 
+## Find me in photos
+
+Each crew member can turn this on in My profile, for themselves only, after a short notice; it is off by default and admins can't turn it on for anyone. They add 1 to 3 photos of their face. The recognizer (OpenCV's YuNet face finder and SFace) makes a face fingerprint from those photos and looks for it in uploads where it saw people. Faces that don't match anyone who turned it on are not kept in any form. Matches show in My profile and on the crew page (`/crew`), where Not me hides a wrong one. Turning it off, or an admin making the person inactive, deletes the example photos, the fingerprints and the list of matches.
+
 ## Environment variables
 
 | Variable | Use |
@@ -35,6 +39,7 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 | `INVITE_DAYS` | How many days an invitation link works. Default 7 |
 | `SWIPE_BAND` | How far below the automatic match level a photo still goes to the swipe queue with its two most likely dogs. Set it on both the app and the recognizer. Default 0.12 |
 | `PERSON_CONFIDENCE`, `PEOPLE_BATCH` | Recognizer: how sure it must be that a shape is a person before it blanks that person out of a dog's fingerprint (default 0.35), and how many older photos it checks for people per pass (default 300). It finds people only, never who they are, and stores just how many it saw (`people` on uploads and dog photos) |
+| `FACE_MATCH`, `FACE_SCORE` | Recognizer, Find me in photos: how close a face must be to someone's own example photos to count as them (default 0.42), and how sure it must be that something is a face (default 0.8) |
 | `CONFLICT_GAP` | How much more a photo must look like the other dog before a swipe answer is held for an admin to check. Default 0.08 |
 | `SEED_SAMPLES` | `true` adds the 8 sample dogs from `samples/` (drawn pictures, made-up owners) on start |
 

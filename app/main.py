@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, Face, Person, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, Face, Person, PersonPhoto, PersonRef, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -62,6 +62,9 @@ with engine.begin() as connection:
             connection.execute(text(f"UPDATE {table} SET taken_at = NULL WHERE taken_at < created_at - :window OR taken_at > created_at + interval '1 day'"), {"window": PHOTO_DATE_WINDOW})
     for table in ("uploads", "dog_photos"):
         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS people SMALLINT"))
+    connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
+    connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on_at TIMESTAMP WITH TIME ZONE"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
     if "box" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
@@ -393,6 +396,7 @@ def pin_login(request: Request, person_id: int, pin: str = Form(...), db: Sessio
         request.session.clear()
         request.session["admin" if person.role == "admin" else "staff"] = True
         request.session["person"] = person.name
+        request.session["person_id"] = person.id
         return RedirectResponse("/", status_code=303)
     if not locked:
         person.failed_attempts += 1
@@ -482,13 +486,15 @@ def join(request: Request, token: str, name: str = Form(...), pin: str = Form(..
     error = "Please write your name." if not name else "The PIN has to be exactly 4 numbers." if not re.fullmatch(r"\d{4}", pin) else "The two PINs don't match." if pin != pin_again else "Someone with that name is already on the list. Try adding your last name." if db.scalar(select(Person.id).where(func.lower(Person.name) == name.lower())) else ""
     if error:
         return templates.TemplateResponse(request, "join.html", {"error": error, "name": name}, status_code=400)
-    db.add(Person(name=name, role="staff", pin_hash=hash_pin(pin)))
+    person = Person(name=name, role="staff", pin_hash=hash_pin(pin))
+    db.add(person)
     invite.used_at = datetime.now(UTC)
     invite.used_by = name
     db.commit()
     request.session.clear()
     request.session["staff"] = True
     request.session["person"] = name
+    request.session["person_id"] = person.id
     return RedirectResponse("/", status_code=303)
 
 
@@ -523,12 +529,100 @@ def update_person(person_id: int, role: str = Form("staff"), pin: str = Form("")
         return RedirectResponse("/people?error=pin", status_code=303)
     person.role = role if role in ROLES else "staff"
     person.active = active == "on"
+    if not person.active:
+        forget_face(person, db)
     if pin:
         person.pin_hash = hash_pin(pin)
         person.failed_attempts = 0
         person.locked_until = None
     db.commit()
     return RedirectResponse("/people", status_code=303)
+
+
+def signed_in_person(request: Request, db: Session):
+    person = db.get(Person, request.session.get("person_id") or 0) or db.scalar(select(Person).where(Person.name == request.session.get("person", "")))
+    return person if person and person.active else None
+
+
+def forget_face(person: Person, db: Session):
+    storage.delete([ref.image_key for ref in person.refs])
+    person.refs.clear()
+    db.execute(delete(PersonPhoto).where(PersonPhoto.person_id == person.id))
+    person.faces_on = False
+    person.faces_on_at = None
+
+
+def photos_of(person: Person, db: Session):
+    return db.scalars(select(Upload).join(PersonPhoto, PersonPhoto.upload_id == Upload.id).where(PersonPhoto.person_id == person.id, PersonPhoto.hidden.is_(False)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc())).all()
+
+
+@app.get("/me", dependencies=[Depends(require_staff)])
+def my_profile(request: Request, db: Session = Depends(get_db)):
+    person = signed_in_person(request, db)
+    photos = photos_of(person, db) if person and person.faces_on else []
+    refs = person.refs if person else []
+    return templates.TemplateResponse(request, "me.html", {"person": person, "photos": photos, "ready": sum(ref.found is True for ref in refs), "waiting": sum(ref.found is None for ref in refs), "no_face": sum(ref.found is False for ref in refs)})
+
+
+@app.post("/me/faces", dependencies=[Depends(require_staff)])
+def turn_on_faces(request: Request, files: list[UploadFile], agree: str = Form(""), db: Session = Depends(get_db)):
+    person = signed_in_person(request, db)
+    if not person:
+        return RedirectResponse("/me", status_code=303)
+    if agree != "on" and not person.faces_on:
+        return RedirectResponse("/me?error=agree", status_code=303)
+    failed = [ref for ref in person.refs if ref.found is False]
+    storage.delete([ref.image_key for ref in failed])
+    for ref in failed:
+        person.refs.remove(ref)
+    for upload_file in [item for item in files if item.filename][:3]:
+        try:
+            _, _, variants, _ = render_variants(upload_file.file.read())
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+            return RedirectResponse("/me?error=photo", status_code=303)
+        key = f"people/{person.id}/{uuid4().hex}.jpg"
+        storage.put(key, variants["web"], "image/jpeg")
+        person.refs.append(PersonRef(image_key=key))
+    if not person.refs:
+        return RedirectResponse("/me?error=photo", status_code=303)
+    if not person.faces_on:
+        person.faces_on = True
+        person.faces_on_at = datetime.now(UTC)
+    db.commit()
+    start_recognizer()
+    return RedirectResponse("/me?on=1", status_code=303)
+
+
+@app.post("/me/faces/off", dependencies=[Depends(require_staff)])
+def turn_off_faces(request: Request, db: Session = Depends(get_db)):
+    person = signed_in_person(request, db)
+    if person:
+        forget_face(person, db)
+        db.commit()
+    return RedirectResponse("/me?off=1", status_code=303)
+
+
+@app.post("/me/photos/{upload_id}/not-me", dependencies=[Depends(require_staff)])
+def not_me(request: Request, upload_id: int, db: Session = Depends(get_db)):
+    person = signed_in_person(request, db)
+    if person:
+        db.execute(update(PersonPhoto).where(PersonPhoto.person_id == person.id, PersonPhoto.upload_id == upload_id).values(hidden=True))
+        db.commit()
+    return RedirectResponse("/me", status_code=303)
+
+
+@app.get("/crew", dependencies=[Depends(require_staff)])
+def crew(request: Request, db: Session = Depends(get_db)):
+    rows = db.execute(select(Person, func.count(PersonPhoto.id)).outerjoin(PersonPhoto, (PersonPhoto.person_id == Person.id) & PersonPhoto.hidden.is_(False)).where(Person.active.is_(True), Person.faces_on.is_(True)).group_by(Person.id).order_by(func.lower(Person.name))).all()
+    return templates.TemplateResponse(request, "crew.html", {"rows": rows})
+
+
+@app.get("/crew/{person_id}", dependencies=[Depends(require_staff)])
+def crew_person(request: Request, person_id: int, db: Session = Depends(get_db)):
+    person = db.get(Person, person_id)
+    if not person or not person.active or not person.faces_on:
+        raise HTTPException(status_code=404)
+    return templates.TemplateResponse(request, "crew_person.html", {"person": person, "photos": photos_of(person, db)})
 
 
 @app.post("/logout")

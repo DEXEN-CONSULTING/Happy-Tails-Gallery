@@ -56,6 +56,7 @@
     {% if request.session.admin or request.session.staff %}
     <nav class="topnav">
       {% if request.session.admin %}<a class="quiet" href="/people">People</a>{% endif %}
+      {% if request.session.person and request.session.person != "Owner" %}<a class="quiet" href="/me">My profile</a>{% endif %}
       <form method="post" action="/logout"><button class="quiet" type="submit">{% if request.session.person %}Sign out {{ request.session.person }}{% else %}Sign out{% endif %}</button></form>
     </nav>
     {% endif %}

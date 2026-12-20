@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ person.name }} · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/crew"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Crew</a>
+<h1>{{ person.name }}</h1>
+<section class="card">
+  {% if photos %}{% with dog={"name": person.name, "photos": photos}, public=True %}{% include "_gallery.html" %}{% endwith %}{% else %}<p class="muted">No photos found yet.</p>{% endif %}
+</section>
+{% endblock %}
