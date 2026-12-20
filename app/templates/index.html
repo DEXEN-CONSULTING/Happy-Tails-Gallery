@@ -6,7 +6,6 @@
   <a class="button" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
   <a class="button" href="/checkin"><svg class="icon" aria-hidden="true"><use href="#i-in"/></svg>Check in or out</a>
   <a class="button" href="/albums"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Albums</a>
-  <a class="button" href="/sections"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Sections</a>
 </div>
 {% endif %}
 {% if asking and not request.session.guest %}
@@ -18,32 +17,68 @@
   {% if unnamed %}<strong>{{ unnamed }} waiting for a name.</strong> Tap to name them.{% endif %}
 </a>
 {% endif %}
+<nav class="view-picker" aria-label="How to show the dogs">
+  <div class="tabs" role="group" aria-label="Group">
+    {% for key, label in groups.items() %}<a href="/?group={{ key }}"{% if group == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </div>
+  <div class="tabs" role="group" aria-label="Which dogs">
+    {% for key, label in shows.items() %}<a href="/?show={{ key }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </div>
+</nav>
 <label class="search">
   <span class="sr-only">Find a dog</span>
   <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
 </label>
-<p class="muted count">{{ total }} dog{{ "" if total == 1 else "s" }} staying with us{% if away %} · <a class="link" href="/away">{{ away }} not here right now</a>{% endif %}</p>
-{% for section, dogs in sections %}
-<section class="section" data-section>
-  <h2>{{ section }}</h2>
+<p class="muted count">{% if show == "here" %}{{ total }} dog{{ "" if total == 1 else "s" }} staying with us{% if away %} · {{ away }} not here right now{% endif %}{% elif show == "away" %}{{ total }} dog{{ "" if total == 1 else "s" }} not here right now{% else %}{{ total }} dog{{ "" if total == 1 else "s" }} in all · {{ here }} here now{% endif %}</p>
+{% if group == "section" and not request.session.guest %}
+<section class="card section-admin">
+  {% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}
+  {% if request.session.admin %}
+  <form method="post" action="/sections" class="add-row">
+    <input type="hidden" name="next" value="/?group=section">
+    <label class="sr-only" for="new-section">New section name</label>
+    <input id="new-section" name="name" placeholder="New section, like Back field" required autocomplete="off">
+    <button class="primary" type="submit">Add section</button>
+  </form>
+  {% endif %}
+  <a class="button" href="/sections"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Move dogs between sections</a>
+</section>
+{% endif %}
+{% for title, dogs in sections %}
+<section class="section{% if not title %} section-plain{% endif %}" data-section>
+  {% if group == "section" %}
+  <div class="section-head">
+    <h2>{{ title.name if title else "No section yet" }} <span class="muted">({{ dogs|length }})</span></h2>
+    {% if title and request.session.admin %}
+    <form method="post" action="/sections/{{ title.id }}/delete" data-confirm="Remove the {{ title.name }} section? Its dogs stay, with no section.">
+      <input type="hidden" name="next" value="/?group=section">
+      <button class="quiet danger-text" type="submit">Remove</button>
+    </form>
+    {% endif %}
+  </div>
+  {% elif title %}
+  <h2>{{ title }}</h2>
+  {% endif %}
   <ul class="dog-grid">
     {% for dog in dogs %}
     <li data-name="{{ dog.name|lower }}">
       <a class="dog-card" href="/dogs/{{ dog.id }}">
         {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
         <span class="dog-name">{{ dog.name }}</span>
-        <span class="dog-meta">{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}{% if dog.size %} · {{ dog.size }}{% endif %}</span>
+        <span class="dog-meta">{% if show == "all" and not dog.present %}<span class="status away">Not here</span> {% endif %}{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}{% if dog.size %} · {{ dog.size }}{% endif %}</span>
       </a>
     </li>
+    {% else %}
+    <li class="muted">No dogs in this section.</li>
     {% endfor %}
   </ul>
 </section>
 {% else %}
 <section class="card empty-state">
   <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
-  <p><strong>{% if away %}No dogs staying right now{% else %}No dogs yet{% endif %}</strong></p>
-  <p class="muted">{% if away %}Check a dog in when it arrives.{% else %}Add the first dog to start sharing photos with owners.{% endif %}</p>
-  {% if not request.session.guest %}<a class="button primary" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>{% endif %}
+  <p><strong>{% if show == "here" and away %}No dogs staying right now{% elif show == "away" %}Every dog is here{% else %}No dogs yet{% endif %}</strong></p>
+  <p class="muted">{% if show == "here" and away %}Check a dog in when it arrives.{% elif show == "away" %}When a dog goes home, check it out and it shows up here.{% else %}Add the first dog to start sharing photos with owners.{% endif %}</p>
+  {% if not request.session.guest and show != "away" %}<a class="button primary" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>{% endif %}
 </section>
 {% endfor %}
 <p class="other-link">{% if others %}<a class="link" href="/other-photos">Other photos ({{ others }})</a>{% endif %}{% if others and not request.session.guest %} · {% endif %}{% if not request.session.guest %}<a class="link" href="/cleanup">Clean up photos</a>{% endif %}</p>

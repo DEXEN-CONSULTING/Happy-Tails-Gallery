@@ -39,6 +39,8 @@ PIN_LOCK = timedelta(minutes=5)
 INVITE_LIFE = timedelta(days=float(os.getenv("INVITE_DAYS", "7")))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
+GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
+GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
@@ -532,18 +534,33 @@ def logout(request: Request):
 
 
 @app.get("/", dependencies=[Depends(require_viewer)])
-def index(request: Request, db: Session = Depends(get_db)):
-    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(True)).order_by(Dog.name)).all()
-    names = section_names(db)
-    sections = [(name, [dog for dog in dogs if dog.section == name]) for name in names]
-    sections.append(("No section yet", [dog for dog in dogs if dog.section not in names]))
-    sections = [(name, group) for name, group in sections if group]
+def index(request: Request, group: str = "", show: str = "", error: str = "", db: Session = Depends(get_db)):
+    group = group if group in GALLERY_GROUPS else request.session.get("group", "none")
+    show = show if show in GALLERY_SHOWS else request.session.get("show", "here")
+    request.session["group"], request.session["show"] = group, show
+    query = select(Dog).options(selectinload(Dog.photos)).order_by(func.lower(Dog.name))
+    dogs = db.scalars(query.where(Dog.present.is_(show == "here")) if show != "all" else query).all()
+    rows = db.scalars(select(Section).order_by(Section.position, Section.id)).all()
+    names = [row.name for row in rows]
+    if group == "section":
+        sections = [(row, [dog for dog in dogs if dog.section == row.name]) for row in rows]
+        sections.append((None, [dog for dog in dogs if dog.section not in names]))
+        sections = [(row, members) for row, members in sections if members or (row and request.session.get("admin"))]
+    elif group == "date":
+        stamp = lambda dog: dog.arrival or dog.created_at.date()
+        dogs = sorted(dogs, key=stamp, reverse=True)
+        sections = [(month, [dog for dog in dogs if stamp(dog).strftime("%B %Y") == month]) for month in dict.fromkeys(stamp(dog).strftime("%B %Y") for dog in dogs)]
+    elif group == "name":
+        sections = [(letter, [dog for dog in dogs if (dog.name[:1].upper() or "#") == letter]) for letter in dict.fromkeys(dog.name[:1].upper() or "#" for dog in dogs)]
+    else:
+        sections = [("", dogs)] if dogs else []
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog"))
     asking = db.scalar(select(func.count(Face.id)).where(Face.dog_id.is_(None), Face.group_key.is_(None), Face.upload_id.is_not(None), func.cardinality(Face.candidates) == 2))
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
     others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept"))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking})
+    here = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(True)))
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
 
 
 @app.get("/other-photos", dependencies=[Depends(require_viewer)])
@@ -615,13 +632,14 @@ def move_dogs(dog_ids: list[int] = Form([]), section: str = Form(""), db: Sessio
 
 
 @app.post("/sections", dependencies=[Depends(require_admin)])
-def create_section(name: str = Form(...), db: Session = Depends(get_db)):
+def create_section(name: str = Form(...), next: str = Form("/sections"), db: Session = Depends(get_db)):
+    back = next if next.startswith("/") and not next.startswith("//") else "/sections"
     name = name.strip()[:80]
     if not name or name in section_names(db):
-        return RedirectResponse("/sections?error=exists" if name else "/sections", status_code=303)
+        return RedirectResponse(back + ("&" if "?" in back else "?") + "error=exists" if name else back, status_code=303)
     db.add(Section(name=name, position=(db.scalar(select(func.max(Section.position))) or 0) + 1))
     db.commit()
-    return RedirectResponse("/sections", status_code=303)
+    return RedirectResponse(back, status_code=303)
 
 
 @app.post("/sections/{section_id}", dependencies=[Depends(require_admin)])
@@ -652,12 +670,12 @@ def move_section(section_id: int, direction: str = Form(...), db: Session = Depe
 
 
 @app.post("/sections/{section_id}/delete", dependencies=[Depends(require_admin)])
-def delete_section(section_id: int, db: Session = Depends(get_db)):
+def delete_section(section_id: int, next: str = Form("/sections"), db: Session = Depends(get_db)):
     section = get_section(section_id, db)
     db.execute(update(Dog).where(Dog.section == section.name).values(section=""))
     db.delete(section)
     db.commit()
-    return RedirectResponse("/sections", status_code=303)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/sections", status_code=303)
 
 
 @app.get("/dogs/new", dependencies=[Depends(require_staff)])

@@ -10,8 +10,8 @@
 </li>
 {% endmacro %}
 {% block content %}
-<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
-<h1>Sections</h1>
+<a class="back" href="/?group=section"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Dogs by section</a>
+<h1>Move dogs between sections</h1>
 <p class="muted">Tap a dog to choose it, then pick where it goes. You can choose several dogs and move them together.</p>
 {% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}
 {% if request.session.admin %}

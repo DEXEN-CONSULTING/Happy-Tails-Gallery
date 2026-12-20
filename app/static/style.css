@@ -667,3 +667,13 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .guest-enter { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
 .guest-enter p { margin: 6px 0 0; }
 [data-sort] h1 { margin-bottom: 0; }
+
+.view-picker { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 12px; }
+.view-picker .tabs { margin: 0; overflow-x: auto; scrollbar-width: none; }
+.view-picker .tabs a { white-space: nowrap; padding: 0 14px; }
+.section-admin { display: grid; gap: 12px; }
+.section-admin .button { justify-self: start; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.section-head h2 { margin-bottom: 12px; }
+.section-head form { margin: 0; }
+.dog-meta .status { margin-right: 4px; }
