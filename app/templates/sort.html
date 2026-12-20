@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Quick sort · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<section class="swipe" data-sort>
+  <h1>Which dog is it?</h1>
+  <p class="muted small-text">The app isn't sure, but it has it down to two dogs. Swipe toward the right one, or up if it's neither.</p>
+  <header class="swipe-head">
+    <div class="swipe-dog swipe-dog-left"><img data-face-left data-blank="{{ url_for('static', path='favicon.svg') }}" alt=""><span><strong data-name-left></strong><small>Swipe left</small></span></div>
+    <div class="swipe-dog swipe-dog-right"><img data-face-right data-blank="{{ url_for('static', path='favicon.svg') }}" alt=""><span><strong data-name-right></strong><small>Swipe right</small></span></div>
+  </header>
+  <div class="swipe-stage">
+    <ol class="swipe-deck" data-deck>
+      {% for face, left, right in cards %}
+      <li class="swipe-card" data-face="{{ face.id }}" data-left-id="{{ left.id }}" data-left-name="{{ left.name }}" data-left-thumb="{{ left.thumb }}" data-right-id="{{ right.id }}" data-right-name="{{ right.name }}" data-right-thumb="{{ right.thumb }}">
+        <img src="{{ photo_url(face.upload.thumb_key) }}" alt="Photo to sort" draggable="false" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}">
+        <span class="swipe-tag swipe-tag-left">{{ left.name }}</span>
+        <span class="swipe-tag swipe-tag-right">{{ right.name }}</span>
+        <span class="swipe-tag swipe-tag-up">Neither</span>
+      </li>
+      {% endfor %}
+    </ol>
+    <div class="swipe-empty empty-state" data-empty{% if cards %} hidden{% endif %}>
+      <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+      <p><strong>Nothing to sort right now</strong></p>
+      <a class="button" href="/sort">Check again</a>
+    </div>
+  </div>
+  <p class="swipe-progress muted small-text" aria-live="polite" data-progress></p>
+  <div class="swipe-buttons">
+    <button class="button" type="button" data-choice="left"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span></span></button>
+    <button class="quiet" type="button" data-choice="up">Neither</button>
+    <button class="button" type="button" data-choice="right"><span></span><svg class="icon flip" aria-hidden="true"><use href="#i-back"/></svg></button>
+  </div>
+  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for neither.</p>
+  <p class="muted small-text swipe-progress">Neither shows the next two dogs it could be. If none fit, the photo goes to Unnamed.</p>
+</section>
+{% endblock %}

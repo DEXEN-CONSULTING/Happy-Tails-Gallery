@@ -37,6 +37,8 @@ ACTIONS = {"check_in": "Check dogs in", "check_out": "Check dogs out"}
 PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
 INVITE_LIFE = timedelta(days=float(os.getenv("INVITE_DAYS", "7")))
+SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
+CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
@@ -58,6 +60,9 @@ with engine.begin() as connection:
             connection.execute(text(f"UPDATE {table} SET taken_at = NULL WHERE taken_at < created_at - :window OR taken_at > created_at + interval '1 day'"), {"window": PHOTO_DATE_WINDOW})
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
+    if "review" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
+        connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS candidates INTEGER[] NOT NULL DEFAULT '{}'"))
+        connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS review BOOLEAN NOT NULL DEFAULT false"))
     if "not_dogs" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
         connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS checked_at TIMESTAMP WITH TIME ZONE"))
         connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS not_dogs INTEGER[] NOT NULL DEFAULT '{}'"))
@@ -334,7 +339,19 @@ def health():
 @app.get("/login")
 def login_form(request: Request, db: Session = Depends(get_db)):
     people = db.scalars(select(Person).where(Person.active.is_(True)).order_by(Person.name)).all()
-    return templates.TemplateResponse(request, "login.html", {"error": False, "people": people})
+    return templates.TemplateResponse(request, "login.html", {"error": False, "people": people, "guest_on": bool(setting("guest_token", db))})
+
+
+@app.post("/login/guest")
+def login_guest(request: Request, db: Session = Depends(get_db)):
+    current = setting("guest_token", db)
+    if not current:
+        return RedirectResponse("/login", status_code=303)
+    request.session.clear()
+    request.session["guest"] = current
+    request.session["person"] = "Guest"
+    request.session["contact"] = setting("invite_contact", db, "Arturo")
+    return RedirectResponse("/", status_code=303)
 
 
 @app.post("/login")
@@ -345,7 +362,7 @@ def login(request: Request, password: str = Form(...), db: Session = Depends(get
         request.session["person"] = "Owner"
         return RedirectResponse("/", status_code=303)
     people = db.scalars(select(Person).where(Person.active.is_(True)).order_by(Person.name)).all()
-    return templates.TemplateResponse(request, "login.html", {"error": True, "people": people}, status_code=401)
+    return templates.TemplateResponse(request, "login.html", {"error": True, "people": people, "guest_on": bool(setting("guest_token", db))}, status_code=401)
 
 
 @app.get("/login/{person_id}")
@@ -523,9 +540,10 @@ def index(request: Request, db: Session = Depends(get_db)):
     sections = [(name, group) for name, group in sections if group]
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog"))
+    asking = db.scalar(select(func.count(Face.id)).where(Face.dog_id.is_(None), Face.group_key.is_(None), Face.upload_id.is_not(None), func.cardinality(Face.candidates) == 2))
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
     others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept"))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away, "others": others})
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking})
 
 
 @app.get("/other-photos", dependencies=[Depends(require_viewer)])
@@ -770,7 +788,13 @@ def reassign_photo(photo_id: int, target: str = Form(""), next: str = Form(""), 
 def cleanup_page(request: Request, db: Session = Depends(get_db)):
     everyone = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
     pending = db.scalar(select(func.count(Face.id)).where(Face.dog_id.is_(None), Face.predicted_dog_id.is_(None), Face.group_key > 0, Face.upload_id.is_not(None)))
-    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending})
+    conflicts = []
+    if request.session.get("admin"):
+        names = {dog.id: dog.name for dog in everyone}
+        for face in db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.review.is_(True), Face.dog_id.is_not(None)).order_by(Face.checked_at.desc()).limit(40)):
+            ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
+            conflicts.append({"face": face, "chosen": names.get(face.dog_id, ""), "model": next((names.get(dog_id, "") for dog_id, _ in ranked if dog_id != face.dog_id), "")})
+    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending, "conflicts": conflicts})
 
 
 def cleanup_pair(dogs: list[int], db: Session):
@@ -1149,4 +1173,81 @@ def public_album(request: Request, token: str, db: Session = Depends(get_db)):
     if not album:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(request, "album_public.html", {"album": album, "public": True})
+
+
+def dog_scores(face: Face, db: Session, only: list[int] | None = None):
+    query = select(Face.dog_id, Face.vector).where(Face.dog_id.is_not(None), Face.review.is_(False), Face.id != face.id)
+    rows = db.execute(query.where(Face.dog_id.in_(only)) if only else query.where(Face.dog_id.not_in(face.not_dogs or [-1]))).all()
+    if not rows:
+        return {}
+    labels = np.array([row.dog_id for row in rows])
+    sims = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows]) @ np.frombuffer(face.vector, dtype=np.float32)
+    return {int(dog_id): float(sims[labels == dog_id].max()) for dog_id in np.unique(labels)}
+
+
+def card_dog(dog: Dog):
+    return {"id": dog.id, "name": dog.name, "thumb": storage.small_url(dog.cover.thumb_key) if dog.cover else ""}
+
+
+@app.get("/sort", dependencies=[Depends(require_staff)])
+def sort_page(request: Request, db: Session = Depends(get_db)):
+    faces = db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.dog_id.is_(None), Face.group_key.is_(None), Face.upload_id.is_not(None), func.cardinality(Face.candidates) == 2).order_by(Face.id).limit(80)).all()
+    dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_({dog_id for face in faces for dog_id in face.candidates})))}
+    cards = [(face, card_dog(dogs[face.candidates[0]]), card_dog(dogs[face.candidates[1]])) for face in faces if all(dog_id in dogs for dog_id in face.candidates)]
+    return templates.TemplateResponse(request, "sort.html", {"cards": cards})
+
+
+@app.post("/sort/{face_id}", dependencies=[Depends(require_staff)])
+def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get_db)):
+    face = db.get(Face, face_id)
+    if not face or face.dog_id is not None or len(face.candidates) != 2:
+        return JSONResponse({"done": True})
+    if choice.isdigit() and int(choice) in face.candidates:
+        chosen = int(choice)
+        scores = dog_scores(face, db, face.candidates)
+        other = next(dog_id for dog_id in face.candidates if dog_id != chosen)
+        conflict = chosen in scores and scores.get(other, -1.0) - scores[chosen] > CONFLICT_GAP
+        face.dog_id = chosen
+        face.candidates = []
+        face.checked_at = datetime.now(UTC)
+        face.confirmed = not conflict
+        face.review = conflict
+        link_photo(face.upload, chosen, db)
+        db.commit()
+        return JSONResponse({"done": True, "conflict": conflict})
+    face.not_dogs = sorted(set(face.not_dogs) | set(face.candidates))
+    ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
+    match = db.scalar(select(RecognizerSetting.value).where(RecognizerSetting.name == "match")) or 0.72
+    if len(ranked) >= 2 and ranked[0][1] >= match - SWIPE_BAND:
+        face.candidates = [ranked[0][0], ranked[1][0]]
+        db.commit()
+        pair = [db.get(Dog, dog_id) for dog_id in face.candidates]
+        return JSONResponse({"next": {"left": card_dog(pair[0]), "right": card_dog(pair[1])}})
+    face.candidates = []
+    face.group_key = face.id
+    face.checked_at = datetime.now(UTC)
+    db.commit()
+    return JSONResponse({"done": True, "unnamed": True})
+
+
+@app.post("/sort/{face_id}/review", dependencies=[Depends(require_admin)])
+def sort_review(face_id: int, action: str = Form(...), db: Session = Depends(get_db)):
+    face = db.get(Face, face_id)
+    if face and face.review and face.dog_id:
+        if action == "keep":
+            face.review = False
+            face.confirmed = True
+        else:
+            scores = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
+            other = next((dog_id for dog_id, _ in scores if dog_id != face.dog_id), None)
+            photo = db.scalar(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == face.dog_id))
+            if photo:
+                db.delete(photo)
+            face.candidates = [face.dog_id, other] if other else []
+            face.group_key = None if other else face.id
+            face.dog_id = None
+            face.review = False
+            face.confirmed = False
+        db.commit()
+    return RedirectResponse("/cleanup#review", status_code=303)
 

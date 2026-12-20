@@ -298,43 +298,22 @@ document.querySelectorAll("form[data-pick-photos]").forEach((form) => {
   refresh();
 });
 
-document.querySelectorAll("[data-swipe]").forEach((swipe) => {
-  const deck = swipe.querySelector("[data-deck]");
-  const empty = swipe.querySelector("[data-empty]");
-  const progress = swipe.querySelector("[data-progress]");
-  const finish = swipe.querySelector("[data-finish]");
-  const ids = { left: swipe.dataset.left, right: swipe.dataset.right };
-  const counts = { [ids.left]: 0, [ids.right]: 0 };
-  let left = Number(swipe.dataset.total);
-  let busy = false;
+const swipeable = (root, send) => {
+  const deck = root.querySelector("[data-deck]");
   const top = () => deck.querySelector(".swipe-card:not(.is-gone)");
-  const refresh = () => {
-    progress.textContent = left ? `${left} photo${left === 1 ? "" : "s"} to go` : "All done";
-    swipe.querySelectorAll("[data-count]").forEach((count) => { count.textContent = counts[count.dataset.count]; });
-    finish.disabled = !counts[ids.left] || !counts[ids.right];
-    empty.hidden = Boolean(top());
-  };
-  const send = async (card, direction) => {
+  let busy = false;
+  const go = async (card, direction) => {
     if (busy || !card) return;
     busy = true;
     card.classList.add("is-gone", `to-${direction}`);
-    const body = new FormData();
-    body.append("photo_id", card.dataset.photo);
-    body.append("choice", direction === "up" ? "neither" : ids[direction]);
-    body.append("dogs", ids.left);
-    body.append("dogs", ids.right);
-    const response = await fetch("/cleanup/swipe", { method: "POST", body }).catch(() => null);
+    const keep = await send(card, direction).catch(() => "failed");
     busy = false;
-    if (!response || !response.ok) {
+    if (keep) {
       card.classList.remove("is-gone", `to-${direction}`);
       card.style.transform = "";
-      progress.textContent = "That one didn't save. Please try again.";
       return;
     }
-    if (direction !== "up") counts[ids[direction]] += 1;
-    left -= 1;
     setTimeout(() => card.remove(), 400);
-    refresh();
   };
   let start = null;
   deck.addEventListener("pointerdown", (event) => {
@@ -359,18 +338,91 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
     start = null;
     card.classList.remove("is-dragging");
     card.dataset.lean = "";
-    if (dy < -90 && Math.abs(dy) > Math.abs(dx)) send(card, "up");
-    else if (Math.abs(dx) > 90) send(card, dx > 0 ? "right" : "left");
+    if (dy < -90 && Math.abs(dy) > Math.abs(dx)) go(card, "up");
+    else if (Math.abs(dx) > 90) go(card, dx > 0 ? "right" : "left");
     else card.style.transform = "";
   };
   deck.addEventListener("pointerup", release);
   deck.addEventListener("pointercancel", release);
-  swipe.querySelectorAll("[data-choice]").forEach((button) => button.addEventListener("click", () => send(top(), button.dataset.choice)));
+  root.querySelectorAll("[data-choice]").forEach((button) => button.addEventListener("click", () => go(top(), button.dataset.choice)));
   document.addEventListener("keydown", (event) => {
     const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up" }[event.key];
     if (!direction || event.target.closest?.("input, textarea, select, dialog[open]")) return;
     event.preventDefault();
-    send(top(), direction);
+    go(top(), direction);
+  });
+  return top;
+};
+
+document.querySelectorAll("[data-swipe]").forEach((swipe) => {
+  const empty = swipe.querySelector("[data-empty]");
+  const progress = swipe.querySelector("[data-progress]");
+  const finish = swipe.querySelector("[data-finish]");
+  const ids = { left: swipe.dataset.left, right: swipe.dataset.right };
+  const counts = { [ids.left]: 0, [ids.right]: 0 };
+  let left = Number(swipe.dataset.total);
+  const refresh = () => {
+    progress.textContent = left ? `${left} photo${left === 1 ? "" : "s"} to go` : "All done";
+    swipe.querySelectorAll("[data-count]").forEach((count) => { count.textContent = counts[count.dataset.count]; });
+    finish.disabled = !counts[ids.left] || !counts[ids.right];
+    empty.hidden = Boolean(top());
+  };
+  const top = swipeable(swipe, async (card, direction) => {
+    const body = new FormData();
+    body.append("photo_id", card.dataset.photo);
+    body.append("choice", direction === "up" ? "neither" : ids[direction]);
+    body.append("dogs", ids.left);
+    body.append("dogs", ids.right);
+    const response = await fetch("/cleanup/swipe", { method: "POST", body }).catch(() => null);
+    if (!response || !response.ok) {
+      progress.textContent = "That one didn't save. Please try again.";
+      return true;
+    }
+    if (direction !== "up") counts[ids[direction]] += 1;
+    left -= 1;
+    setTimeout(refresh, 0);
+    return false;
   });
   refresh();
+});
+
+document.querySelectorAll("[data-sort]").forEach((sort) => {
+  const empty = sort.querySelector("[data-empty]");
+  const progress = sort.querySelector("[data-progress]");
+  const names = { left: sort.querySelector("[data-name-left]"), right: sort.querySelector("[data-name-right]") };
+  const faces = { left: sort.querySelector("[data-face-left]"), right: sort.querySelector("[data-face-right]") };
+  const buttons = { left: sort.querySelector('[data-choice="left"]'), right: sort.querySelector('[data-choice="right"]') };
+  let done = 0;
+  const show = () => {
+    const card = top();
+    empty.hidden = Boolean(card);
+    progress.textContent = done ? `${done} sorted` : "";
+    if (!card) return;
+    ["left", "right"].forEach((side) => {
+      names[side].textContent = card.dataset[`${side}Name`];
+      faces[side].src = card.dataset[`${side}Thumb`] || faces[side].dataset.blank;
+      buttons[side].querySelector("span").textContent = card.dataset[`${side}Name`];
+      card.querySelector(`.swipe-tag-${side}`).textContent = card.dataset[`${side}Name`];
+    });
+  };
+  const top = swipeable(sort, async (card, direction) => {
+    const body = new FormData();
+    body.append("choice", direction === "up" ? "neither" : card.dataset[`${direction}Id`]);
+    const response = await fetch(`/sort/${card.dataset.face}`, { method: "POST", body }).catch(() => null);
+    if (!response || !response.ok) {
+      progress.textContent = "That one didn't save. Please try again.";
+      return true;
+    }
+    const result = await response.json();
+    if (result.next) {
+      Object.assign(card.dataset, { leftId: result.next.left.id, leftName: result.next.left.name, leftThumb: result.next.left.thumb, rightId: result.next.right.id, rightName: result.next.right.name, rightThumb: result.next.right.thumb });
+      progress.textContent = "Here are the next two it could be.";
+      setTimeout(show, 450);
+      return true;
+    }
+    done += 1;
+    setTimeout(show, 0);
+    return false;
+  });
+  show();
 });

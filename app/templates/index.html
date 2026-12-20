@@ -9,6 +9,9 @@
   <a class="button" href="/sections"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Sections</a>
 </div>
 {% endif %}
+{% if asking and not request.session.guest %}
+<a class="card notice" href="/sort"><strong>{{ asking }} photo{{ "" if asking == 1 else "s" }} need a quick swipe.</strong> The app has it down to two dogs. Tap to choose.</a>
+{% endif %}
 {% if (pending or unnamed) and not request.session.guest %}
 <a class="card notice" href="/unnamed">
   {% if pending %}<strong>{{ pending }} photo{{ "" if pending == 1 else "s" }} being sorted.</strong>{% endif %}

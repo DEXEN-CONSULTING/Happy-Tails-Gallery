@@ -19,6 +19,7 @@ MARGIN = float(os.getenv("MATCH_MARGIN", "0.03"))
 GROUP = float(os.getenv("GROUP_THRESHOLD", "0.75"))
 CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
 CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
+SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 MAX_WRONG = float(os.getenv("MAX_WRONG_RATE", "0.01"))
 DOG_CLASS = 16
 
@@ -56,14 +57,16 @@ def dogs_in(key: str):
 
 def best_dog(vector, refs, match, margin):
     if not refs:
-        return None, 0.0
+        return None, 0.0, []
     scores = {}
     for dog_id, ref in refs:
         scores[dog_id] = max(scores.get(dog_id, -1.0), float(ref @ vector))
     ranked = sorted(scores.items(), key=lambda item: -item[1])
     second = ranked[1][1] if len(ranked) > 1 else -1.0
     dog_id, score = ranked[0]
-    return (dog_id if score >= match and score - second >= margin else None), score
+    if score >= match and score - second >= margin:
+        return dog_id, score, []
+    return None, score, [ranked[0][0], ranked[1][0]] if len(ranked) > 1 and score >= match - SWIPE_BAND else []
 
 
 def link(connection, upload_id: int, dog_id: int):
@@ -76,7 +79,7 @@ def link(connection, upload_id: int, dog_id: int):
 
 
 def refs_from(connection):
-    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null"))]
+    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review"))]
 
 
 def calibrate(connection):
@@ -112,7 +115,7 @@ def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'not_dogs'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'review'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
@@ -136,14 +139,16 @@ def run():
                 unnamed = [(row.group_key, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select group_key, vector from faces where dog_id is null and group_key > 0"))]
                 matched = []
                 for vector in vectors:
-                    dog_id, score = best_dog(vector, refs, match, margin)
+                    dog_id, score, candidates = best_dog(vector, refs, match, margin)
                     group_key = None
-                    if dog_id is None:
+                    if dog_id is None and not candidates:
                         sims = [(key, float(ref @ vector)) for key, ref in unnamed]
                         key, sim = max(sims, key=lambda item: item[1], default=(None, 0.0))
                         group_key = key if sim >= group else None
-                    face_id = connection.execute(text("insert into faces (upload_id, dog_id, predicted_dog_id, group_key, score, vector, created_at) values (:upload_id, :dog_id, :dog_id, :group_key, :score, :vector, now()) returning id"), {"upload_id": upload.id, "dog_id": dog_id, "group_key": group_key, "score": score, "vector": vector.astype(np.float32).tobytes()}).scalar()
-                    if dog_id is None and group_key is None:
+                    face_id = connection.execute(text("insert into faces (upload_id, dog_id, predicted_dog_id, group_key, candidates, score, vector, created_at) values (:upload_id, :dog_id, :dog_id, :group_key, :candidates, :score, :vector, now()) returning id"), {"upload_id": upload.id, "dog_id": dog_id, "group_key": group_key, "candidates": candidates, "score": score, "vector": vector.astype(np.float32).tobytes()}).scalar()
+                    if candidates:
+                        matched.append("ask")
+                    elif dog_id is None and group_key is None:
                         connection.execute(text("update faces set group_key = id where id = :id"), {"id": face_id})
                         unnamed.append((face_id, vector))
                     elif dog_id is None:
@@ -155,12 +160,14 @@ def run():
             print(f"sorted upload={upload.id} dogs={len(vectors)} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             refs = refs_from(connection)
-            for face in connection.execute(text("select id, upload_id, vector, not_dogs from faces where dog_id is null and predicted_dog_id is null and group_key > 0 and upload_id is not null")).all():
-                dog_id, score = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
+            for face in connection.execute(text("select id, upload_id, vector, not_dogs, group_key from faces where dog_id is null and predicted_dog_id is null and upload_id is not null and (group_key > 0 or (group_key is null and cardinality(candidates) > 0))")).all():
+                dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
                 if dog_id is not None:
-                    connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
+                    connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}', score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
                     link(connection, face.upload_id, dog_id)
                     print(f"rematched face={face.id} dog={dog_id} score={score:.2f}", flush=True)
+                else:
+                    connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
             calibrate(connection)
     finally:
         engine.dispose()

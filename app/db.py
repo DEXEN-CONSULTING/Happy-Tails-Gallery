@@ -143,6 +143,8 @@ class Face(Base):
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     not_dogs: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
+    candidates: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
+    review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     vector: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

@@ -664,3 +664,6 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .invite-list form { margin: 0; }
 .invite-list .button { min-height: 44px; }
 .guest-contact { margin-top: 14px; max-width: 420px; }
+.guest-enter { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.guest-enter p { margin: 6px 0 0; }
+[data-sort] h1 { margin-bottom: 0; }

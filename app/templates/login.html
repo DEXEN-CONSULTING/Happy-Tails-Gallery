@@ -22,5 +22,11 @@
     <button class="primary" type="submit">Sign in</button>
   </form>
   {% if people %}</details>{% endif %}
+  {% if guest_on %}
+  <form method="post" action="/login/guest" class="guest-enter">
+    <button class="button block" type="submit">Enter as guest</button>
+    <p class="muted small-text">Look at the dogs and their photos without changing anything.</p>
+  </form>
+  {% endif %}
 </section>
 {% endblock %}

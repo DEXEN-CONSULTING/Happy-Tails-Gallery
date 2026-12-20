@@ -33,6 +33,8 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_URL_STYLE` | Photo bucket |
 | `PHOTO_DATE_MAX_AGE_MONTHS` | If a photo's camera date is older than this many months before it was uploaded, or in the future, the upload date is used instead. Default 2 |
 | `INVITE_DAYS` | How many days an invitation link works. Default 7 |
+| `SWIPE_BAND` | How far below the automatic match level a photo still goes to the swipe queue with its two most likely dogs. Set it on both the app and the recognizer. Default 0.12 |
+| `CONFLICT_GAP` | How much more a photo must look like the other dog before a swipe answer is held for an admin to check. Default 0.08 |
 | `SEED_SAMPLES` | `true` adds the 8 sample dogs from `samples/` (drawn pictures, made-up owners) on start |
 
 ## Deploy on Railway
