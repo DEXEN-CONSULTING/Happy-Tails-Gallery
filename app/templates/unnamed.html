@@ -15,13 +15,13 @@
 <section class="card unnamed-group">
   <h2>Unknown dog <span class="muted">({{ uploads|length }} photo{{ "" if uploads|length == 1 else "s" }})</span></h2>
   <ul class="unnamed-photos">
-    {% for upload in uploads.values() %}{% if loop.index <= 8 %}<li><img src="{{ photo_url(upload.thumb_key) }}" alt="" loading="lazy"></li>{% endif %}{% endfor %}
+    {% for upload in uploads.values() %}{% if loop.index <= 8 %}<li><img src="{{ photo_url(upload.thumb_key) }}" srcset="{{ small_url(upload.thumb_key) }} 260w, {{ photo_url(upload.thumb_key) }} 480w" sizes="(min-width: 768px) 120px, 22vw" alt="" loading="lazy"></li>{% endif %}{% endfor %}
   </ul>
   <form method="post" action="/unnamed/{{ group_key }}/name" class="stack name-form">
     <label>This is
       <select name="dog_id" data-new-toggle data-dog-picker>
         <option value="">A new dog</option>
-        {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ photo_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}</option>{% endfor %}
+        {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}</option>{% endfor %}
       </select>
     </label>
     <div class="two" data-new-fields>
@@ -45,12 +45,12 @@
   <ul class="move-list">
     {% for upload in no_dog %}
     <li class="move-dog">
-      <img class="assign-thumb" src="{{ photo_url(upload.thumb_key) }}" alt="" loading="lazy">
+      <img class="assign-thumb" src="{{ small_url(upload.thumb_key) }}" alt="" loading="lazy">
       <form method="post" action="/uploads/{{ upload.id }}/assign" class="add-row assign-row">
         <label class="sr-only" for="assign-{{ upload.id }}">Dog in this photo</label>
         <select id="assign-{{ upload.id }}" name="dog_id" required data-dog-picker>
           <option value="" disabled selected hidden>Whose photo?</option>
-          {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ photo_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}</option>{% endfor %}
+          {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}</option>{% endfor %}
         </select>
         <button class="button" type="submit">Save</button>
       </form>

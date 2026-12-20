@@ -22,7 +22,7 @@
       <label class="sr-only" for="reassign-target">This photo is really</label>
       <select id="reassign-target" name="target" data-autosubmit-reassign data-dog-picker>
         <option value="" disabled selected hidden>Wrong dog?</option>
-        {% for other in others %}<option value="{{ other.id }}" data-thumb="{{ photo_url(other.cover.thumb_key) if other.cover else '' }}">It's {{ other.name }}</option>{% endfor %}
+        {% for other in others %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">It's {{ other.name }}</option>{% endfor %}
         <option value="unnamed">Someone else</option>
       </select>
     </form>

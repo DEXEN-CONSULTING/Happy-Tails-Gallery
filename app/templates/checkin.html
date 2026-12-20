@@ -13,7 +13,7 @@
   {% set next = "/checkin" %}
   <li data-name="{{ dog.name|lower }}">
     <a href="/dogs/{{ dog.id }}">
-      {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+      {% if dog.cover %}<img src="{{ small_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
       <span>{{ dog.name }}<small><span class="status {{ 'here' if dog.present else 'away' }}">{{ "Here" if dog.present else "Not here" }}</span>{% if dog.present and dog.section %} · {{ dog.section }}{% elif not dog.present and dog.departure %} · left {{ dog.departure.strftime("%b %-d") }}{% endif %}</small></span>
     </a>
     {% include "_check.html" %}

@@ -4,7 +4,7 @@
 <li class="move-dog" draggable="true" data-dog-id="{{ dog.id }}">
   <label class="move-pick">
     <input type="checkbox" name="dog_ids" value="{{ dog.id }}" form="move-many" data-pick data-name="{{ dog.name }}" data-from="{{ dog.section if dog.section in names else '' }}">
-    {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+    {% if dog.cover %}<img src="{{ small_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
     <span class="move-name">{{ dog.name }}</span>
   </label>
 </li>

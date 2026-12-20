@@ -27,7 +27,7 @@
       <li data-name="{{ dog.name|lower }}">
         <label class="cleanup-dog">
           <input type="checkbox" name="dogs" value="{{ dog.id }}"{% if dog in chosen %} checked{% endif %}>
-          {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+          {% if dog.cover %}<img src="{{ small_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
           <span>{{ dog.name }}<small>{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}</small></span>
         </label>
       </li>

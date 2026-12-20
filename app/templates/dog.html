@@ -3,7 +3,7 @@
 {% block content %}
 {% if dog.present %}<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>{% else %}<a class="back" href="/away"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Not here</a>{% endif %}
 <section class="profile">
-  {% if dog.cover %}<img class="avatar" src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="avatar no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+  {% if dog.cover %}<img class="avatar" src="{{ small_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="avatar no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
   <div>
     <h1>{{ dog.name }}</h1>
     <p class="muted">{{ dog.section or "No section yet" }}{% if dog.size %} · {{ dog.size }}{% endif %}</p>

@@ -85,6 +85,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 templates.env.globals["photo_url"] = storage.url
+templates.env.globals["small_url"] = storage.small_url
 templates.env.globals["asset_version"] = ASSET_VERSION
 
 
@@ -101,6 +102,11 @@ templates.env.filters["age"] = photo_age
 @app.on_event("startup")
 def wake_recognizer():
     start_recognizer()
+
+
+@app.on_event("startup")
+def make_small_photos():
+    threading.Thread(target=storage.fill_minis, daemon=True).start()
 
 
 @app.middleware("http")
