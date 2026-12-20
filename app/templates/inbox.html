@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Upload many photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Upload many photos</h1>
+<p class="muted">Choose all the photos at once. Happy Tails finds the dogs in each photo and puts it on their profiles. A photo with two dogs shows up on both.</p>
+<section class="card">
+  <form class="upload" method="post" action="/inbox" enctype="multipart/form-data" data-upload data-after="/inbox/process">
+    <label class="button primary block"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Choose photos
+      <input type="file" name="files" accept="image/*" multiple hidden>
+    </label>
+    <p class="progress muted" hidden aria-live="polite"></p>
+    <noscript><button type="submit">Upload</button></noscript>
+  </form>
+  <p class="muted small-text">Photos already uploaded are skipped. Dogs it doesn't know yet wait in <a class="link" href="/unnamed">Unnamed dogs</a> for you to name once.</p>
+  {% if pending %}<p class="muted small-text">{{ pending }} photo{{ "" if pending == 1 else "s" }} still being sorted.</p>{% endif %}
+</section>
+{% endblock %}

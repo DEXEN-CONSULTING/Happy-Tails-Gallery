@@ -1,7 +1,7 @@
 import os
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, create_engine, func
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, LargeBinary, String, Text, create_engine, false, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./happytails.db").replace("postgres://", "postgresql://", 1)
@@ -60,6 +60,8 @@ class Photo(Base):
     height: Mapped[int]
     size_bytes: Mapped[int]
     taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"), index=True)
+    indexed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     dog: Mapped[Dog] = relationship(back_populates="photos")
@@ -67,3 +69,38 @@ class Photo(Base):
     @property
     def when(self):
         return self.taken_at or self.created_at
+
+
+class Upload(Base):
+    __tablename__ = "uploads"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    original_key: Mapped[str] = mapped_column(String(300))
+    web_key: Mapped[str] = mapped_column(String(300))
+    thumb_key: Mapped[str] = mapped_column(String(300))
+    width: Mapped[int]
+    height: Mapped[int]
+    size_bytes: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")
+
+
+class Face(Base):
+    __tablename__ = "faces"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"), index=True)
+    photo_id: Mapped[int | None] = mapped_column(ForeignKey("dog_photos.id", ondelete="CASCADE"), index=True)
+    dog_id: Mapped[int | None] = mapped_column(ForeignKey("dogs.id", ondelete="SET NULL"), index=True)
+    group_key: Mapped[int | None] = mapped_column(index=True)
+    score: Mapped[float] = mapped_column(Float, default=0)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    upload: Mapped[Upload | None] = relationship(back_populates="faces")

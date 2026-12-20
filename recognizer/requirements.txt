@@ -1,0 +1,9 @@
+boto3==1.45.0
+fastapi==0.168.1
+numpy
+pillow==13.0.0
+psycopg[binary]==3.3.10
+sqlalchemy==2.1.10
+transformers
+ultralytics
+uvicorn[standard]==0.57.0

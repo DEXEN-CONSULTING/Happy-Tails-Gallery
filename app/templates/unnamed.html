@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Unnamed dogs · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Unnamed dogs</h1>
+<p class="muted">These look like dogs Happy Tails doesn't know yet. Name each group once and its photos go to that dog.</p>
+{% if pending %}
+<section class="card">
+  <p><strong>{{ pending }} photo{{ "" if pending == 1 else "s" }} still being sorted.</strong> This page shows them when they're ready.</p>
+  <form method="post" action="/inbox/process"><input type="hidden" name="next" value="/unnamed"><button class="button" type="submit">Check again</button></form>
+</section>
+{% endif %}
+{% for group_key, uploads in groups %}
+<section class="card unnamed-group">
+  <h2>Unknown dog <span class="muted">({{ uploads|length }} photo{{ "" if uploads|length == 1 else "s" }})</span></h2>
+  <ul class="unnamed-photos">
+    {% for upload in uploads.values() %}{% if loop.index <= 8 %}<li><img src="{{ photo_url(upload.thumb_key) }}" alt="" loading="lazy"></li>{% endif %}{% endfor %}
+  </ul>
+  <form method="post" action="/unnamed/{{ group_key }}/name" class="stack name-form">
+    <label>This is
+      <select name="dog_id" data-new-toggle>
+        <option value="">A new dog</option>
+        {% for dog in dogs %}<option value="{{ dog.id }}">{{ dog.name }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="two" data-new-fields>
+      <label>Name<input name="new_name" autocomplete="off"></label>
+      <label>Section
+        <select name="section">
+          <option value="">No section yet</option>
+          {% for section in sections %}<option value="{{ section }}">{{ section }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <button class="primary" type="submit">Save</button>
+  </form>
+  <form method="post" action="/unnamed/{{ group_key }}/dismiss"><button class="quiet" type="submit">Not a dog we keep, hide it</button></form>
+</section>
+{% endfor %}
+{% if no_dog %}
+<section class="card">
+  <h2>No dog found <span class="muted">({{ no_dog|length }})</span></h2>
+  <p class="muted small-text">Choose the dog for any of these, or leave them.</p>
+  <ul class="move-list">
+    {% for upload in no_dog %}
+    <li class="move-dog">
+      <img class="assign-thumb" src="{{ photo_url(upload.thumb_key) }}" alt="" loading="lazy">
+      <form method="post" action="/uploads/{{ upload.id }}/assign" class="add-row assign-row">
+        <label class="sr-only" for="assign-{{ upload.id }}">Dog in this photo</label>
+        <select id="assign-{{ upload.id }}" name="dog_id" required>
+          <option value="" disabled selected hidden>Whose photo?</option>
+          {% for dog in dogs %}<option value="{{ dog.id }}">{{ dog.name }}</option>{% endfor %}
+        </select>
+        <button class="button" type="submit">Save</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if not groups and not no_dog and not pending %}
+<div class="empty-state">
+  <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+  <p><strong>Every photo has its dog</strong></p>
+  <a class="button" href="/inbox">Upload many photos</a>
+</div>
+{% endif %}
+{% endblock %}

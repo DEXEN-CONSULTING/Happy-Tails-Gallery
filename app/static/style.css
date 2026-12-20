@@ -440,3 +440,12 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+.notice { display: block; text-decoration: none; border-color: var(--lake); }
+.unnamed-photos { list-style: none; margin: 0 0 14px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.unnamed-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; }
+.name-form { margin-bottom: 6px; }
+.assign-thumb { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; flex: none; }
+.assign-row { flex: 1; min-width: 0; }
+.assign-row select { min-height: 48px; }
+.reassign select { min-height: 48px; width: auto; max-width: 60vw; }

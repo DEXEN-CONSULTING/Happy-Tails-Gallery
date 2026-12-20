@@ -36,6 +36,11 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
       if (!response || !response.ok) failed += 1;
     }
     progress.textContent = failed ? `${files.length - failed} uploaded, ${failed} could not be uploaded` : "All photos uploaded";
+    if (form.dataset.after) {
+      await fetch(form.dataset.after, { method: "POST" }).catch(() => null);
+      setTimeout(() => location.assign("/unnamed"), failed ? 2500 : 600);
+      return;
+    }
     setTimeout(() => location.replace(location.pathname), failed ? 2500 : 600);
   });
 });
@@ -47,6 +52,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const age = viewer.querySelector("[data-age-label]");
   const cover = viewer.querySelector("[data-cover-form]");
   const remove = viewer.querySelector("[data-delete-form]");
+  const reassign = viewer.querySelector("[data-reassign-form]");
   let current = 0;
   const show = (index) => {
     current = (index + photos.length) % photos.length;
@@ -56,6 +62,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     age.textContent = photo.age;
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
+    if (reassign) reassign.action = `/photos/${photo.id}/reassign`;
   };
   photos.forEach((button, index) => button.addEventListener("click", () => { show(index); viewer.showModal(); }));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
@@ -115,3 +122,15 @@ if (moveBar) {
     });
   });
 }
+
+document.querySelectorAll("[data-autosubmit-reassign]").forEach((select) => {
+  select.addEventListener("change", () => select.form.submit());
+});
+
+document.querySelectorAll("[data-new-toggle]").forEach((select) => {
+  const fields = select.form.querySelector("[data-new-fields]");
+  const name = fields.querySelector("input");
+  const refresh = () => { fields.hidden = select.value !== ""; name.required = select.value === ""; };
+  select.addEventListener("change", refresh);
+  refresh();
+});

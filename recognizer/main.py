@@ -1,0 +1,149 @@
+import io
+import os
+import threading
+import time
+
+import boto3
+import numpy as np
+import torch
+from botocore.config import Config
+from fastapi import FastAPI
+from PIL import Image
+from sqlalchemy import create_engine, text
+from transformers import AutoImageProcessor, AutoModel
+from ultralytics import YOLO
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").replace("postgres://", "postgresql+psycopg://", 1).replace("postgresql://", "postgresql+psycopg://", 1)
+MATCH = float(os.getenv("MATCH_THRESHOLD", "0.72"))
+MARGIN = float(os.getenv("MATCH_MARGIN", "0.03"))
+GROUP = float(os.getenv("GROUP_THRESHOLD", "0.75"))
+CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
+DOG_CLASS = 16
+
+torch.set_num_threads(int(os.getenv("THREADS", "2")))
+detector = YOLO("yolov8n.pt")
+processor = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
+model = AutoModel.from_pretrained("facebook/dinov2-small").eval()
+bucket = os.getenv("S3_BUCKET", "")
+s3 = boto3.client(
+    "s3",
+    endpoint_url=os.getenv("S3_ENDPOINT") or None,
+    region_name=os.getenv("S3_REGION", "auto"),
+    aws_access_key_id=os.getenv("S3_ACCESS_KEY_ID"),
+    aws_secret_access_key=os.getenv("S3_SECRET_ACCESS_KEY"),
+    config=Config(signature_version="s3v4", s3={"addressing_style": os.getenv("S3_URL_STYLE", "virtual")}),
+)
+lock = threading.Lock()
+app = FastAPI(title="Happy Tails recognizer")
+
+
+def dogs_in(key: str):
+    image = Image.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=key)["Body"].read())).convert("RGB")
+    result = detector.predict(image, classes=[DOG_CLASS], conf=CONFIDENCE, verbose=False)[0]
+    boxes = sorted(result.boxes.xyxy.tolist(), key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
+    crops = []
+    for left, top, right, bottom in boxes:
+        margin_x, margin_y = (right - left) * 0.08, (bottom - top) * 0.08
+        crops.append(image.crop((max(0, left - margin_x), max(0, top - margin_y), min(image.width, right + margin_x), min(image.height, bottom + margin_y))))
+    if not crops:
+        return []
+    with torch.no_grad():
+        vectors = model(**processor(images=crops, return_tensors="pt")).last_hidden_state[:, 0].numpy()
+    return list(vectors / np.linalg.norm(vectors, axis=1, keepdims=True))
+
+
+def best_dog(vector, refs):
+    if not refs:
+        return None, 0.0
+    scores = {}
+    for dog_id, ref in refs:
+        scores[dog_id] = max(scores.get(dog_id, -1.0), float(ref @ vector))
+    ranked = sorted(scores.items(), key=lambda item: -item[1])
+    second = ranked[1][1] if len(ranked) > 1 else -1.0
+    dog_id, score = ranked[0]
+    return (dog_id if score >= MATCH and score - second >= MARGIN else None), score
+
+
+def link(connection, upload_id: int, dog_id: int):
+    connection.execute(text("""
+        insert into dog_photos (dog_id, upload_id, filename, content_type, original_key, web_key, thumb_key, width, height, size_bytes, taken_at, indexed, created_at)
+        select :dog_id, u.id, u.filename, u.content_type, u.original_key, u.web_key, u.thumb_key, u.width, u.height, u.size_bytes, u.taken_at, true, now()
+        from uploads u
+        where u.id = :upload_id and not exists (select 1 from dog_photos p where p.upload_id = u.id and p.dog_id = :dog_id)
+    """), {"dog_id": dog_id, "upload_id": upload_id})
+
+
+def refs_from(connection):
+    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null"))]
+
+
+def run():
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    try:
+        with engine.begin() as connection:
+            photos = connection.execute(text("select id, dog_id, web_key from dog_photos where indexed = false and upload_id is null order by id")).all()
+        for photo in photos:
+            started = time.perf_counter()
+            vectors = dogs_in(photo.web_key)
+            with engine.begin() as connection:
+                if vectors:
+                    connection.execute(text("insert into faces (photo_id, dog_id, score, vector, created_at) values (:photo_id, :dog_id, 1, :vector, now())"), {"photo_id": photo.id, "dog_id": photo.dog_id, "vector": vectors[0].astype(np.float32).tobytes()})
+                connection.execute(text("update dog_photos set indexed = true where id = :id"), {"id": photo.id})
+            print(f"indexed photo={photo.id} dogs={len(vectors)} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
+        with engine.begin() as connection:
+            uploads = connection.execute(text("select id, web_key from uploads where status = 'pending' order by id")).all()
+        for upload in uploads:
+            started = time.perf_counter()
+            vectors = dogs_in(upload.web_key)
+            with engine.begin() as connection:
+                refs = refs_from(connection)
+                unnamed = [(row.group_key, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select group_key, vector from faces where dog_id is null and group_key > 0"))]
+                matched = []
+                for vector in vectors:
+                    dog_id, score = best_dog(vector, refs)
+                    group_key = None
+                    if dog_id is None:
+                        sims = [(key, float(ref @ vector)) for key, ref in unnamed]
+                        key, sim = max(sims, key=lambda item: item[1], default=(None, 0.0))
+                        group_key = key if sim >= GROUP else None
+                    face_id = connection.execute(text("insert into faces (upload_id, dog_id, group_key, score, vector, created_at) values (:upload_id, :dog_id, :group_key, :score, :vector, now()) returning id"), {"upload_id": upload.id, "dog_id": dog_id, "group_key": group_key, "score": score, "vector": vector.astype(np.float32).tobytes()}).scalar()
+                    if dog_id is None and group_key is None:
+                        connection.execute(text("update faces set group_key = id where id = :id"), {"id": face_id})
+                        unnamed.append((face_id, vector))
+                    elif dog_id is None:
+                        unnamed.append((group_key, vector))
+                    else:
+                        link(connection, upload.id, dog_id)
+                        matched.append(f"{dog_id}:{score:.2f}")
+                connection.execute(text("update uploads set status = :status where id = :id"), {"status": "done" if vectors else "no_dog", "id": upload.id})
+            print(f"sorted upload={upload.id} dogs={len(vectors)} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
+        with engine.begin() as connection:
+            refs = refs_from(connection)
+            for face in connection.execute(text("select id, upload_id, vector from faces where dog_id is null and group_key > 0 and upload_id is not null")).all():
+                dog_id, score = best_dog(np.frombuffer(face.vector, dtype=np.float32), refs)
+                if dog_id is not None:
+                    connection.execute(text("update faces set dog_id = :dog_id, group_key = null, score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
+                    link(connection, face.upload_id, dog_id)
+                    print(f"rematched face={face.id} dog={dog_id} score={score:.2f}", flush=True)
+    finally:
+        engine.dispose()
+        lock.release()
+
+
+@app.on_event("startup")
+def startup():
+    if lock.acquire(blocking=False):
+        threading.Thread(target=run, daemon=True).start()
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/process")
+def process():
+    if not lock.acquire(blocking=False):
+        return {"started": False}
+    threading.Thread(target=run, daemon=True).start()
+    return {"started": True}

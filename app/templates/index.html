@@ -1,10 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="actions">
-  <a class="button primary" href="/upload"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Upload photos</a>
+  <a class="button primary" href="/inbox"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Upload photos</a>
   <a class="button" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
   <a class="button" href="/sections"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Sections</a>
 </div>
+{% if pending or unnamed %}
+<a class="card notice" href="/unnamed">
+  {% if pending %}<strong>{{ pending }} photo{{ "" if pending == 1 else "s" }} being sorted.</strong>{% endif %}
+  {% if unnamed %}<strong>{{ unnamed }} waiting for a name.</strong> Tap to name them.{% endif %}
+</a>
+{% endif %}
 <label class="search">
   <span class="sr-only">Find a dog</span>
   <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">

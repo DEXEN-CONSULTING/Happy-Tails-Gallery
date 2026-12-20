@@ -3,6 +3,8 @@ import io
 import os
 import re
 import secrets
+import threading
+import urllib.request
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -20,7 +22,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Base, Dog, Photo, Section, SessionLocal, engine
+from app.db import Base, Dog, Face, Photo, Section, SessionLocal, Upload, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -29,12 +31,18 @@ PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
 VARIANT_SIZES = {"web": 2048, "thumb": 720}
 SIZES = ["Small", "Medium", "Large"]
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
+RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 ASSET_VERSION = hashlib.sha1(b"".join(path.read_bytes() for path in sorted(STATIC_DIR.iterdir()))).hexdigest()[:10]
 
 Base.metadata.create_all(engine)
 with engine.begin() as connection:
-    if "taken_at" not in {column["name"] for column in inspect(connection).get_columns("dog_photos")}:
+    photo_columns = {column["name"] for column in inspect(connection).get_columns("dog_photos")}
+    if "taken_at" not in photo_columns:
         connection.execute(text("ALTER TABLE dog_photos ADD COLUMN taken_at TIMESTAMP WITH TIME ZONE"))
+    if "upload_id" not in photo_columns:
+        connection.execute(text("ALTER TABLE dog_photos ADD COLUMN upload_id INTEGER REFERENCES uploads(id) ON DELETE SET NULL"))
+    if "indexed" not in photo_columns:
+        connection.execute(text("ALTER TABLE dog_photos ADD COLUMN indexed BOOLEAN NOT NULL DEFAULT false"))
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
@@ -110,6 +118,55 @@ def get_section(section_id: int, db: Session):
     if not section:
         raise HTTPException(status_code=404)
     return section
+
+
+def start_recognizer():
+    if RECOGNIZER_URL:
+        threading.Thread(target=lambda: urllib.request.urlopen(urllib.request.Request(f"{RECOGNIZER_URL}/process", method="POST"), timeout=180).read(), daemon=True).start()
+
+
+def remove_photo(photo: Photo, db: Session):
+    keys = [photo.original_key, photo.web_key, photo.thumb_key]
+    upload_id = photo.upload_id
+    db.execute(update(Face).where(Face.photo_id == photo.id).values(photo_id=None))
+    if upload_id:
+        db.execute(update(Face).where(Face.upload_id == upload_id, Face.dog_id == photo.dog_id).values(dog_id=None, group_key=-1))
+    db.delete(photo)
+    db.flush()
+    if db.scalar(select(func.count(Photo.id)).where(Photo.original_key == photo.original_key)):
+        return
+    if upload_id:
+        upload = db.get(Upload, upload_id)
+        if upload:
+            db.delete(upload)
+    storage.delete(keys)
+
+
+def link_photo(upload: Upload, dog_id: int, db: Session):
+    if db.scalar(select(Photo.id).where(Photo.upload_id == upload.id, Photo.dog_id == dog_id)):
+        return
+    db.add(Photo(
+        dog_id=dog_id,
+        upload_id=upload.id,
+        filename=upload.filename,
+        content_type=upload.content_type,
+        original_key=upload.original_key,
+        web_key=upload.web_key,
+        thumb_key=upload.thumb_key,
+        width=upload.width,
+        height=upload.height,
+        size_bytes=upload.size_bytes,
+        taken_at=upload.taken_at,
+        indexed=True,
+    ))
+
+
+def unnamed_groups(db: Session):
+    faces = db.scalars(select(Face).where(Face.dog_id.is_(None), Face.group_key > 0, Face.upload_id.is_not(None)).order_by(Face.group_key, Face.id)).all()
+    groups = {}
+    for face in faces:
+        groups.setdefault(face.group_key, {})[face.upload_id] = face.upload
+    return sorted(groups.items(), key=lambda item: -len(item[1]))
 
 
 def taken_at(image: Image.Image):
@@ -211,7 +268,9 @@ def index(request: Request, db: Session = Depends(get_db)):
     sections = [(name, [dog for dog in dogs if dog.section == name]) for name in names]
     sections.append(("No section yet", [dog for dog in dogs if dog.section not in names]))
     sections = [(name, group) for name, group in sections if group]
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs)})
+    pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
+    unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog"))
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed})
 
 
 @app.get("/api/dogs", dependencies=[Depends(require_admin)])
@@ -311,7 +370,8 @@ def create_dog(name: str = Form(...), section: str = Form(""), size: str = Form(
 @app.get("/dogs/{dog_id}", dependencies=[Depends(require_admin)])
 def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     dog = get_dog(dog_id, db)
-    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog)})
+    others = db.scalars(select(Dog).where(Dog.id != dog_id).order_by(Dog.name)).all()
+    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others})
 
 
 @app.get("/dogs/{dog_id}/edit", dependencies=[Depends(require_admin)])
@@ -350,7 +410,9 @@ def update_dog(
 @app.post("/dogs/{dog_id}/delete", dependencies=[Depends(require_admin)])
 def delete_dog(dog_id: int, db: Session = Depends(get_db)):
     dog = get_dog(dog_id, db)
-    storage.delete([key for photo in dog.photos for key in (photo.original_key, photo.web_key, photo.thumb_key)])
+    for photo in list(dog.photos):
+        remove_photo(photo, db)
+    db.execute(update(Face).where(Face.dog_id == dog_id).values(dog_id=None, group_key=-1))
     db.delete(dog)
     db.commit()
     return RedirectResponse("/", status_code=303)
@@ -361,6 +423,7 @@ def upload_photos(request: Request, dog_id: int, files: list[UploadFile], db: Se
     dog = get_dog(dog_id, db)
     for upload in files:
         add_photo(dog, upload.file.read(), upload.filename or "photo.jpg", upload.content_type or "image/jpeg", db)
+    start_recognizer()
     if request.headers.get("accept") == "application/json":
         return JSONResponse({"count": len(dog.photos)})
     return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
@@ -378,10 +441,125 @@ def set_cover(photo_id: int, db: Session = Depends(get_db)):
 def delete_photo(photo_id: int, db: Session = Depends(get_db)):
     photo = get_photo(photo_id, db)
     dog_id = photo.dog_id
-    storage.delete([photo.original_key, photo.web_key, photo.thumb_key])
-    db.delete(photo)
+    remove_photo(photo, db)
     db.commit()
     return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+
+
+@app.post("/photos/{photo_id}/reassign", dependencies=[Depends(require_admin)])
+def reassign_photo(photo_id: int, target: str = Form(""), db: Session = Depends(get_db)):
+    photo = get_photo(photo_id, db)
+    dog_id = photo.dog_id
+    new_dog = db.get(Dog, int(target)) if target.isdigit() else None
+    if new_dog and new_dog.id == dog_id:
+        return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+    if not photo.upload_id:
+        if new_dog:
+            photo.dog_id = new_dog.id
+            db.execute(update(Face).where(Face.photo_id == photo.id).values(dog_id=new_dog.id))
+            db.commit()
+        return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+    upload = db.get(Upload, photo.upload_id)
+    faces = db.scalars(select(Face).where(Face.upload_id == upload.id, Face.dog_id == dog_id)).all()
+    db.delete(photo)
+    for face in faces:
+        face.dog_id = new_dog.id if new_dog else None
+        face.group_key = None if new_dog else face.id
+    if new_dog:
+        link_photo(upload, new_dog.id, db)
+    db.commit()
+    return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
+
+
+@app.get("/inbox", dependencies=[Depends(require_admin)])
+def inbox_page(request: Request, db: Session = Depends(get_db)):
+    pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
+    return templates.TemplateResponse(request, "inbox.html", {"pending": pending, "max_mb": 60})
+
+
+@app.post("/inbox", dependencies=[Depends(require_admin)])
+def inbox_upload(files: list[UploadFile], db: Session = Depends(get_db)):
+    added = 0
+    for upload_file in files:
+        data = upload_file.file.read()
+        digest = hashlib.sha256(data).hexdigest()
+        if db.scalar(select(Upload.id).where(Upload.sha256 == digest)):
+            continue
+        try:
+            width, height, variants, taken = render_variants(data)
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+            raise HTTPException(status_code=400, detail=f"{upload_file.filename} is not a photo we can read")
+        stem = uuid4().hex
+        filename = Path(upload_file.filename or "photo.jpg").name
+        upload = Upload(
+            filename=filename,
+            content_type=upload_file.content_type or "image/jpeg",
+            original_key=f"originals/inbox/{stem}{Path(filename).suffix.lower() or '.jpg'}",
+            web_key=f"web/inbox/{stem}.jpg",
+            thumb_key=f"thumbs/inbox/{stem}.jpg",
+            width=width,
+            height=height,
+            size_bytes=len(data),
+            sha256=digest,
+            taken_at=taken,
+        )
+        storage.put(upload.original_key, data, upload.content_type)
+        storage.put(upload.web_key, variants["web"], "image/jpeg")
+        storage.put(upload.thumb_key, variants["thumb"], "image/jpeg")
+        db.add(upload)
+        db.commit()
+        added += 1
+    return JSONResponse({"added": added, "duplicates": len(files) - added})
+
+
+@app.post("/inbox/process", dependencies=[Depends(require_admin)])
+def inbox_process(next: str = Form("/unnamed")):
+    start_recognizer()
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
+
+
+@app.get("/unnamed", dependencies=[Depends(require_admin)])
+def unnamed_page(request: Request, db: Session = Depends(get_db)):
+    pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
+    no_dog = db.scalars(select(Upload).where(Upload.status == "no_dog").order_by(Upload.id.desc())).all()
+    dogs = db.scalars(select(Dog).order_by(Dog.name)).all()
+    return templates.TemplateResponse(request, "unnamed.html", {"groups": unnamed_groups(db), "no_dog": no_dog, "pending": pending, "dogs": dogs, "sections": section_names(db)})
+
+
+@app.post("/unnamed/{group_key}/name", dependencies=[Depends(require_admin)])
+def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""), section: str = Form(""), db: Session = Depends(get_db)):
+    faces = db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None))).all()
+    dog = db.get(Dog, int(dog_id)) if dog_id.isdigit() else None
+    if not dog and new_name.strip():
+        dog = Dog(name=new_name.strip()[:120], section=section if section in section_names(db) else "", share_token=secrets.token_urlsafe(16), arrival=date.today())
+        db.add(dog)
+        db.flush()
+    if not dog or not faces:
+        return RedirectResponse("/unnamed", status_code=303)
+    for face in faces:
+        face.dog_id = dog.id
+        face.group_key = None
+        link_photo(face.upload, dog.id, db)
+    db.commit()
+    start_recognizer()
+    return RedirectResponse("/unnamed", status_code=303)
+
+
+@app.post("/unnamed/{group_key}/dismiss", dependencies=[Depends(require_admin)])
+def dismiss_group(group_key: int, db: Session = Depends(get_db)):
+    db.execute(update(Face).where(Face.group_key == group_key, Face.dog_id.is_(None)).values(group_key=-1))
+    db.commit()
+    return RedirectResponse("/unnamed", status_code=303)
+
+
+@app.post("/uploads/{upload_id}/assign", dependencies=[Depends(require_admin)])
+def assign_upload(upload_id: int, dog_id: str = Form(""), db: Session = Depends(get_db)):
+    upload = db.get(Upload, upload_id)
+    if upload and dog_id.isdigit() and db.get(Dog, int(dog_id)):
+        link_photo(upload, int(dog_id), db)
+        upload.status = "assigned"
+        db.commit()
+    return RedirectResponse("/unnamed", status_code=303)
 
 
 @app.get("/p/{token}")
