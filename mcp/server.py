@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import anyio
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 from mcp.server.auth.provider import AccessToken, AuthorizationCode, AuthorizationParams, RefreshToken, TokenError, construct_redirect_uri
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP, Image
@@ -249,6 +250,13 @@ def signed(key: str):
     return url
 
 
+def small_picture(thumb_key: str):
+    try:
+        return s3.get_object(Bucket=bucket, Key=f"minis/{thumb_key.removeprefix('thumbs/')}")["Body"].read()
+    except ClientError:
+        return s3.get_object(Bucket=bucket, Key=thumb_key)["Body"].read()
+
+
 def local_day(value: str, end: bool = False):
     day = date.fromisoformat(value) + timedelta(days=1 if end else 0)
     return datetime.combine(day, day_time.min, LOCAL_TZ)
@@ -428,7 +436,7 @@ async def view_photos(refs: list[str] | None = None, dog_id: int | None = None):
         rows = [(ref, row) for ref, row in rows if row]
         if not rows:
             raise ValueError("None of those photos exist")
-        pictures = list(downloads.map(lambda pair: s3.get_object(Bucket=bucket, Key=pair[1]["thumb_key"])["Body"].read(), rows))
+        pictures = list(downloads.map(lambda pair: small_picture(pair[1]["thumb_key"]), rows))
         columns = min(SHEET_COLUMNS, len(rows))
         sheet = Picture.new("RGB", (columns * TILE, -(-len(rows) // columns) * (TILE + LABEL_HEIGHT)), "#FFF8EF")
         draw = ImageDraw.Draw(sheet)
