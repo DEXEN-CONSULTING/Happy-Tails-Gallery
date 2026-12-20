@@ -7,6 +7,7 @@
   {% if album.description %}<p class="notes muted">{{ album.description }}</p>{% endif %}
   {% if not days %}<p class="muted small-text">Scroll to see every photo. Tap one to see it big or download it.</p>{% endif %}
 </header>
+{% if shown %}<p class="album-download"><a class="button" href="/a/{{ album.share_token }}/download"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download {{ "the photo" if shown|length == 1 else "all " ~ shown|length ~ " photos" }}</a></p>{% endif %}
 {% with countdown_url="/a/" ~ album.share_token, photos_url="/a/" ~ album.share_token ~ "?view=photos" %}{% include "_album_reveal.html" %}{% endwith %}
 {% endblock %}
 {% block footer %}

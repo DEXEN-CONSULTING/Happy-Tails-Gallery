@@ -15,6 +15,15 @@
     <button class="button" type="button" data-copy="{{ share.link }}"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy link</span></button>
   </div>
   <p class="muted small-text">Anyone with the link can see and download these photos, without signing in.</p>
+  {% if album.items %}
+  <div class="send-photos" data-share-photos data-name="{{ album.name }}" data-files="{% for item in album.items %}{% if item.image %}/albums/{{ album.id }}/items/{{ item.id }}/file{% if not loop.last %} {% endif %}{% endif %}{% endfor %}">
+    <h3>Send the photos themselves</h3>
+    <p class="muted small-text" data-share-note>On a phone, this opens the share menu with the photos attached, so you can pick WhatsApp and the chat. They go 10 at a time so the phone can handle them.</p>
+    <button class="button" type="button" data-share-start><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Get the photos ready</button>
+    <div class="actions" data-share-batches hidden></div>
+    <a class="button" href="/albums/{{ album.id }}/download" data-share-download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download all {{ album.items|length }} photos</a>
+  </div>
+  {% endif %}
 </section>
 {% endif %}
 {% if manage %}

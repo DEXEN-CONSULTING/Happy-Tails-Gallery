@@ -505,3 +505,51 @@ document.querySelectorAll("[data-countdown]").forEach((countdown) => {
     countdown.querySelectorAll(".door-tile.open").forEach((tile) => tile.classList.remove("open"));
   });
 });
+
+document.querySelectorAll("[data-share-photos]").forEach((box) => {
+  const urls = box.dataset.files.split(" ").filter(Boolean);
+  const start = box.querySelector("[data-share-start]");
+  const batches = box.querySelector("[data-share-batches]");
+  const note = box.querySelector("[data-share-note]");
+  const size = 10;
+  const probe = new File([new Blob(["x"], { type: "image/jpeg" })], "probe.jpg", { type: "image/jpeg" });
+  if (!navigator.canShare || !navigator.canShare({ files: [probe] })) {
+    start.hidden = true;
+    note.textContent = "This browser can't attach photos to WhatsApp. Download them, then send them from WhatsApp, or open this page on your phone.";
+    return;
+  }
+  start.addEventListener("click", async () => {
+    start.disabled = true;
+    const files = [];
+    for (const [index, url] of urls.entries()) {
+      note.textContent = `Getting photo ${index + 1} of ${urls.length} ready…`;
+      const response = await fetch(url).catch(() => null);
+      if (!response || !response.ok) {
+        note.textContent = "A photo didn't load. Please try again.";
+        start.disabled = false;
+        return;
+      }
+      files.push(new File([await response.blob()], `${box.dataset.name.replace(/[^A-Za-z0-9]+/g, "-")}-${String(index + 1).padStart(2, "0")}.jpg`, { type: "image/jpeg" }));
+    }
+    start.hidden = true;
+    note.textContent = files.length > size ? "Tap each group in turn, then pick WhatsApp and the chat." : "Tap Send, then pick WhatsApp and the chat.";
+    for (let first = 0; first < files.length; first += size) {
+      const group = files.slice(first, first + size);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button primary";
+      button.textContent = files.length > size ? `Send photos ${first + 1} to ${first + group.length}` : `Send ${group.length} photo${group.length === 1 ? "" : "s"}`;
+      button.addEventListener("click", async () => {
+        try {
+          await navigator.share({ files: group, title: box.dataset.name });
+          button.classList.remove("primary");
+          button.textContent = `${button.textContent} · shared`;
+        } catch (error) {
+          if (error.name !== "AbortError") note.textContent = "The share menu didn't open. Try a smaller group, or download the photos.";
+        }
+      });
+      batches.append(button);
+    }
+    batches.hidden = false;
+  });
+});

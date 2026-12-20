@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import threading
+import zipfile
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -15,7 +16,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -1344,6 +1345,38 @@ def public_album(request: Request, token: str, view: str = "", db: Session = Dep
     if not album:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(request, "album_public.html", {"album": album, "public": True, **album_reveal(album, view, db)})
+
+
+def album_zip(album: Album, items: list[AlbumItem]):
+    buffer = io.BytesIO()
+    stem = re.sub(r"[^A-Za-z0-9]+", "-", album.name).strip("-") or "album"
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        for index, item in enumerate(items, start=1):
+            archive.writestr(f"{stem}-{index:02}.jpg", storage.get(item.image.web_key))
+    return Response(buffer.getvalue(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'})
+
+
+@app.get("/albums/{album_id}/items/{item_id}/file", dependencies=[Depends(require_staff)])
+def album_item_file(request: Request, album_id: int, item_id: int, db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db)
+    item = db.get(AlbumItem, item_id)
+    if not item or item.album_id != album.id or not item.image:
+        raise HTTPException(status_code=404)
+    return Response(storage.get(item.image.web_key), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/albums/{album_id}/download", dependencies=[Depends(require_staff)])
+def album_download(request: Request, album_id: int, db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db)
+    return album_zip(album, [item for item in album.items if item.image])
+
+
+@app.get("/a/{token}/download")
+def public_album_download(token: str, db: Session = Depends(get_db)):
+    album = db.scalar(select(Album).where(Album.share_token == token))
+    if not album:
+        raise HTTPException(status_code=404)
+    return album_zip(album, [item for item in album_reveal(album, "photos", db)["shown"] if item.image])
 
 
 def album_reveal(album: Album, view: str, db: Session):

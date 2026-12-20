@@ -765,3 +765,9 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .door-paw svg { width: 55%; height: 55%; fill: currentColor; }
 .countdown-foot { text-align: center; margin: 18px 0 0; }
 @media (prefers-reduced-motion: reduce) { .door-front { transition: none; } .door-tile.shake { animation: none; } }
+.send-photos { display: grid; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.send-photos h3 { margin: 0; font-size: 1rem; }
+.send-photos p { margin: 0; }
+.send-photos .button { justify-self: start; }
+.send-photos .actions { margin: 0; }
+.album-download { text-align: center; margin: 0 0 18px; }
