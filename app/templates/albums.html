@@ -21,7 +21,7 @@
   {% for album in albums %}
   <li style="--t: {{ [1.4, -1.1, 0.6, -1.7, 1.9, -0.5][album.id % 6] }}deg">
     <a class="album-tile" href="/albums/{{ album.id }}">
-      {% if album.cover %}<img src="{{ photo_url(album.cover.thumb_key) }}" width="{{ album.cover.width }}" height="{{ album.cover.height }}" alt="" loading="lazy">{% else %}<span class="no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+      {% if album.cover %}<img src="{{ small_url(album.cover.thumb_key) }}" width="{{ album.cover.width }}" height="{{ album.cover.height }}" alt="" loading="lazy">{% else %}<span class="no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
       <span class="album-tile-name">{{ album.name }}</span>
       <span class="album-tile-meta">{{ album.items|length }} photo{{ "" if album.items|length == 1 else "s" }}{% if show == "all" and album.created_by %} · {{ album.created_by }}{% endif %}</span>
     </a>

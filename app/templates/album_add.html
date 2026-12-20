@@ -8,7 +8,7 @@
     <select name="source" data-dog-picker data-autosubmit>
       <option value="" disabled{% if not source %} selected{% endif %} hidden>Choose a dog or Other photos</option>
       <option value="other"{% if source == "other" %} selected{% endif %}>Other photos (people and everything else)</option>
-      {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ photo_url(dog.cover.thumb_key) if dog.cover else '' }}"{% if source == dog.id|string %} selected{% endif %}>{{ dog.name }}</option>{% endfor %}
+      {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}"{% if source == dog.id|string %} selected{% endif %}>{{ dog.name }}</option>{% endfor %}
     </select>
   </label>
   <noscript><button class="button" type="submit">Show photos</button></noscript>
@@ -22,7 +22,7 @@
     <li>
       <label class="pick-photo{% if done %} is-added{% endif %}">
         <input type="checkbox" name="{{ 'photos' if kind == 'photo' else 'uploads' }}" value="{{ image.id }}"{% if done %} checked disabled{% endif %}>
-        <img src="{{ photo_url(image.thumb_key) }}" alt="" loading="lazy">
+        <img src="{{ small_url(image.thumb_key) }}" alt="" loading="lazy">
         <span class="pick-photo-age">{% if done %}In the album{% else %}{{ image.when|age }}{% endif %}</span>
       </label>
     </li>
