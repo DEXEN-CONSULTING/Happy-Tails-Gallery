@@ -34,6 +34,8 @@
     <form method="post" action="/albums/{{ album.id }}" class="stack">
       <label>Name<input name="name" value="{{ album.name }}" required maxlength="160"></label>
       <label>Description<textarea name="description" rows="3">{{ album.description }}</textarea></label>
+      <label class="check"><input type="checkbox" name="countdown"{% if album.reveal_until %} checked{% endif %}> Countdown calendar: one photo a day, in album order, ending with all of them together</label>
+      <label>Last day, when every photo shows<input type="date" name="reveal_until" value="{{ (album.reveal_until or next_christmas).isoformat() }}"></label>
       <button class="button" type="submit">Save</button>
     </form>
     <form method="post" action="/albums/{{ album.id }}/delete" data-confirm="Delete the album {{ album.name }}? The photos stay in the app.">
@@ -48,5 +50,5 @@
   <a href="/albums/{{ album.id }}?view=cards"{% if not grid %} aria-current="page"{% endif %}>As owners see it</a>
 </nav>
 {% endif %}
-{% if grid %}{% include "_album_grid.html" %}{% else %}{% with manage=False %}{% include "_album_stack.html" %}{% endwith %}{% endif %}
+{% if grid %}{% include "_album_grid.html" %}{% else %}{% with manage=False, countdown_url="/albums/" ~ album.id ~ "?view=cards", photos_url="/albums/" ~ album.id ~ "?view=photos" %}{% include "_album_reveal.html" %}{% endwith %}{% endif %}
 {% endblock %}

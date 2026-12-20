@@ -63,6 +63,7 @@ with engine.begin() as connection:
     for table in ("uploads", "dog_photos"):
         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS people SMALLINT"))
     connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE albums ADD COLUMN IF NOT EXISTS reveal_until DATE"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on_at TIMESTAMP WITH TIME ZONE"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
@@ -1266,14 +1267,16 @@ def create_album(request: Request, name: str = Form(...), description: str = For
 def album_page(request: Request, album_id: int, view: str = "", db: Session = Depends(get_db)):
     album = get_album(request, album_id, db)
     manage = can_manage(request, album)
-    return templates.TemplateResponse(request, "album.html", {"album": album, "share": album_share(request, album), "manage": manage, "grid": manage and view != "cards"})
+    grid = manage and view not in ("cards", "photos")
+    return templates.TemplateResponse(request, "album.html", {"album": album, "share": album_share(request, album), "manage": manage, "grid": grid, **({} if grid else album_reveal(album, view, db)), "next_christmas": date(datetime.now(LOCAL_TZ).year, 12, 25)})
 
 
 @app.post("/albums/{album_id}", dependencies=[Depends(require_staff)])
-def update_album(request: Request, album_id: int, name: str = Form(...), description: str = Form(""), db: Session = Depends(get_db)):
+def update_album(request: Request, album_id: int, name: str = Form(...), description: str = Form(""), countdown: str = Form(""), reveal_until: str = Form(""), db: Session = Depends(get_db)):
     album = get_album(request, album_id, db, manage=True)
     album.name = name.strip()[:160] or album.name
     album.description = description.strip()
+    album.reveal_until = parse_date(reveal_until) if countdown == "on" else None
     db.commit()
     return RedirectResponse(f"/albums/{album_id}", status_code=303)
 
@@ -1336,11 +1339,31 @@ def album_remove(request: Request, album_id: int, item_id: int, db: Session = De
 
 
 @app.get("/a/{token}")
-def public_album(request: Request, token: str, db: Session = Depends(get_db)):
+def public_album(request: Request, token: str, view: str = "", db: Session = Depends(get_db)):
     album = db.scalar(select(Album).where(Album.share_token == token))
     if not album:
         raise HTTPException(status_code=404)
-    return templates.TemplateResponse(request, "album_public.html", {"album": album, "public": True})
+    return templates.TemplateResponse(request, "album_public.html", {"album": album, "public": True, **album_reveal(album, view, db)})
+
+
+def album_reveal(album: Album, view: str, db: Session):
+    if not album.reveal_until or not album.items:
+        return {"days": None, "shown": album.items, "view": "photos"}
+    today = datetime.now(LOCAL_TZ).date()
+    images = [item.image for item in album.items]
+    upload_ids = [item.upload_id for item in album.items if item.upload_id]
+    names = {}
+    for upload_id, name in db.execute(select(Photo.upload_id, Dog.name).join(Dog, Dog.id == Photo.dog_id).where(Photo.upload_id.in_(upload_ids or [-1])).order_by(Dog.name)):
+        names.setdefault(upload_id, []).append(name)
+    first = album.reveal_until - timedelta(days=len(album.items))
+    days = []
+    for index, item in enumerate(album.items):
+        when = first + timedelta(days=index)
+        name = " and ".join(names.get(item.upload_id, [])) if item.upload_id else (item.photo.dog.name if item.photo and item.photo.dog else "")
+        days.append({"date": when, "item": item, "image": item.image, "name": name, "open": when <= today, "today": when == today, "left": (album.reveal_until - when).days})
+    big = {"date": album.reveal_until, "open": album.reveal_until <= today, "images": images if album.reveal_until <= today else [], "christmas": album.reveal_until.month == 12 and album.reveal_until.day == 25}
+    shown = [day["item"] for day in days if day["open"]]
+    return {"days": days, "big": big, "shown": album.items if big["open"] else shown, "view": "photos" if view == "photos" else "countdown", "left": (album.reveal_until - today).days, "today": today, "tz": LOCAL_TZ}
 
 
 def dog_scores(face: Face, db: Session, only: list[int] | None = None):

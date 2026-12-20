@@ -175,6 +175,7 @@ class Album(Base):
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     share_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     created_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    reveal_until: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     items: Mapped[list["AlbumItem"]] = relationship(back_populates="album", cascade="all, delete-orphan", order_by=lambda: (AlbumItem.position, AlbumItem.id))

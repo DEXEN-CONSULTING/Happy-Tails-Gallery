@@ -475,3 +475,33 @@ document.querySelectorAll("[data-menu]").forEach((menu) => {
   document.addEventListener("click", (event) => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
 });
+
+document.querySelectorAll("[data-countdown]").forEach((countdown) => {
+  const key = `ht-${countdown.dataset.countdown}`;
+  let opened = [];
+  try { opened = JSON.parse(localStorage.getItem(key) || "[]"); } catch (error) { opened = []; }
+  const save = () => { try { localStorage.setItem(key, JSON.stringify(opened)); } catch (error) { return; } };
+  countdown.querySelectorAll(".door-tile").forEach((tile) => {
+    if (opened.includes(tile.dataset.day) && !tile.classList.contains("locked")) tile.classList.add("open");
+    tile.querySelector(".door-front").addEventListener("click", () => {
+      if (tile.classList.contains("locked")) {
+        const tag = tile.querySelector("[data-tag]");
+        const was = tag.textContent;
+        tile.classList.remove("shake");
+        void tile.offsetWidth;
+        tile.classList.add("shake");
+        tag.textContent = "Not yet, no peeking!";
+        setTimeout(() => { tag.textContent = was; }, 1400);
+        return;
+      }
+      tile.classList.add("open");
+      if (!opened.includes(tile.dataset.day)) opened.push(tile.dataset.day);
+      save();
+    });
+  });
+  countdown.querySelector("[data-countdown-reset]").addEventListener("click", () => {
+    opened = [];
+    save();
+    countdown.querySelectorAll(".door-tile.open").forEach((tile) => tile.classList.remove("open"));
+  });
+});

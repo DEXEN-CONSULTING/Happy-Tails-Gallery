@@ -1,0 +1,63 @@
+{% if days %}
+<nav class="tabs album-view" aria-label="How to see the album">
+  <a href="{{ countdown_url }}"{% if view == "countdown" %} aria-current="page"{% endif %}>Countdown</a>
+  <a href="{{ photos_url }}"{% if view == "photos" %} aria-current="page"{% endif %}>All photos</a>
+</nav>
+{% endif %}
+{% if days and view == "countdown" %}
+<section class="countdown" data-countdown="album-{{ album.id }}-{{ album.reveal_until.isoformat() }}">
+  <div class="countdown-head">
+    {% if left > 1 %}<b class="countdown-big">{{ left }}</b><span>days to {{ "Christmas" if big.christmas else album.reveal_until.strftime("%B %-d") }}. Open a door each day to meet a friend from the pack.</span>
+    {% elif left == 1 %}<b class="countdown-big">1</b><span>day to go. {{ "It's Christmas Eve at Happy Tails!" if big.christmas else "Tomorrow is the big day." }}</span>
+    {% elif left == 0 %}<b class="countdown-big">Today</b><span>is {{ "Christmas" if big.christmas else "the big day" }}. Open the big door to see the whole pack.</span>
+    {% else %}<b class="countdown-big">{{ "Merry" if big.christmas else "Done" }}</b><span>{{ "Christmas from everyone at Happy Tails." if big.christmas else "Every door is open. Thanks for counting down with us." }}</span>{% endif %}
+  </div>
+  <p class="muted small-text">Tap a door to open it, then tap the photo to see it whole.</p>
+  <ol class="countdown-grid">
+    {% for day in days %}
+    <li class="door-tile{% if loop.first %} first{% endif %}{% if day.today %} today{% elif not day.open %} locked{% endif %}" data-day="{{ day.date.isoformat() }}">
+      {% if day.open %}
+      <button type="button" class="door-photo" data-full="{{ photo_url(day.image.web_key) }}" data-download="{{ photo_url(day.image.original_key, day.image.filename) }}" data-age="{{ day.name or 'A friend from the pack' }} · taken {{ day.image.when.astimezone(tz).strftime('%a, %b %-d, %Y · %-I:%M %p') }}" aria-label="See {{ day.name or 'the photo' }} big">
+        <img src="{{ small_url(day.image.thumb_key) }}" alt="{{ day.name or 'A friend from the pack' }}" loading="lazy">
+        <span class="door-cap"><b>{{ day.name or "A friend from the pack" }}</b><small>{{ day.date.strftime("%b %-d") }} · {% if day.left == 1 %}1 sleep to go{% else %}{{ day.left }} sleeps to go{% endif %}</small></span>
+      </button>
+      {% endif %}
+      <button type="button" class="door-front" aria-label="{{ day.date.strftime('%B %-d, %A') }}">
+        <span class="door-weekday">{{ day.date.strftime("%A") }}</span>
+        <span class="door-number">{{ day.date.day }}</span>
+        <span class="door-tag" data-tag>{% if day.today %}Open today{% elif day.open %}Tap to open{% elif (day.date - today).days < 7 %}Opens {{ day.date.strftime("%A") }}{% else %}Opens {{ day.date.strftime("%b %-d") }}{% endif %}</span>
+        <i class="door-knob" aria-hidden="true"></i>
+      </button>
+    </li>
+    {% endfor %}
+    <li class="door-tile big{% if not big.open %} locked{% endif %}" data-day="{{ big.date.isoformat() }}">
+      {% if big.open %}
+      <div class="door-collage">
+        {% for image in big.images %}<button type="button" class="door-photo-mini" data-full="{{ photo_url(image.web_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="Taken {{ image.when.astimezone(tz).strftime('%a, %b %-d, %Y') }}" aria-label="See photo {{ loop.index }} big"><img src="{{ small_url(image.thumb_key) }}" alt="" loading="lazy"></button>{% endfor %}
+        <i class="door-paw" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></i>
+      </div>
+      <span class="door-cap center"><b>{{ "Merry Christmas from the pack!" if big.christmas else "The whole pack" }}</b><small>Every photo from {{ album.name }}</small></span>
+      {% endif %}
+      <button type="button" class="door-front" aria-label="{{ big.date.strftime('%B %-d, %A') }}">
+        <span class="door-number">{{ big.date.day }}</span>
+        <span class="door-title">{{ "Christmas Day" if big.christmas else "The big day" }}</span>
+        <span class="door-tag" data-tag>{% if big.open %}Tap to open{% elif (big.date - today).days < 7 %}Opens {{ big.date.strftime("%A") }}{% else %}Opens {{ big.date.strftime("%b %-d") }}{% endif %}</span>
+      </button>
+    </li>
+  </ol>
+  <p class="countdown-foot"><button class="quiet" type="button" data-countdown-reset>Close all doors</button></p>
+</section>
+<dialog class="viewer">
+  <img alt="">
+  <p class="viewer-age" data-age-label></p>
+  <div class="viewer-bar">
+    <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
+    <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button type="button" class="round close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+</dialog>
+{% else %}
+{% if days and shown|length < days|length %}<p class="muted small-text">Photos for days that haven't come yet stay hidden until their door opens.</p>{% endif %}
+{% include "_album_stack.html" %}
+{% endif %}

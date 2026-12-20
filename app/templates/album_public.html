@@ -5,9 +5,9 @@
   <svg class="login-mark" aria-hidden="true"><use href="#i-logo"/></svg>
   <h1>{{ album.name }}</h1>
   {% if album.description %}<p class="notes muted">{{ album.description }}</p>{% endif %}
-  <p class="muted small-text">Scroll to see every photo. Tap one to see it big or download it.</p>
+  {% if not days %}<p class="muted small-text">Scroll to see every photo. Tap one to see it big or download it.</p>{% endif %}
 </header>
-{% include "_album_stack.html" %}
+{% with countdown_url="/a/" ~ album.share_token, photos_url="/a/" ~ album.share_token ~ "?view=photos" %}{% include "_album_reveal.html" %}{% endwith %}
 {% endblock %}
 {% block footer %}
 <footer class="site-footer">

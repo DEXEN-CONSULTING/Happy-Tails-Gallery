@@ -729,3 +729,39 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
   .tabs { width: 100%; flex-wrap: wrap; border-radius: 18px; }
   .tabs a { flex: 1 1 auto; justify-content: center; padding: 0 12px; border-radius: 14px; }
 }
+.countdown-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 4px 0 8px; }
+.countdown-big { font-family: var(--font-display); font-weight: 600; font-size: clamp(56px, 16vw, 88px); line-height: 0.9; color: var(--sun); }
+.countdown-head span { max-width: 26ch; font-weight: 700; }
+.countdown-grid { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (min-width: 720px) { .countdown-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.door-tile { position: relative; aspect-ratio: 3 / 4; border-radius: var(--radius); overflow: hidden; background: var(--surface); box-shadow: 0 1px 0 var(--line), 0 8px 22px rgba(29, 43, 54, 0.1); }
+.door-tile.first { grid-column: span 2; aspect-ratio: 3 / 2; }
+.door-photo { position: absolute; inset: 0; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.door-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.door-cap { position: absolute; left: 0; right: 0; bottom: 0; display: grid; padding: 40px 14px 12px; background: linear-gradient(transparent, rgba(16, 35, 46, 0.82)); color: var(--cream); text-align: left; pointer-events: none; }
+.door-cap b { font-family: var(--font-display); font-weight: 600; font-size: 1.35rem; line-height: 1.05; }
+.door-cap small { font-size: 0.8rem; opacity: 0.92; }
+.door-cap.center { text-align: center; padding-top: 60px; }
+.door-front { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; padding: 14px; border: 0; border-radius: 0; background: var(--lake); color: var(--cream); font: inherit; text-align: left; cursor: pointer; transition: transform 0.6s cubic-bezier(0.6, 0.05, 0.3, 1), opacity 0.6s; }
+.door-front::before { content: ""; position: absolute; inset: 8px; border: 2px dashed rgba(244, 183, 64, 0.55); border-radius: 14px; pointer-events: none; }
+.door-weekday { position: relative; font-size: 0.85rem; }
+.door-number { font-family: var(--font-display); font-weight: 600; font-size: clamp(54px, 14vw, 78px); line-height: 1; color: var(--sun); }
+.door-title { position: relative; font-family: var(--font-display); font-weight: 600; font-size: clamp(24px, 6vw, 34px); line-height: 1.05; }
+.door-tag { position: relative; font-size: 0.8rem; background: rgba(255, 248, 239, 0.14); border-radius: 99px; padding: 4px 10px; }
+.door-knob { position: absolute; right: 16px; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: var(--sun); box-shadow: inset -2px -2px 0 rgba(0, 0, 0, 0.18); }
+.door-tile.open .door-front { transform: translateY(-102%); opacity: 0; pointer-events: none; }
+.door-tile.today .door-front { background: #24678a; }
+.door-tile.locked .door-front { background: #2b5f7a; cursor: not-allowed; }
+.door-tile.shake { animation: door-shake 0.45s; }
+@keyframes door-shake { 25% { transform: translateX(-6px); } 50% { transform: translateX(6px); } 75% { transform: translateX(-3px); } }
+.door-tile.big { grid-column: 1 / -1; aspect-ratio: auto; min-height: 320px; }
+.door-tile.big .door-front { align-items: center; justify-content: center; text-align: center; gap: 6px; background: var(--lake-dark); }
+.door-tile.big .door-number { font-size: clamp(64px, 18vw, 110px); }
+.door-collage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; background: var(--sun); }
+@media (min-width: 720px) { .door-collage { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.door-photo-mini { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.door-photo-mini img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.door-paw { display: grid; place-items: center; aspect-ratio: 1; color: var(--lake); }
+.door-paw svg { width: 55%; height: 55%; fill: currentColor; }
+.countdown-foot { text-align: center; margin: 18px 0 0; }
+@media (prefers-reduced-motion: reduce) { .door-front { transition: none; } .door-tile.shake { animation: none; } }
