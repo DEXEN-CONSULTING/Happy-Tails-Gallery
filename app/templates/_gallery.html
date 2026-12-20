@@ -2,7 +2,7 @@
 <ul class="photo-grid">
   {% for photo in dog.photos %}
   <li>
-    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-age="{{ photo.when|age }}"{% if request.session.admin and not public %} data-id="{{ photo.id }}"{% endif %}>
+    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-age="{{ photo.when|age }}"{% if (request.session.admin or request.session.staff) and not public %} data-id="{{ photo.id }}"{% endif %}>
       <img src="{{ photo_url(photo.thumb_key) }}" alt="Photo of {{ dog.name }}" loading="lazy" width="{{ photo.width }}" height="{{ photo.height }}">
     </button>
     <span class="photo-age">{{ photo.when|age }}</span>
@@ -15,7 +15,7 @@
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
-    {% if request.session.admin and not public %}
+    {% if (request.session.admin or request.session.staff) and not public %}
     <form method="post" data-cover-form><button class="quiet" type="submit">Use as main photo</button></form>
     {% if others is defined %}
     <form method="post" data-reassign-form class="reassign">
@@ -27,7 +27,7 @@
       </select>
     </form>
     {% endif %}
-    <form method="post" data-delete-form data-confirm="Delete this photo?"><button class="quiet danger-text" type="submit">Delete</button></form>
+    {% if request.session.admin %}<form method="post" data-delete-form data-confirm="Delete this photo?"><button class="quiet danger-text" type="submit">Delete</button></form>{% endif %}
     {% endif %}
     <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
     <button type="button" class="round close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>

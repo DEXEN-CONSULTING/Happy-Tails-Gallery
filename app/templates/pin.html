@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Happy Tails{% endblock %}
+{% block content %}
+<section class="card narrow login">
+  <a class="back" href="/login"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Not {{ person.name }}?</a>
+  <h1>Hi, {{ person.name }}</h1>
+  <p class="muted">Enter your 4-digit PIN.</p>
+  <form method="post" action="/login/{{ person.id }}" class="stack" data-pin-form>
+    <label class="sr-only" for="pin">PIN</label>
+    <input class="pin-input" id="pin" type="password" name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required autofocus>
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    <div class="pin-pad" aria-hidden="true">
+      {% for key in ["1","2","3","4","5","6","7","8","9","","0","del"] %}
+      {% if key == "" %}<span></span>{% elif key == "del" %}<button type="button" class="pin-key" data-pin-del tabindex="-1">⌫</button>{% else %}<button type="button" class="pin-key" data-pin-key="{{ key }}" tabindex="-1">{{ key }}</button>{% endif %}
+      {% endfor %}
+    </div>
+    <button class="primary" type="submit">Sign in</button>
+  </form>
+</section>
+{% endblock %}

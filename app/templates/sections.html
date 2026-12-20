@@ -14,6 +14,7 @@
 <h1>Sections</h1>
 <p class="muted">Tap a dog to choose it, then pick where it goes. You can choose several dogs and move them together.</p>
 {% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}
+{% if request.session.admin %}
 <section class="card">
   <form method="post" action="/sections" class="add-row">
     <label class="sr-only" for="new-section">New section name</label>
@@ -21,9 +22,11 @@
     <button class="primary" type="submit">Add</button>
   </form>
 </section>
+{% endif %}
 <div class="section-board">
   {% for section in sections %}
   <section class="card drop-zone" data-section-name="{{ section.name }}">
+    {% if request.session.admin %}
     <form method="post" action="/sections/{{ section.id }}" class="add-row">
       <label class="sr-only" for="section-{{ section.id }}">Section name</label>
       <input id="section-{{ section.id }}" name="name" value="{{ section.name }}" required autocomplete="off">
@@ -35,6 +38,9 @@
       <form method="post" action="/sections/{{ section.id }}/move"><input type="hidden" name="direction" value="down"><button class="round-light" type="submit" aria-label="Move {{ section.name }} down" title="Move down"{% if loop.last %} disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></form>
       <form method="post" action="/sections/{{ section.id }}/delete" data-confirm="Remove the {{ section.name }} section? Its {{ groups[section.name]|length }} dogs will stay, with no section."><button class="quiet danger-text" type="submit">Remove</button></form>
     </div>
+    {% else %}
+    <h2>{{ section.name }} <span class="muted">({{ groups[section.name]|length }})</span></h2>
+    {% endif %}
     <ul class="move-list">
       {% for dog in groups[section.name] %}{{ dog_row(dog) }}{% else %}<li class="muted empty">No dogs here yet.</li>{% endfor %}
     </ul>

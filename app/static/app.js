@@ -134,3 +134,13 @@ document.querySelectorAll("[data-new-toggle]").forEach((select) => {
   select.addEventListener("change", refresh);
   refresh();
 });
+
+document.querySelectorAll("[data-pin-form]").forEach((form) => {
+  const input = form.querySelector("input[name=pin]");
+  form.querySelectorAll("[data-pin-key]").forEach((key) => key.addEventListener("click", () => {
+    if (input.value.length < 4) input.value += key.dataset.pinKey;
+    if (input.value.length === 4) form.requestSubmit();
+  }));
+  form.querySelector("[data-pin-del]").addEventListener("click", () => { input.value = input.value.slice(0, -1); });
+  input.addEventListener("input", () => { if (/^\d{4}$/.test(input.value)) form.requestSubmit(); });
+});

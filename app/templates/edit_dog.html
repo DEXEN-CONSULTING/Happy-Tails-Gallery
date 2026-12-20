@@ -43,7 +43,7 @@
     <button class="primary" type="submit">Save</button>
   </form>
 </section>
-<form method="post" action="/dogs/{{ dog.id }}/delete" class="danger-zone" data-confirm="Remove {{ dog.name }} and all their photos? This can't be undone.">
+{% if request.session.admin %}<form method="post" action="/dogs/{{ dog.id }}/delete" class="danger-zone" data-confirm="Remove {{ dog.name }} and all their photos? This can't be undone.">
   <button class="danger" type="submit">Remove {{ dog.name }}</button>
-</form>
+</form>{% endif %}
 {% endblock %}

@@ -4,13 +4,23 @@
 <section class="card narrow login">
   <svg class="login-mark" aria-hidden="true"><use href="#i-logo"/></svg>
   <h1>Welcome back</h1>
+  {% if people %}
+  <p class="muted">Who's signing in?</p>
+  <ul class="people-pick">
+    {% for person in people %}<li><a class="button block" href="/login/{{ person.id }}">{{ person.name }}</a></li>{% endfor %}
+  </ul>
+  <details class="owner-login"{% if error %} open{% endif %}>
+    <summary>Sign in with the owner password</summary>
+  {% else %}
   <p class="muted">Sign in to see the dogs and their photos.</p>
+  {% endif %}
   <form method="post" action="/login" class="stack">
     <label>Password
-      <input type="password" name="password" autocomplete="current-password" required autofocus>
+      <input type="password" name="password" autocomplete="current-password" required{% if not people %} autofocus{% endif %}>
     </label>
     {% if error %}<p class="error">That password didn't work. Please try again.</p>{% endif %}
     <button class="primary" type="submit">Sign in</button>
   </form>
+  {% if people %}</details>{% endif %}
 </section>
 {% endblock %}

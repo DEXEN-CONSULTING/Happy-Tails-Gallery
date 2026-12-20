@@ -44,9 +44,12 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   </svg>
   <header class="topbar">
-    <a class="brand" href="{% if request.session.admin %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg><span>Happy <span class="brand-accent">Tails</span></span></a>
-    {% if request.session.admin %}
-    <form method="post" action="/logout"><button class="quiet" type="submit">Sign out</button></form>
+    <a class="brand" href="{% if request.session.admin or request.session.staff %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg><span>Happy <span class="brand-accent">Tails</span></span></a>
+    {% if request.session.admin or request.session.staff %}
+    <nav class="topnav">
+      {% if request.session.admin %}<a class="quiet" href="/people">People</a>{% endif %}
+      <form method="post" action="/logout"><button class="quiet" type="submit">{% if request.session.person %}Sign out {{ request.session.person }}{% else %}Sign out{% endif %}</button></form>
+    </nav>
     {% endif %}
   </header>
   <main class="page">
