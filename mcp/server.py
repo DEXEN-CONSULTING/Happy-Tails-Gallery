@@ -50,10 +50,11 @@ ORIENTATIONS = {
 INSTRUCTIONS = """Happy Tails is a dog boarding place. This server reads its dogs and their photos so you can make designs with them (calendars, collages, posts, web pages).
 
 Photos have a ref: "p123" is a photo of a dog, "o45" is one of the Other photos (people, places, no dog).
+Albums are groups of photos the team put together for a purpose (a calendar, a share with an owner); when someone names an album, start from it.
 Work fast first, then in full quality:
-1. list_dogs and list_photos / list_other_photos to find candidates (metadata only, no pixels).
+1. list_dogs, list_albums and list_photos / list_other_photos / get_album to find candidates (metadata only, no pixels).
 2. view_photos to look at many photos at once as one small contact sheet, and get_photo to look at one more closely.
-3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL.
+3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL. When format is image/heic, use web_url, since most design tools can't open HEIC.
 Owner phone numbers and emails are never returned."""
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -308,7 +309,7 @@ def find_photos(ref: str):
     if kind == "p" and number.isdigit():
         found = query(f"{DOG_PHOTOS} WHERE p.id = :id", id=int(number))
     elif kind == "o" and number.isdigit():
-        found = query(f"{OTHER_PHOTOS} WHERE id = :id AND status = 'kept'", id=int(number))
+        found = query(f"{OTHER_PHOTOS} WHERE id = :id", id=int(number))
     else:
         found = []
     return found[0] if found else None
@@ -421,18 +422,70 @@ async def list_other_photos(since: str = "", until: str = "", orientation: str =
     return {"total": total, "offset": max(0, offset), "photos": [photo_item(row, "o") for row in rows]}
 
 
+def album_refs(album_id: int):
+    return [f"p{row['photo_id']}" if row["photo_id"] else f"o{row['upload_id']}" for row in query("SELECT photo_id, upload_id FROM album_items WHERE album_id = :id ORDER BY position, id", id=album_id)]
+
+
+@mcp.tool(annotations=read_only("List albums"))
+async def list_albums(search: str = "") -> dict:
+    """List the albums, newest first, with name, description, who made it, photo count and cover photo ref. search matches part of the name or description."""
+    clauses, params = [], {}
+    if search.strip():
+        clauses.append("(lower(a.name) LIKE :search OR lower(a.description) LIKE :search)")
+        params["search"] = f"%{search.strip().lower()}%"
+    sql = f"""SELECT a.id, a.name, a.description, a.created_by, a.created_at,
+        (SELECT count(*) FROM album_items i WHERE i.album_id = a.id) AS photos,
+        (SELECT coalesce('p' || i.photo_id, 'o' || i.upload_id) FROM album_items i WHERE i.album_id = a.id ORDER BY i.position, i.id LIMIT 1) AS cover
+        FROM albums a {'WHERE ' + ' AND '.join(clauses) if clauses else ''} ORDER BY a.created_at DESC, a.id DESC"""
+    rows = await anyio.to_thread.run_sync(lambda: query(sql, **params))
+    return {"albums": [{
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "made_by": row["created_by"],
+        "created": taken_on(row["created_at"]),
+        "photos": row["photos"],
+        "cover_ref": row["cover"],
+    } for row in rows]}
+
+
+@mcp.tool(annotations=read_only("Get an album"))
+async def get_album(album_id: int, limit: int = 100, offset: int = 0) -> dict:
+    """One album with its photos in the album's order, each with a fast preview_url and full quality links (web_url 2048 px, full_url original). Use limit (up to 100) and offset to page."""
+    def load():
+        albums = query("SELECT id, name, description, created_by, created_at FROM albums WHERE id = :id", id=album_id)
+        if not albums:
+            raise ValueError(f"No album with id {album_id}")
+        refs = album_refs(album_id)
+        page = refs[max(0, offset):max(0, offset) + max(1, min(limit, PAGE_MAX))]
+        return albums[0], len(refs), [(ref, find_photos(ref)) for ref in page]
+    album, total, rows = await anyio.to_thread.run_sync(load)
+    return {
+        "id": album["id"],
+        "name": album["name"],
+        "description": album["description"],
+        "made_by": album["created_by"],
+        "created": taken_on(album["created_at"]),
+        "total": total,
+        "offset": max(0, offset),
+        "photos": [photo_item(row, ref[:1]) for ref, row in rows if row],
+    }
+
+
 @mcp.tool(annotations=read_only("View photos"))
-async def view_photos(refs: list[str] | None = None, dog_id: int | None = None):
+async def view_photos(refs: list[str] | None = None, dog_id: int | None = None, album_id: int | None = None):
     """Look at up to 36 photos at once as one small contact sheet, each tile labelled with its ref. This is the fast way to choose photos.
 
-    Pass refs (like "p12" or "o4") from the list tools, or a dog_id to see that dog's newest photos."""
+    Pass refs (like "p12" or "o4") from the list tools, a dog_id to see that dog's newest photos, or an album_id to see the album's first 36."""
     def build():
         if refs:
             rows = [(ref, find_photos(ref)) for ref in refs[:SHEET_MAX]]
         elif dog_id is not None:
             rows = [(f"p{row['id']}", row) for row in query(f"{DOG_PHOTOS} WHERE p.dog_id = :id ORDER BY taken DESC, p.id DESC LIMIT :limit", id=dog_id, limit=SHEET_MAX)]
+        elif album_id is not None:
+            rows = [(ref, find_photos(ref)) for ref in album_refs(album_id)[:SHEET_MAX]]
         else:
-            raise ValueError("Pass refs or a dog_id")
+            raise ValueError("Pass refs, a dog_id or an album_id")
         rows = [(ref, row) for ref, row in rows if row]
         if not rows:
             raise ValueError("None of those photos exist")
