@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from botocore.config import Config
 from fastapi import FastAPI
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy import create_engine, text
 from transformers import AutoImageProcessor, AutoModel
 from ultralytics import YOLO
@@ -22,10 +22,15 @@ CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
 MAX_WRONG = float(os.getenv("MAX_WRONG_RATE", "0.01"))
+PERSON_CONFIDENCE = float(os.getenv("PERSON_CONFIDENCE", "0.35"))
+PEOPLE_BATCH = int(os.getenv("PEOPLE_BATCH", "300"))
 DOG_CLASS = 16
+PERSON_CLASS = 0
+NEUTRAL = (124, 116, 104)
 
 torch.set_num_threads(int(os.getenv("THREADS", "2")))
 detector = YOLO("yolov8n.pt")
+segmenter = YOLO("yolov8n-seg.pt")
 processor = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
 model = AutoModel.from_pretrained("facebook/dinov2-small").eval()
 bucket = os.getenv("S3_BUCKET", "")
@@ -47,17 +52,93 @@ def boxes_in(key: str):
     return image, sorted(result.boxes.xyxy.tolist(), key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
 
 
-def dogs_in(key: str):
-    image, boxes = boxes_in(key)
+def people_in(image):
+    result = segmenter.predict(image, classes=[PERSON_CLASS, DOG_CLASS], conf=PERSON_CONFIDENCE, verbose=False)[0]
+    masks = {PERSON_CLASS: Image.new("L", image.size, 0), DOG_CLASS: Image.new("L", image.size, 0)}
+    kinds = [int(kind) for kind in result.boxes.cls.tolist()]
+    for kind, polygon in zip(kinds, result.masks.xy if result.masks is not None else []):
+        if len(polygon) >= 3:
+            ImageDraw.Draw(masks[kind]).polygon([tuple(point) for point in polygon.tolist()], fill=255)
+    dogs = np.asarray(masks[DOG_CLASS]) > 0
+    return kinds.count(PERSON_CLASS), (np.asarray(masks[PERSON_CLASS]) > 0) & ~dogs, dogs
+
+
+def embed(image, boxes, erase):
+    if erase.any():
+        pixels = np.asarray(image).copy()
+        pixels[erase] = NEUTRAL
+        image = Image.fromarray(pixels)
     crops = []
     for left, top, right, bottom in boxes:
         margin_x, margin_y = (right - left) * 0.08, (bottom - top) * 0.08
         crops.append(image.crop((max(0, left - margin_x), max(0, top - margin_y), min(image.width, right + margin_x), min(image.height, bottom + margin_y))))
     if not crops:
-        return [], []
+        return []
     with torch.no_grad():
         vectors = model(**processor(images=crops, return_tensors="pt")).last_hidden_state[:, 0].numpy()
-    return list(vectors / np.linalg.norm(vectors, axis=1, keepdims=True)), [[left / image.width, top / image.height, right / image.width, bottom / image.height] for left, top, right, bottom in boxes]
+    return list(vectors / np.linalg.norm(vectors, axis=1, keepdims=True))
+
+
+def dogs_in(key: str):
+    image, boxes = boxes_in(key)
+    people, erase, dogs = people_in(image)
+    kept = []
+    for box in boxes:
+        left, top, right, bottom = (int(round(value)) for value in box)
+        area = erase[top:bottom, left:right]
+        if not (area.size and area.mean() > 0.7 and dogs[top:bottom, left:right].mean() < 0.15):
+            kept.append(box)
+    return embed(image, kept, erase), [[left / image.width, top / image.height, right / image.width, bottom / image.height] for left, top, right, bottom in kept], people
+
+
+def top_dog(vector, ids, dogs, matrix, skip):
+    scores = matrix @ vector
+    scores[ids == skip] = -2.0
+    best = {}
+    for dog_id, score in zip(dogs.tolist(), scores.tolist()):
+        best[dog_id] = max(best.get(dog_id, -2.0), score)
+    return max(best, key=best.get, default=None)
+
+
+def confirmed_refs(connection):
+    rows = connection.execute(text("select id, dog_id, vector from faces where dog_id is not null and confirmed")).all()
+    if not rows:
+        return np.array([]), np.array([]), np.zeros((0, 384), dtype=np.float32)
+    return np.array([row.id for row in rows]), np.array([row.dog_id for row in rows]), np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+
+
+def clean_people(engine):
+    with engine.begin() as connection:
+        images = connection.execute(text("select * from (select 'upload_id' as owner, id, web_key from uploads where people is null and status <> 'pending' union all select 'photo_id', id, web_key from dog_photos where people is null and indexed and upload_id is null) as images order by id desc limit :limit"), {"limit": PEOPLE_BATCH}).all()
+        before = confirmed_refs(connection)
+    changed = []
+    with_people = 0
+    for item in images:
+        try:
+            image = Image.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=item.web_key)["Body"].read())).convert("RGB")
+            people, erase, _ = people_in(image)
+        except Exception as error:
+            print(f"people check failed {item.owner}={item.id} {error}", flush=True)
+            people, erase = 0, None
+        with engine.begin() as connection:
+            if people:
+                with_people += 1
+                faces = connection.execute(text(f"select id, dog_id, confirmed, box, vector from faces where {item.owner} = :id and cardinality(box) = 4 order by id"), {"id": item.id}).all()
+                vectors = embed(image, [[face.box[0] * image.width, face.box[1] * image.height, face.box[2] * image.width, face.box[3] * image.height] for face in faces], erase)
+                for face, vector in zip(faces, vectors):
+                    connection.execute(text("update faces set vector = :vector where id = :id"), {"vector": vector.astype(np.float32).tobytes(), "id": face.id})
+                    if face.confirmed and face.dog_id is not None:
+                        changed.append((face.id, face.dog_id, np.frombuffer(face.vector, dtype=np.float32), vector))
+            table = "uploads" if item.owner == "upload_id" else "dog_photos"
+            connection.execute(text(f"update {table} set people = :people where id = :id"), {"people": people, "id": item.id})
+    if not images:
+        return False
+    with engine.begin() as connection:
+        after = confirmed_refs(connection)
+    right_before = sum(top_dog(old, *before, face_id) == dog_id for face_id, dog_id, old, _ in changed)
+    right_after = sum(top_dog(new, *after, face_id) == dog_id for face_id, dog_id, _, new in changed)
+    print(f"people checked images={len(images)} with_people={with_people} confirmed_faces={len(changed)} right_before={right_before} right_after={right_after}", flush=True)
+    return len(images) == PEOPLE_BATCH
 
 
 def best_dog(vector, refs, match, margin):
@@ -118,9 +199,10 @@ def calibrate(connection):
 
 def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+    more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'box'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'people'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
@@ -128,17 +210,17 @@ def run():
             photos = connection.execute(text("select id, dog_id, web_key from dog_photos where indexed = false and upload_id is null order by id")).all()
         for photo in photos:
             started = time.perf_counter()
-            vectors, boxes = dogs_in(photo.web_key)
+            vectors, boxes, people = dogs_in(photo.web_key)
             with engine.begin() as connection:
                 if vectors:
                     connection.execute(text("insert into faces (photo_id, dog_id, score, confirmed, box, vector, created_at) values (:photo_id, :dog_id, 1, true, :box, :vector, now())"), {"photo_id": photo.id, "dog_id": photo.dog_id, "box": boxes[0], "vector": vectors[0].astype(np.float32).tobytes()})
-                connection.execute(text("update dog_photos set indexed = true where id = :id"), {"id": photo.id})
-            print(f"indexed photo={photo.id} dogs={len(vectors)} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
+                connection.execute(text("update dog_photos set indexed = true, people = :people where id = :id"), {"people": people, "id": photo.id})
+            print(f"indexed photo={photo.id} dogs={len(vectors)} people={people} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             uploads = connection.execute(text("select id, web_key from uploads where status = 'pending' order by id")).all()
         for upload in uploads:
             started = time.perf_counter()
-            vectors, boxes = dogs_in(upload.web_key)
+            vectors, boxes, people = dogs_in(upload.web_key)
             with engine.begin() as connection:
                 refs = refs_from(connection)
                 unnamed = [(row.group_key, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select group_key, vector from faces where dog_id is null and group_key > 0"))]
@@ -161,8 +243,9 @@ def run():
                     else:
                         link(connection, upload.id, dog_id)
                         matched.append(f"{dog_id}:{score:.2f}")
-                connection.execute(text("update uploads set status = :status where id = :id"), {"status": "done" if vectors else "no_dog", "id": upload.id})
-            print(f"sorted upload={upload.id} dogs={len(vectors)} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
+                connection.execute(text("update uploads set status = :status, people = :people where id = :id"), {"status": "done" if vectors else "no_dog", "people": people, "id": upload.id})
+            print(f"sorted upload={upload.id} dogs={len(vectors)} people={people} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
+        more = clean_people(engine)
         with engine.begin() as connection:
             refs = refs_from(connection)
             for face in connection.execute(text("select id, upload_id, vector, not_dogs, group_key from faces where dog_id is null and predicted_dog_id is null and upload_id is not null and (group_key > 0 or (group_key is null and cardinality(candidates) > 0))")).all():
@@ -187,9 +270,12 @@ def run():
                     connection.execute(text("update faces set box = '{}' where upload_id = :id and box is null"), {"id": upload.id})
         if missing:
             print(f"boxes added uploads={len(missing)}", flush=True)
+        more = more or len(missing) == BOX_BATCH
     finally:
         engine.dispose()
         lock.release()
+    if more and lock.acquire(blocking=False):
+        threading.Thread(target=run, daemon=True).start()
 
 
 @app.on_event("startup")

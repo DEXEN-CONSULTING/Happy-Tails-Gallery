@@ -60,6 +60,8 @@ with engine.begin() as connection:
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN camera_taken_at TIMESTAMP WITH TIME ZONE"))
             connection.execute(text(f"UPDATE {table} SET camera_taken_at = taken_at"))
             connection.execute(text(f"UPDATE {table} SET taken_at = NULL WHERE taken_at < created_at - :window OR taken_at > created_at + interval '1 day'"), {"window": PHOTO_DATE_WINDOW})
+    for table in ("uploads", "dog_photos"):
+        connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS people SMALLINT"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
     if "box" not in {column["name"] for column in inspect(connection).get_columns("faces")}:

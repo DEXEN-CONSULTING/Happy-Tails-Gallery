@@ -1,7 +1,7 @@
 import os
 from datetime import date, datetime
 
-from sqlalchemy import ARRAY, Boolean, Integer, Date, DateTime, Float, ForeignKey, LargeBinary, String, Text, create_engine, false, func, true
+from sqlalchemy import ARRAY, Boolean, Integer, Date, DateTime, Float, ForeignKey, LargeBinary, SmallInteger, String, Text, create_engine, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./happytails.db").replace("postgres://", "postgresql://", 1)
@@ -96,6 +96,7 @@ class Photo(Base):
     camera_taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"), index=True)
     indexed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    people: Mapped[int | None] = mapped_column(SmallInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     dog: Mapped[Dog] = relationship(back_populates="photos")
@@ -121,6 +122,7 @@ class Upload(Base):
     taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     camera_taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
+    people: Mapped[int | None] = mapped_column(SmallInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")
