@@ -28,7 +28,6 @@ PEOPLE_BATCH = int(os.getenv("PEOPLE_BATCH", "300"))
 FACE_MATCH = float(os.getenv("FACE_MATCH", "0.42"))
 PEOPLE_MODES = ("none", "gray", "blur", "tight")
 PEOPLE_MODE = os.getenv("PEOPLE_MODE", "none")
-evaluated = False
 FACE_SCORE = float(os.getenv("FACE_SCORE", "0.8"))
 DOG_CLASS = 16
 PERSON_CLASS = 0
@@ -117,33 +116,6 @@ def confirmed_refs(connection):
     if not rows:
         return np.array([]), np.array([]), np.zeros((0, 384), dtype=np.float32)
     return np.array([row.id for row in rows]), np.array([row.dog_id for row in rows]), np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
-
-
-def evaluate_people(engine):
-    with engine.begin() as connection:
-        rows = connection.execute(text("select f.id, f.dog_id, f.box, coalesce(u.web_key, p.web_key) as web_key from faces f left join uploads u on u.id = f.upload_id left join dog_photos p on p.id = f.photo_id where f.confirmed and f.dog_id is not null and cardinality(f.box) = 4 and coalesce(u.people, p.people) > 0 order by f.id")).all()
-        ids, dogs, matrix = confirmed_refs(connection)
-    if len(rows) < 10:
-        return
-    vectors = {mode: {} for mode in PEOPLE_MODES}
-    for row in rows:
-        try:
-            image = load(row.web_key)
-            _, erase, _ = people_in(image)
-        except Exception:
-            continue
-        box = [row.box[0] * image.width, row.box[1] * image.height, row.box[2] * image.width, row.box[3] * image.height]
-        for mode in PEOPLE_MODES:
-            vectors[mode][row.id] = embed(image, [box], erase, mode)[0]
-    results = []
-    for mode in PEOPLE_MODES:
-        trial = matrix.copy()
-        for index, face_id in enumerate(ids.tolist()):
-            if face_id in vectors[mode]:
-                trial[index] = vectors[mode][face_id]
-        right = sum(top_dog(vector, ids, dogs, trial, face_id) == dog_id for face_id, dog_id in ((row.id, row.dog_id) for row in rows) if (vector := vectors[mode].get(face_id)) is not None)
-        results.append(f"{mode}={right}")
-    print(f"people eval faces={len(vectors['none'])} " + " ".join(results), flush=True)
 
 
 def clean_people(engine):
@@ -341,7 +313,6 @@ def run():
                         matched.append(f"{dog_id}:{score:.2f}")
                 connection.execute(text("update uploads set status = :status, people = :people where id = :id"), {"status": "done" if vectors else "no_dog", "people": people, "id": upload.id})
             print(f"sorted upload={upload.id} dogs={len(vectors)} people={people} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
-        global evaluated
         with engine.begin() as connection:
             mode = connection.execute(text("select value from recognizer_settings where name = 'people_mode'")).scalar()
             if mode != PEOPLE_MODES.index(PEOPLE_MODE):
@@ -349,9 +320,6 @@ def run():
                 connection.execute(text("update dog_photos set people = null where people > 0"))
                 connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('people_mode', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": PEOPLE_MODES.index(PEOPLE_MODE)})
         more = clean_people(engine)
-        if not evaluated and not more:
-            evaluated = True
-            evaluate_people(engine)
         more = find_people(engine) or more
         with engine.begin() as connection:
             refs = refs_from(connection)

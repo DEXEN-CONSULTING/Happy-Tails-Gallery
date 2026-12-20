@@ -38,6 +38,7 @@ Each crew member can turn this on in My profile, for themselves only, after a sh
 | `PHOTO_DATE_MAX_AGE_MONTHS` | If a photo's camera date is older than this many months before it was uploaded, or in the future, the upload date is used instead. Default 2 |
 | `INVITE_DAYS` | How many days an invitation link works. Default 7 |
 | `SWIPE_BAND` | How far below the automatic match level a photo still goes to the swipe queue with its two most likely dogs. Set it on both the app and the recognizer. Default 0.12 |
+| `PEOPLE_MODE` | Recognizer: what to do with people in a dog's photo before taking its fingerprint: `none` (default), `gray`, `blur` or `tight`. Tested on Dec 20 with 136 confirmed examples in photos with people: none got 126 right, the other three 124. Changing it redoes those fingerprints |
 | `PERSON_CONFIDENCE`, `PEOPLE_BATCH` | Recognizer: how sure it must be that a shape is a person before it blanks that person out of a dog's fingerprint (default 0.35), and how many older photos it checks for people per pass (default 300). It finds people only, never who they are, and stores just how many it saw (`people` on uploads and dog photos) |
 | `FACE_MATCH`, `FACE_SCORE` | Recognizer, Find me in photos: how close a face must be to someone's own example photos to count as them (default 0.42), and how sure it must be that something is a face (default 0.8) |
 | `CONFLICT_GAP` | How much more a photo must look like the other dog before a swipe answer is held for an admin to check. Default 0.08 |
