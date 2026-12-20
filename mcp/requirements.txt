@@ -1,0 +1,6 @@
+mcp==1.30.0
+uvicorn[standard]==0.57.0
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.10
+boto3==1.45.0
+pillow==13.0.0
