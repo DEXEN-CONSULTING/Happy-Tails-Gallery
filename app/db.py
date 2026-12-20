@@ -123,6 +123,10 @@ class Upload(Base):
 
     faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")
 
+    @property
+    def when(self):
+        return self.taken_at or self.created_at
+
 
 class Face(Base):
     __tablename__ = "faces"

@@ -26,6 +26,7 @@
         <option value="unnamed">Someone else</option>
       </select>
     </form>
+    {% with skip_label="Not a dog photo", skip_action="", skip_js=True, skip_question="Take this photo off " ~ dog.name ~ " and keep it in Other photos?" %}{% include "_skip.html" %}{% endwith %}
     {% endif %}
     {% if request.session.admin %}<form method="post" data-delete-form data-confirm="Delete this photo?"><button class="quiet danger-text" type="submit">Delete</button></form>{% endif %}
     {% endif %}

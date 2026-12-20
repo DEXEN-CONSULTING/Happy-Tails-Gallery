@@ -519,3 +519,18 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .dog-picker-panel li[aria-selected="true"] { color: var(--lake-dark); background: var(--lake-tint); }
 .reassign .dog-picker { width: auto; }
 .reassign .dog-picker-button { min-height: 48px; max-width: 60vw; }
+
+.skip { min-width: 0; }
+.skip summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--muted); font-weight: 700; list-style: none; }
+.skip summary::-webkit-details-marker { display: none; }
+.skip summary::before { content: ""; width: 7px; height: 7px; margin-right: 10px; border-right: 2.2px solid currentColor; border-bottom: 2.2px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s ease; }
+.skip[open] summary::before { transform: rotate(45deg); }
+.skip-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px; border-radius: var(--radius-sm); background: var(--cream); color: var(--ink); }
+.skip-ask p { flex-basis: 100%; margin: 0; }
+.move-dog .skip { flex-basis: 100%; }
+.move-dog:has(.skip) { flex-wrap: wrap; }
+.viewer-bar .skip summary { color: #fff; padding: 0 10px; }
+.viewer-bar .skip[open] { flex-basis: 100%; order: 10; }
+.viewer-bar .skip-ask { justify-content: center; text-align: center; }
+.viewer-bar .skip-ask .danger-text { color: var(--danger); }
+.other-link { margin: 24px 0 0; text-align: center; }

@@ -1,0 +1,8 @@
+<details class="skip">
+  <summary>{{ skip_label }}</summary>
+  <form method="post" action="{{ skip_action }}"{% if skip_js %} data-skip-form{% endif %} class="skip-ask">
+    <p>{{ skip_question }}</p>
+    <button class="button" type="submit" name="keep" value="yes">Keep it in Other photos</button>
+    {% if request.session.admin %}<button class="quiet danger-text" type="submit" name="keep" value="no">Delete it</button>{% endif %}
+  </form>
+</details>

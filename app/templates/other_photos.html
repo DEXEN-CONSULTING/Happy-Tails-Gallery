@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Other photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Other photos</h1>
+<p class="muted">Photos kept without a dog, like photos of people and the grounds.</p>
+<section class="card">
+  {% if dog.photos %}{% include "_gallery.html" %}{% else %}<p class="muted">No photos here yet. Use Don't sort on a photo to keep it here.</p>{% endif %}
+</section>
+{% endblock %}

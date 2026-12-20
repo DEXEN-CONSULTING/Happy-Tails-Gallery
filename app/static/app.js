@@ -53,6 +53,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const cover = viewer.querySelector("[data-cover-form]");
   const remove = viewer.querySelector("[data-delete-form]");
   const reassign = viewer.querySelector("[data-reassign-form]");
+  const skip = viewer.querySelector("[data-skip-form]");
   let current = 0;
   const show = (index) => {
     current = (index + photos.length) % photos.length;
@@ -63,6 +64,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
     if (reassign) reassign.action = `/photos/${photo.id}/reassign`;
+    if (skip) { skip.action = `/photos/${photo.id}/skip`; skip.closest("details").open = false; }
   };
   photos.forEach((button, index) => button.addEventListener("click", () => { show(index); viewer.showModal(); }));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));

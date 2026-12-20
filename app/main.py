@@ -7,6 +7,7 @@ import threading
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps, UnidentifiedImageError
-from sqlalchemy import func, inspect, select, text, update
+from sqlalchemy import delete, func, inspect, select, text, update
 from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -197,6 +198,16 @@ def link_photo(upload: Upload, dog_id: int, db: Session):
         taken_at=upload.taken_at,
         indexed=True,
     ))
+
+
+def set_aside(upload: Upload, keep: bool, db: Session):
+    if db.scalar(select(Photo.id).where(Photo.upload_id == upload.id)):
+        return
+    if keep:
+        upload.status = "kept"
+        return
+    storage.delete([upload.original_key, upload.web_key, upload.thumb_key])
+    db.delete(upload)
 
 
 def unnamed_groups(db: Session):
@@ -392,7 +403,14 @@ def index(request: Request, db: Session = Depends(get_db)):
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog"))
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away})
+    others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept"))
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away, "others": others})
+
+
+@app.get("/other-photos", dependencies=[Depends(require_staff)])
+def other_photos(request: Request, db: Session = Depends(get_db)):
+    uploads = db.scalars(select(Upload).where(Upload.status == "kept").order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
+    return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True})
 
 
 @app.get("/away", dependencies=[Depends(require_staff)])
@@ -707,11 +725,55 @@ def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""),
     return RedirectResponse("/unnamed", status_code=303)
 
 
-@app.post("/unnamed/{group_key}/dismiss", dependencies=[Depends(require_staff)])
-def dismiss_group(group_key: int, db: Session = Depends(get_db)):
-    db.execute(update(Face).where(Face.group_key == group_key, Face.dog_id.is_(None)).values(group_key=-1))
+@app.post("/unnamed/{group_key}/skip", dependencies=[Depends(require_staff)])
+def skip_group(request: Request, group_key: int, keep: str = Form("yes"), db: Session = Depends(get_db)):
+    if keep != "yes" and not request.session.get("admin"):
+        raise HTTPException(status_code=403)
+    faces = db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None))).all()
+    uploads = {face.upload_id: face.upload for face in faces if face.upload}
+    for face in faces:
+        face.group_key = -1
+    db.flush()
+    for upload in uploads.values():
+        if not db.scalar(select(Face.id).where(Face.upload_id == upload.id, Face.dog_id.is_(None), Face.group_key > 0)):
+            set_aside(upload, keep == "yes", db)
     db.commit()
     return RedirectResponse("/unnamed", status_code=303)
+
+
+@app.post("/uploads/{upload_id}/skip", dependencies=[Depends(require_staff)])
+def skip_upload(request: Request, upload_id: int, keep: str = Form("yes"), db: Session = Depends(get_db)):
+    if keep != "yes" and not request.session.get("admin"):
+        raise HTTPException(status_code=403)
+    upload = db.get(Upload, upload_id)
+    if upload:
+        set_aside(upload, keep == "yes", db)
+        db.commit()
+    return RedirectResponse("/unnamed", status_code=303)
+
+
+@app.post("/photos/{photo_id}/skip", dependencies=[Depends(require_staff)])
+def skip_photo(request: Request, photo_id: int, keep: str = Form("yes"), db: Session = Depends(get_db)):
+    if keep != "yes" and not request.session.get("admin"):
+        raise HTTPException(status_code=403)
+    photo = get_photo(photo_id, db)
+    dog_id = photo.dog_id
+    if keep != "yes":
+        remove_photo(photo, db)
+    elif photo.upload_id:
+        db.execute(update(Face).where(Face.upload_id == photo.upload_id, Face.dog_id == dog_id).values(dog_id=None, group_key=-1, confirmed=False))
+        upload = db.get(Upload, photo.upload_id)
+        db.delete(photo)
+        db.flush()
+        set_aside(upload, True, db)
+    else:
+        db.execute(delete(Face).where(Face.photo_id == photo.id))
+        db.add(Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, status="kept"))
+        db.delete(photo)
+    if db.scalar(select(Dog.cover_photo_id).where(Dog.id == dog_id)) == photo_id:
+        db.execute(update(Dog).where(Dog.id == dog_id).values(cover_photo_id=None))
+    db.commit()
+    return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
 
 
 @app.post("/uploads/{upload_id}/assign", dependencies=[Depends(require_staff)])

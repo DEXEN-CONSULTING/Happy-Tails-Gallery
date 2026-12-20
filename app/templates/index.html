@@ -40,4 +40,5 @@
   <a class="button primary" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
 </section>
 {% endfor %}
+{% if others %}<p class="other-link"><a class="link" href="/other-photos">Other photos ({{ others }})</a></p>{% endif %}
 {% endblock %}

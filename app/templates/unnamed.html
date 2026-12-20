@@ -34,7 +34,7 @@
     </div>
     <button class="primary" type="submit">Save</button>
   </form>
-  <form method="post" action="/unnamed/{{ group_key }}/dismiss"><button class="quiet" type="submit">Not a dog we keep, hide it</button></form>
+  {% with skip_label="Don't sort these photos", skip_action="/unnamed/" ~ group_key ~ "/skip", skip_question="These won't go to any dog. Keep them in Other photos, for photos of people and everything else?" %}{% include "_skip.html" %}{% endwith %}
 </section>
 {% endfor %}
 {% if no_dog %}
@@ -53,6 +53,7 @@
         </select>
         <button class="button" type="submit">Save</button>
       </form>
+      {% with skip_label="Don't sort", skip_action="/uploads/" ~ upload.id ~ "/skip", skip_question="This photo won't go to any dog. Keep it in Other photos?" %}{% include "_skip.html" %}{% endwith %}
     </li>
     {% endfor %}
   </ul>
