@@ -17,6 +17,7 @@
   {% include "_check.html" %}
 </section>
 
+{% if not request.session.guest %}
 <section class="card send">
   <h2>Send photos to {{ dog.owner_name or "the owner" }}</h2>
   {% if share.whatsapp or share.email %}
@@ -31,7 +32,10 @@
   <button class="quiet copy" type="button" data-copy="{{ share.link }}"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy photo link</span></button>
 </section>
 
+{% endif %}
+
 <section class="card">
+  {% if not request.session.guest %}
   <form class="upload" method="post" action="/dogs/{{ dog.id }}/photos" enctype="multipart/form-data" data-upload{% if request.query_params.get('add') %} data-open{% endif %}>
     <label class="button primary block"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Add photos of {{ dog.name }}
       <input type="file" name="files" accept="image/*" multiple hidden>
@@ -39,6 +43,7 @@
     <p class="progress muted" hidden aria-live="polite"></p>
     <noscript><button type="submit">Upload</button></noscript>
   </form>
+  {% endif %}
   <h2>Photos <span class="muted">({{ dog.photos|length }})</span></h2>
   {% include "_gallery.html" %}
 </section>
@@ -48,12 +53,14 @@
   <dl>
     <dt>Arrived</dt><dd>{{ dog.arrival.strftime("%b %-d, %Y") if dog.arrival else "Not set" }}</dd>
     <dt>Leaves</dt><dd>{{ dog.departure.strftime("%b %-d, %Y") if dog.departure else "Not set" }}</dd>
+    {% if not request.session.guest %}
     <dt>Owner</dt><dd>{{ dog.owner_name or "Not set" }}</dd>
     <dt>WhatsApp</dt><dd>{{ dog.owner_phone or "Not set" }}</dd>
     <dt>Email</dt><dd>{{ dog.owner_email or "Not set" }}</dd>
     <dt>Notes</dt><dd class="notes">{{ dog.notes or "None yet" }}</dd>
+    {% endif %}
     {% if dog.visits %}<dt>History</dt><dd><ul class="history">{% for visit in dog.visits[:6] %}<li>{{ "Checked in" if visit.action == "check_in" else "Checked out" }} {{ visit.created_at|age }}{% if visit.person %} by {{ visit.person }}{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
   </dl>
-  <a class="button" href="/dogs/{{ dog.id }}/edit"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit details</a>
+  {% if not request.session.guest %}<a class="button" href="/dogs/{{ dog.id }}/edit"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit details</a>{% endif %}
 </section>
 {% endblock %}

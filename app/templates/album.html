@@ -7,6 +7,7 @@
   {% if album.description %}<p class="notes">{{ album.description }}</p>{% endif %}
   <p class="muted small-text">{{ album.items|length }} photo{{ "" if album.items|length == 1 else "s" }}{% if album.created_by %} · made by {{ album.created_by }}{% endif %}</p>
 </header>
+{% if not request.session.guest %}
 <section class="card send">
   <h2>Share this album</h2>
   <div class="actions">
@@ -15,6 +16,7 @@
   </div>
   <p class="muted small-text">Anyone with the link can see and download these photos, without signing in.</p>
 </section>
+{% endif %}
 {% if manage %}
 <section class="card">
   <div class="actions">

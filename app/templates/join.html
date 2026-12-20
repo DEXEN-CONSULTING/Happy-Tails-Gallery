@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Join the crew · Happy Tails{% endblock %}
+{% block content %}
+<section class="card narrow login">
+  <svg class="login-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+  <h1>Join the Happy Tails crew</h1>
+  <p class="muted">Write your name and pick a 4-digit PIN. You'll choose your name and type this PIN each time you sign in.</p>
+  <form method="post" class="stack">
+    <label>Your name<input name="name" value="{{ name }}" required maxlength="120" autocomplete="name" autofocus></label>
+    <label>PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="new-password" placeholder="4 numbers"></label>
+    <label>PIN again<input name="pin_again" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" required autocomplete="new-password"></label>
+    {% if error %}<p class="error">{{ error }}</p>{% endif %}
+    <button class="primary" type="submit">Join</button>
+  </form>
+</section>
+{% endblock %}

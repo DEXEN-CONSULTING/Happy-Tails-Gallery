@@ -4,6 +4,7 @@
 <a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>Albums</h1>
 <p class="muted">Put any photos together, of dogs or anything else, and share them with a link or on WhatsApp.</p>
+{% if not request.session.guest %}
 <details class="card new-album"{% if not albums and show == "all" %} open{% endif %}>
   <summary class="button primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New album</summary>
   <form method="post" action="/albums" class="stack">
@@ -12,10 +13,13 @@
     <button class="primary" type="submit">Create and add photos</button>
   </form>
 </details>
+{% endif %}
+{% if not request.session.guest %}
 <nav class="tabs" aria-label="Which albums">
   <a href="/albums?show=mine"{% if show == "mine" %} aria-current="page"{% endif %}>Mine ({{ mine_count }})</a>
   <a href="/albums?show=all"{% if show == "all" %} aria-current="page"{% endif %}>Everyone's</a>
 </nav>
+{% endif %}
 {% if albums %}
 <ul class="album-scatter">
   {% for album in albums %}

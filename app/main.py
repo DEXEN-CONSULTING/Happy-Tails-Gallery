@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, Base, Dog, Face, Person, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, Face, Person, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -36,6 +36,7 @@ ROLES = {"staff": "Volunteer or staff", "admin": "Admin"}
 ACTIONS = {"check_in": "Check dogs in", "check_out": "Check dogs out"}
 PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
+INVITE_LIFE = timedelta(days=float(os.getenv("INVITE_DAYS", "7")))
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
@@ -134,6 +135,20 @@ def require_staff(request: Request):
         raise HTTPException(status_code=303, headers={"Location": "/login"})
 
 
+def setting(name: str, db: Session, default: str = ""):
+    row = db.get(AppSetting, name)
+    return row.value if row else default
+
+
+def require_viewer(request: Request, db: Session = Depends(get_db)):
+    if request.session.get("admin") or request.session.get("staff"):
+        return
+    guest = request.session.get("guest", "")
+    if not guest or guest != setting("guest_token", db):
+        request.session.clear()
+        raise HTTPException(status_code=303, headers={"Location": "/login"})
+
+
 def hash_pin(pin: str):
     salt = secrets.token_hex(16)
     return f"{salt}${hashlib.pbkdf2_hmac('sha256', pin.encode(), bytes.fromhex(salt), 200_000).hex()}"
@@ -145,6 +160,8 @@ def check_pin(pin: str, stored: str):
 
 
 def permissions(request: Request, db: Session, role: str = ""):
+    if not role and request.session.get("guest"):
+        return {action: False for action in ACTIONS}
     role = role or ("admin" if request.session.get("admin") else "staff")
     saved = {row.action: row.allowed for row in db.scalars(select(RolePermission).where(RolePermission.role == role))}
     return {action: role == "admin" or saved.get(action, True) for action in ACTIONS}
@@ -368,7 +385,88 @@ def pin_login(request: Request, person_id: int, pin: str = Form(...), db: Sessio
 @app.get("/people", dependencies=[Depends(require_admin)])
 def people_page(request: Request, error: str = "", saved: str = "", db: Session = Depends(get_db)):
     people = db.scalars(select(Person).order_by(Person.active.desc(), Person.name)).all()
-    return templates.TemplateResponse(request, "people.html", {"people": people, "roles": ROLES, "actions": ACTIONS, "staff": permissions(request, db, "staff"), "error": error, "saved": saved})
+    base = PUBLIC_URL or str(request.base_url).rstrip("/")
+    guest_token = setting("guest_token", db)
+    invites = db.scalars(select(Invite).where(Invite.used_at.is_(None), Invite.expires_at > datetime.now(UTC)).order_by(Invite.created_at.desc())).all()
+    return templates.TemplateResponse(request, "people.html", {
+        "people": people, "roles": ROLES, "actions": ACTIONS, "staff": permissions(request, db, "staff"), "error": error, "saved": saved,
+        "guest_link": f"{base}/guest/{guest_token}" if guest_token else "", "contact": setting("invite_contact", db, "Arturo"),
+        "invites": [(invite, f"{base}/join/{invite.token}") for invite in invites],
+        "invite_days": round(INVITE_LIFE.total_seconds() / 86400),
+    })
+
+
+@app.post("/people/guest", dependencies=[Depends(require_admin)])
+def update_guest(action: str = Form(...), contact: str = Form(""), db: Session = Depends(get_db)):
+    if action == "contact":
+        row = db.get(AppSetting, "invite_contact") or AppSetting(name="invite_contact")
+        row.value = contact.strip()[:120] or "Arturo"
+        db.add(row)
+    else:
+        row = db.get(AppSetting, "guest_token") or AppSetting(name="guest_token")
+        row.value = secrets.token_urlsafe(18) if action == "new" else ""
+        db.add(row)
+    db.commit()
+    return RedirectResponse("/people#guest", status_code=303)
+
+
+@app.post("/people/invites", dependencies=[Depends(require_admin)])
+def create_invite(request: Request, db: Session = Depends(get_db)):
+    db.add(Invite(token=secrets.token_urlsafe(18), created_by=request.session.get("person", ""), expires_at=datetime.now(UTC) + INVITE_LIFE))
+    db.commit()
+    return RedirectResponse("/people#invites", status_code=303)
+
+
+@app.post("/people/invites/{invite_id}/delete", dependencies=[Depends(require_admin)])
+def delete_invite(invite_id: int, db: Session = Depends(get_db)):
+    invite = db.get(Invite, invite_id)
+    if invite and not invite.used_at:
+        db.delete(invite)
+        db.commit()
+    return RedirectResponse("/people#invites", status_code=303)
+
+
+@app.get("/guest/{token}")
+def guest_pass(request: Request, token: str, db: Session = Depends(get_db)):
+    current = setting("guest_token", db)
+    if not current or not secrets.compare_digest(token, current):
+        return templates.TemplateResponse(request, "link_closed.html", {"what": "guest pass"}, status_code=404)
+    request.session.clear()
+    request.session["guest"] = current
+    request.session["person"] = "Guest"
+    request.session["contact"] = setting("invite_contact", db, "Arturo")
+    return RedirectResponse("/", status_code=303)
+
+
+def open_invite(token: str, db: Session):
+    invite = db.scalar(select(Invite).where(Invite.token == token))
+    return invite if invite and not invite.used_at and invite.expires_at.replace(tzinfo=invite.expires_at.tzinfo or UTC) > datetime.now(UTC) else None
+
+
+@app.get("/join/{token}")
+def join_form(request: Request, token: str, db: Session = Depends(get_db)):
+    if not open_invite(token, db):
+        return templates.TemplateResponse(request, "link_closed.html", {"what": "invitation"}, status_code=404)
+    return templates.TemplateResponse(request, "join.html", {"error": "", "name": ""})
+
+
+@app.post("/join/{token}")
+def join(request: Request, token: str, name: str = Form(...), pin: str = Form(...), pin_again: str = Form(...), db: Session = Depends(get_db)):
+    invite = open_invite(token, db)
+    if not invite:
+        return templates.TemplateResponse(request, "link_closed.html", {"what": "invitation"}, status_code=404)
+    name = name.strip()[:120]
+    error = "Please write your name." if not name else "The PIN has to be exactly 4 numbers." if not re.fullmatch(r"\d{4}", pin) else "The two PINs don't match." if pin != pin_again else "Someone with that name is already on the list. Try adding your last name." if db.scalar(select(Person.id).where(func.lower(Person.name) == name.lower())) else ""
+    if error:
+        return templates.TemplateResponse(request, "join.html", {"error": error, "name": name}, status_code=400)
+    db.add(Person(name=name, role="staff", pin_hash=hash_pin(pin)))
+    invite.used_at = datetime.now(UTC)
+    invite.used_by = name
+    db.commit()
+    request.session.clear()
+    request.session["staff"] = True
+    request.session["person"] = name
+    return RedirectResponse("/", status_code=303)
 
 
 @app.post("/people/permissions", dependencies=[Depends(require_admin)])
@@ -416,7 +514,7 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
-@app.get("/", dependencies=[Depends(require_staff)])
+@app.get("/", dependencies=[Depends(require_viewer)])
 def index(request: Request, db: Session = Depends(get_db)):
     dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(True)).order_by(Dog.name)).all()
     names = section_names(db)
@@ -430,13 +528,13 @@ def index(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away, "others": others})
 
 
-@app.get("/other-photos", dependencies=[Depends(require_staff)])
+@app.get("/other-photos", dependencies=[Depends(require_viewer)])
 def other_photos(request: Request, db: Session = Depends(get_db)):
     uploads = db.scalars(select(Upload).where(Upload.status == "kept").order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
     return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True})
 
 
-@app.get("/away", dependencies=[Depends(require_staff)])
+@app.get("/away", dependencies=[Depends(require_viewer)])
 def away_page(request: Request, db: Session = Depends(get_db)):
     dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(False)).order_by(Dog.departure.desc().nulls_last(), Dog.name)).all()
     return templates.TemplateResponse(request, "away.html", {"dogs": dogs, "can": permissions(request, db)})
@@ -560,7 +658,7 @@ def create_dog(request: Request, name: str = Form(...), section: str = Form(""),
     return RedirectResponse(f"/dogs/{dog.id}", status_code=303)
 
 
-@app.get("/dogs/{dog_id}", dependencies=[Depends(require_staff)])
+@app.get("/dogs/{dog_id}", dependencies=[Depends(require_viewer)])
 def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     dog = get_dog(dog_id, db)
     others = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id != dog_id).order_by(Dog.present.desc(), Dog.name)).all()
@@ -941,7 +1039,7 @@ def get_album(request: Request, album_id: int, db: Session, manage: bool = False
 
 
 def can_manage(request: Request, album: Album):
-    return bool(request.session.get("admin")) or album.created_by == request.session.get("person", "")
+    return bool(request.session.get("admin")) or (bool(request.session.get("staff")) and album.created_by == request.session.get("person", ""))
 
 
 def album_share(request: Request, album: Album):
@@ -955,12 +1053,12 @@ def add_to_album(album: Album, upload_id: int | None, photo_id: int | None, pers
     album.items.append(AlbumItem(upload_id=upload_id, photo_id=photo_id, position=max((item.position for item in album.items), default=0) + 1, added_by=person))
 
 
-@app.get("/albums", dependencies=[Depends(require_staff)])
+@app.get("/albums", dependencies=[Depends(require_viewer)])
 def albums_page(request: Request, show: str = "", db: Session = Depends(get_db)):
     person = request.session.get("person", "")
     query = select(Album).options(selectinload(Album.items).selectinload(AlbumItem.upload), selectinload(Album.items).selectinload(AlbumItem.photo)).order_by(Album.created_at.desc())
     mine = db.scalars(query.where(Album.created_by == person)).all()
-    show = show if show in ("mine", "all") else ("mine" if mine else "all")
+    show = "all" if request.session.get("guest") else show if show in ("mine", "all") else ("mine" if mine else "all")
     albums = mine if show == "mine" else db.scalars(query).all()
     return templates.TemplateResponse(request, "albums.html", {"albums": albums, "show": show, "mine_count": len(mine)})
 
@@ -973,7 +1071,7 @@ def create_album(request: Request, name: str = Form(...), description: str = For
     return RedirectResponse(f"/albums/{album.id}/add", status_code=303)
 
 
-@app.get("/albums/{album_id}", dependencies=[Depends(require_staff)])
+@app.get("/albums/{album_id}", dependencies=[Depends(require_viewer)])
 def album_page(request: Request, album_id: int, db: Session = Depends(get_db)):
     album = get_album(request, album_id, db)
     return templates.TemplateResponse(request, "album.html", {"album": album, "share": album_share(request, album), "manage": can_manage(request, album)})

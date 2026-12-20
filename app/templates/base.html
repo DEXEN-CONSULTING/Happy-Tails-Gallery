@@ -46,7 +46,13 @@
     <symbol id="i-out" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M9 12h11M16 8l4 4-4 4"/></symbol>
   </svg>
   <header class="topbar">
-    <a class="brand" href="{% if request.session.admin or request.session.staff %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg><span>Happy <span class="brand-accent">Tails</span></span></a>
+    <a class="brand" href="{% if request.session.admin or request.session.staff or request.session.guest %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-logo"/></svg><span>Happy <span class="brand-accent">Tails</span></span></a>
+    {% if request.session.guest %}
+    <nav class="topnav">
+      <a class="quiet" href="/albums">Albums</a>
+      <form method="post" action="/logout"><button class="quiet" type="submit">Leave</button></form>
+    </nav>
+    {% endif %}
     {% if request.session.admin or request.session.staff %}
     <nav class="topnav">
       {% if request.session.admin %}<a class="quiet" href="/people">People</a>{% endif %}
@@ -54,6 +60,7 @@
     </nav>
     {% endif %}
   </header>
+  {% if request.session.guest %}<p class="guest-banner" role="note"><strong>Guest pass.</strong> You can look around but not change anything. If you are part of the crew, ask {{ request.session.contact or "Arturo" }} for an invitation link.</p>{% endif %}
   <main class="page">
     {% block content %}{% endblock %}
   </main>

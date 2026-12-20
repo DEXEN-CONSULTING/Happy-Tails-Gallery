@@ -17,6 +17,43 @@
     <button class="primary" type="submit">Add</button>
   </form>
 </section>
+<section class="card" id="invites">
+  <h2>Invite someone to the crew</h2>
+  <p class="muted">Each link works once, for {{ invite_days }} day{{ "" if invite_days == 1 else "s" }}. Whoever opens it writes their name and picks a 4-digit PIN, and joins as a volunteer or staff.</p>
+  <form method="post" action="/people/invites"><button class="primary" type="submit">Make an invitation link</button></form>
+  {% if invites %}
+  <ul class="invite-list">
+    {% for invite, link in invites %}
+    <li>
+      <span>Made {{ invite.created_at|age }}{% if invite.created_by %} by {{ invite.created_by }}{% endif %}<small>Works until {{ invite.expires_at.strftime("%b %-d") }}</small></span>
+      <a class="button whatsapp" href="https://wa.me/?text={{ ('Join the Happy Tails crew app. Open this link to set your name and PIN: ' ~ link)|urlencode }}" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>WhatsApp</a>
+      <button class="button" type="button" data-copy="{{ link }}"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy link</span></button>
+      <form method="post" action="/people/invites/{{ invite.id }}/delete"><button class="quiet danger-text" type="submit">Cancel</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+<section class="card" id="guest">
+  <h2>Guest pass</h2>
+  <p class="muted">Anyone with this link can see the dogs, their photos and the albums, but can't upload, sort or change anything. Owners' contact details and notes stay hidden.</p>
+  {% if guest_link %}
+  <div class="actions">
+    <button class="button" type="button" data-copy="{{ guest_link }}"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy guest link</span></button>
+    <form method="post" action="/people/guest" data-confirm="The current guest link will stop working. Make a new one?"><input type="hidden" name="action" value="new"><button class="button" type="submit">Make a new link</button></form>
+    <form method="post" action="/people/guest" data-confirm="Turn off the guest pass? Everyone using it loses access."><input type="hidden" name="action" value="off"><button class="quiet danger-text" type="submit">Turn off</button></form>
+  </div>
+  {% else %}
+  <form method="post" action="/people/guest"><input type="hidden" name="action" value="new"><button class="button" type="submit">Turn on the guest pass</button></form>
+  {% endif %}
+  <form method="post" action="/people/guest" class="add-row guest-contact">
+    <input type="hidden" name="action" value="contact">
+    <label class="sr-only" for="guest-contact">Who guests should ask for an invitation</label>
+    <input id="guest-contact" name="contact" value="{{ contact }}" maxlength="120">
+    <button class="button" type="submit">Save</button>
+  </form>
+  <p class="muted small-text">Guests see: "If you are part of the crew, ask {{ contact }} for an invitation link."</p>
+</section>
 <section class="card">
   <h2>What volunteers and staff can do</h2>
   <p class="muted">Admins can always do everything.</p>

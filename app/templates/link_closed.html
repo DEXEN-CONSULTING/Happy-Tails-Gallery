@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Link closed · Happy Tails{% endblock %}
+{% block content %}
+<section class="card narrow login">
+  <svg class="login-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+  <h1>This link doesn't work anymore</h1>
+  <p class="muted">This {{ what }} was already used, has expired or was turned off. Ask the person who sent it for a new one.</p>
+</section>
+{% endblock %}

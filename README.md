@@ -32,6 +32,7 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 | `DATABASE_URL` | Postgres connection |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_REGION`, `S3_URL_STYLE` | Photo bucket |
 | `PHOTO_DATE_MAX_AGE_MONTHS` | If a photo's camera date is older than this many months before it was uploaded, or in the future, the upload date is used instead. Default 2 |
+| `INVITE_DAYS` | How many days an invitation link works. Default 7 |
 | `SEED_SAMPLES` | `true` adds the 8 sample dogs from `samples/` (drawn pictures, made-up owners) on start |
 
 ## Deploy on Railway
@@ -60,3 +61,9 @@ Anyone signed in can make an album: a name, a description and any photos, of dog
 | `album_items` | `id`, `album_id`, `upload_id` or `photo_id`, `position`, `added_by`, `created_at` |
 
 An item points at `uploads` when the photo came in through an upload (sorted or not, including Other photos), and at `dog_photos` only for photos added straight to a dog's profile. Read the image keys from whichever one is set. Items are shown by `position`, then `id`.
+
+## Guests and invitations
+
+On People, admins can turn on a guest link. Guests can look at the dogs, their photos, Other photos and the albums, but can't change anything, and they don't see owners' contact details or notes. A new guest link makes the old one stop working; turning it off signs every guest out. The name guests are told to ask for an invitation is set on the same card.
+
+Invitation links work once and expire after `INVITE_DAYS`. Whoever opens one writes their name and a 4-digit PIN and joins as a volunteer or staff.
