@@ -1,0 +1,13 @@
+<dialog class="pick-dog" data-pick-dog>
+  <h2>Which dog is it, then?</h2>
+  <label class="sr-only" for="pick-dog-select">Dog</label>
+  <select id="pick-dog-select" data-dog-picker data-pick-select>
+    <option value="" disabled selected hidden>Choose the dog</option>
+    {% for dog in everyone %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}{% if not dog.present %} (not here){% endif %}</option>{% endfor %}
+  </select>
+  <a class="button" data-pick-new href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Create new dog</a>
+  <div class="pick-dog-actions">
+    <button class="quiet" type="button" data-pick="unsure">{{ unsure_label }}</button>
+    <button class="quiet" type="button" data-pick="cancel">Cancel</button>
+  </div>
+</dialog>

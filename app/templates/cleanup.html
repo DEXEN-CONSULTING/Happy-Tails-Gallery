@@ -5,6 +5,22 @@
 <h1>Clean up photos</h1>
 {% if request.query_params.get("moved") %}<p class="card notice">You checked {{ request.query_params.get("checked") }} photo{{ "" if request.query_params.get("checked") == "1" else "s" }}. With them, {{ request.query_params.get("moved") }} more moved to the other dog. Photos marked Neither are being sorted again.</p>{% elif request.query_params.get("started") %}<p class="card notice">Sorting started. It takes about a second per photo, and it tunes itself again at the end.</p>{% endif %}
 
+{% if pairs %}
+<section class="card" id="mixed">
+  <h2>These dogs get mixed up</h2>
+  <p class="muted small-text">The app finds their photos alike, often by color. A few swipes help it tell them apart. Photos someone already sorted don't come up again.</p>
+  <ul class="mixed-list">
+    {% for entry in pairs %}
+    <li>
+      <span class="mixed-faces">{% for dog in entry.dogs %}{% if dog.cover %}<img src="{{ small_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}{% endfor %}</span>
+      <span class="mixed-info"><strong>{{ entry.dogs[0].name }} and {{ entry.dogs[1].name }}</strong><small>{{ entry.alike }} photo{{ "" if entry.alike == 1 else "s" }} look alike{% if entry.fixed %}, {{ entry.fixed }} fixed by hand{% endif %}</small></span>
+      <a class="button" href="/cleanup/swipe?dogs={{ entry.dogs[0].id }}&amp;dogs={{ entry.dogs[1].id }}">Help tell them apart</a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {% if conflicts %}
 <section class="card" id="review">
   <h2>Answers to double-check <span class="muted">({{ conflicts|length }})</span></h2>
@@ -18,7 +34,13 @@
         {% if entry.model %}<p class="muted">Looks more like {{ entry.model }}</p>{% endif %}
         <div class="cleanup-actions">
           <form method="post" action="/sort/{{ entry.face.id }}/review"><input type="hidden" name="action" value="keep"><button class="button" type="submit">Yes, it's {{ entry.chosen }}</button></form>
-          <form method="post" action="/sort/{{ entry.face.id }}/review"><input type="hidden" name="action" value="again"><button class="quiet" type="submit">Ask again</button></form>
+          <form method="post" action="/sort/{{ entry.face.id }}/review" class="reassign">
+            <label class="sr-only" for="review-{{ entry.face.id }}">It's really</label>
+            <select id="review-{{ entry.face.id }}" name="action" data-dog-picker data-autosubmit>
+              <option value="" disabled selected hidden>No, it's another dog</option>
+              {% for dog in everyone %}{% if dog.name != entry.chosen %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">It's {{ dog.name }}</option>{% endif %}{% endfor %}
+            </select>
+          </form>
         </div>
       </div>
     </li>

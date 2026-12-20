@@ -693,3 +693,17 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .crew-list li { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .crew-list li:last-child { border-bottom: 0; }
 .facts li { line-height: 1.45; }
+.pick-dog { width: min(420px, calc(100vw - 32px)); border: 0; border-radius: 16px; padding: 20px; overflow: visible; display: none; }
+.pick-dog[open] { display: grid; gap: 14px; }
+.pick-dog::backdrop { background: rgb(0 0 0 / 45%); }
+.pick-dog h2 { margin: 0; }
+.pick-dog-actions { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mixed-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.mixed-list li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mixed-faces { display: flex; }
+.mixed-faces img, .mixed-faces .no-photo { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; border: 2px solid var(--surface); }
+.mixed-faces > :last-child { margin-left: -12px; }
+.mixed-info { display: grid; flex: 1; min-width: 160px; }
+.mixed-info small { color: var(--muted); }
+.new-dog-photo { margin: 0; display: grid; gap: 6px; }
+.new-dog-photo img { width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px; background: var(--line); }

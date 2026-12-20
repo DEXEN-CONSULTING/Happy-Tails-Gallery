@@ -2,7 +2,7 @@
 {% block title %}{{ pair[0].name }} or {{ pair[1].name }} · Happy Tails{% endblock %}
 {% block content %}
 <a class="back" href="/cleanup"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Clean up photos</a>
-<section class="swipe" data-swipe data-left="{{ pair[0].id }}" data-right="{{ pair[1].id }}" data-total="{{ cards|length }}">
+<section class="swipe" data-swipe data-left="{{ pair[0].id }}" data-right="{{ pair[1].id }}" data-total="{{ cards|length }}" data-ready="{{ 1 if ready else 0 }}">
   <header class="swipe-head">
     {% for dog in pair %}
     <div class="swipe-dog swipe-dog-{{ 'left' if loop.first else 'right' }}">
@@ -11,11 +11,11 @@
     </div>
     {% endfor %}
   </header>
-  {% if request.query_params.get("need") %}<p class="error">Check at least one photo of each dog first, so the app knows what each one looks like.</p>{% endif %}
+  {% if request.query_params.get("need") %}<p class="error">Sort at least one photo of each dog first, so the app knows what each one looks like.</p>{% endif %}
   <div class="swipe-stage">
     <ol class="swipe-deck" data-deck>
       {% for card in cards %}
-      <li class="swipe-card" data-photo="{{ card.photo.id }}" data-dog="{{ card.dog.id }}">
+      <li class="swipe-card" data-photo="{{ card.photo.id }}" data-dog="{{ card.dog.id }}"{% if card.face %} data-face="{{ card.face }}"{% endif %}>
         <div class="swipe-frame" style="--r: {{ (card.photo.width / card.photo.height) | round(4) }}">
           <img src="{{ photo_url(card.photo.thumb_key) }}" alt="Photo now with {{ card.dog.name }}" draggable="false" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}">
           {% if card.box and card.box|length == 4 %}<span class="swipe-box" style="left: {{ (card.box[0] * 100)|round(2) }}%; top: {{ (card.box[1] * 100)|round(2) }}%; width: {{ ((card.box[2] - card.box[0]) * 100)|round(2) }}%; height: {{ ((card.box[3] - card.box[1]) * 100)|round(2) }}%"></span>{% endif %}
@@ -23,30 +23,31 @@
         <span class="swipe-now">Now with {{ card.dog.name }}</span>
         <span class="swipe-tag swipe-tag-left">{{ pair[0].name }}</span>
         <span class="swipe-tag swipe-tag-right">{{ pair[1].name }}</span>
-        <span class="swipe-tag swipe-tag-up">Neither</span>
+        <span class="swipe-tag swipe-tag-up">Another dog</span>
         <span class="swipe-tag swipe-tag-down">Both</span>
       </li>
       {% endfor %}
     </ol>
     <div class="swipe-empty empty-state" data-empty{% if cards %} hidden{% endif %}>
       <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
-      <p><strong>That's every photo of both dogs</strong></p>
+      <p><strong>{% if cards or not sorted_by_hand %}That's every photo of both dogs{% else %}Every photo of these two was already sorted by someone{% endif %}</strong></p>
     </div>
   </div>
   <p class="muted small-text swipe-hint">When a photo has more than one dog, the outline shows which one this card is about. Swipe down if both dogs are in it.</p>
   <p class="swipe-progress muted small-text" aria-live="polite" data-progress>{{ cards|length }} photos to go</p>
   <div class="swipe-buttons">
     <button class="button" type="button" data-choice="left" aria-label="It's {{ pair[0].name }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ pair[0].name }}</button>
-    <span class="swipe-middle"><button class="quiet" type="button" data-choice="up">Neither</button><button class="quiet" type="button" data-choice="down">Both</button></span>
+    <span class="swipe-middle"><button class="quiet" type="button" data-choice="up">Another dog</button><button class="quiet" type="button" data-choice="down">Both</button></span>
     <button class="button" type="button" data-choice="right" aria-label="It's {{ pair[1].name }}">{{ pair[1].name }}<svg class="icon flip" aria-hidden="true"><use href="#i-back"/></svg></button>
   </div>
-  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for neither, ↓ if both dogs are in it.</p>
+  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for another dog, ↓ if both dogs are in it.</p>
   <form method="post" action="/cleanup/finish" class="swipe-finish">
     <input type="hidden" name="dogs" value="{{ pair[0].id }}">
     <input type="hidden" name="dogs" value="{{ pair[1].id }}">
     <input type="hidden" name="since" value="{{ since }}">
     <button class="primary" type="submit" data-finish disabled>Finish and sort both dogs</button>
-    <p class="muted small-text" data-finish-note>Check at least 3 photos of each dog for the best result.</p>
+    <p class="muted small-text" data-finish-note>The app sorts the rest using every photo people have sorted for these two. Photos already sorted by someone stay where they are.</p>
   </form>
+  {% with unsure_label="I'm not sure" %}{% include "_pick_dog.html" %}{% endwith %}
 </section>
 {% endblock %}

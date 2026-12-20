@@ -658,7 +658,7 @@ def index(request: Request, group: str = "", show: str = "", error: str = "", db
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
     others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept"))
     here = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(True)))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "mixed": mixed_pairs(db)[:1] if request.session.get("admin") or request.session.get("staff") else [], "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
 
 
 @app.get("/other-photos", dependencies=[Depends(require_viewer)])
@@ -777,18 +777,34 @@ def delete_section(section_id: int, next: str = Form("/sections"), db: Session =
 
 
 @app.get("/dogs/new", dependencies=[Depends(require_staff)])
-def new_dog(request: Request, db: Session = Depends(get_db)):
-    return templates.TemplateResponse(request, "new_dog.html", {"sections": section_names(db), "sizes": SIZES})
+def new_dog(request: Request, face: int = 0, photo: int = 0, db: Session = Depends(get_db)):
+    found = db.get(Face, face) if face else None
+    picked = db.get(Photo, photo) if photo else None
+    image = found.upload if found and found.upload else picked
+    return templates.TemplateResponse(request, "new_dog.html", {"sections": section_names(db), "sizes": SIZES, "face": found if image else None, "picked": picked if not found else None, "image": image})
 
 
 @app.post("/dogs", dependencies=[Depends(require_staff)])
-def create_dog(request: Request, name: str = Form(...), section: str = Form(""), size: str = Form(""), photo: UploadFile | None = None, db: Session = Depends(get_db)):
+def create_dog(request: Request, name: str = Form(...), section: str = Form(""), size: str = Form(""), photo: UploadFile | None = None, face_id: int = Form(0), photo_id: int = Form(0), db: Session = Depends(get_db)):
     dog = Dog(name=name.strip()[:120], section=section if section in section_names(db) else "", size=size if size in SIZES else "", share_token=secrets.token_urlsafe(16), arrival=date.today())
     dog.visits.append(Visit(action="check_in", person=request.session.get("person", "")))
     db.add(dog)
     db.commit()
     if photo and photo.filename:
         add_photo(dog, photo.file.read(), photo.filename, photo.content_type or "image/jpeg", db)
+    face = db.get(Face, face_id) if face_id else None
+    if face and face.upload_id:
+        if face.dog_id:
+            move_face(face, dog.id, db)
+        else:
+            link_photo(face.upload, dog.id, db)
+        face.dog_id, face.candidates, face.group_key, face.checked_at, face.confirmed, face.review = dog.id, [], None, datetime.now(UTC), True, False
+        db.flush()
+        dog.cover_photo_id = dog.cover_photo_id or db.scalar(select(Photo.id).where(Photo.upload_id == face.upload_id, Photo.dog_id == dog.id))
+        db.commit()
+    elif photo_id and db.get(Photo, photo_id):
+        reassign_photo(photo_id, str(dog.id), "", db)
+        db.commit()
     return RedirectResponse(f"/dogs/{dog.id}", status_code=303)
 
 
@@ -910,7 +926,7 @@ def cleanup_page(request: Request, db: Session = Depends(get_db)):
         for face in db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.review.is_(True), Face.dog_id.is_not(None)).order_by(Face.checked_at.desc()).limit(40)):
             ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
             conflicts.append({"face": face, "chosen": names.get(face.dog_id, ""), "model": next((names.get(dog_id, "") for dog_id, _ in ranked if dog_id != face.dog_id), "")})
-    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending, "conflicts": conflicts})
+    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending, "conflicts": conflicts, "pairs": mixed_pairs(db)})
 
 
 def cleanup_pair(dogs: list[int], db: Session):
@@ -934,13 +950,15 @@ def swipe_page(request: Request, dogs: list[int] = Query([]), db: Session = Depe
     for dog, other in (pair, pair[::-1]):
         for photo in dog.photos:
             index = by_photo.get((photo.upload_id, dog.id) if photo.upload_id else ("photo", photo.id))
+            if index is not None and (faces[index].confirmed or faces[index].review):
+                continue
             score = {}
             for each in pair:
                 mask = (labels == each.id) & (np.arange(len(faces)) != index) if index is not None else labels == each.id
                 score[each.id] = float(np.sort(sims[index, mask])[-3:].mean()) if index is not None and mask.any() else 0.0
-            cards.append({"photo": photo, "dog": dog, "box": faces[index].box if index is not None else None, "doubt": score[other.id] - score[dog.id] if index is not None else -9.0})
+            cards.append({"photo": photo, "dog": dog, "face": faces[index].id if index is not None else None, "box": faces[index].box if index is not None else None, "doubt": score[other.id] - score[dog.id] if index is not None else -9.0})
     cards.sort(key=lambda card: -card["doubt"])
-    return templates.TemplateResponse(request, "swipe.html", {"pair": pair, "cards": cards, "since": int(datetime.now(UTC).timestamp())})
+    return templates.TemplateResponse(request, "swipe.html", {"pair": pair, "cards": cards, "since": int(datetime.now(UTC).timestamp()), "everyone": dog_choices(db), "sorted_by_hand": sum(face.confirmed for face in faces), "ready": all(any(face.confirmed and not face.review and face.dog_id == dog_id for face in faces) for dog_id in ids)})
 
 
 def move_face(face: Face, target: int, db: Session):
@@ -971,10 +989,10 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
     photo = get_photo(photo_id, db)
     face = card_face(photo, db)
     now = datetime.now(UTC)
-    if choice.isdigit() and int(choice) in ids:
+    if choice.isdigit() and db.get(Dog, int(choice)):
         if face:
             move_face(face, int(choice), db)
-            face.checked_at, face.confirmed = now, True
+            face.checked_at, face.confirmed, face.review = now, True, False
         elif int(choice) != photo.dog_id:
             reassign_photo(photo_id, choice, "", db)
         db.commit()
@@ -1018,13 +1036,14 @@ def swipe_finish(dogs: list[int] = Form([]), since: int = Form(0), db: Session =
     pair = cleanup_pair(dogs, db)
     ids = [dog.id for dog in pair]
     started = datetime.fromtimestamp(since, UTC)
-    faces = db.scalars(select(Face).where(Face.dog_id.in_(ids))).all()
+    faces = db.scalars(select(Face).where(Face.dog_id.in_(ids), Face.review.is_(False))).all()
     truth = [face for face in faces if face.checked_at and face.checked_at >= started]
-    if {face.dog_id for face in truth} != set(ids):
+    examples = {dog_id: [np.frombuffer(face.vector, dtype=np.float32) for face in faces if face.confirmed and face.dog_id == dog_id] for dog_id in ids}
+    if not all(examples.values()):
         return RedirectResponse(f"/cleanup/swipe?dogs={ids[0]}&dogs={ids[1]}&need=1", status_code=303)
-    examples = {dog_id: np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in truth if face.dog_id == dog_id]) for dog_id in ids}
+    examples = {dog_id: np.stack(vectors) for dog_id, vectors in examples.items()}
     moved = 0
-    for face in [face for face in faces if face not in truth]:
+    for face in [face for face in faces if not face.confirmed]:
         vector = np.frombuffer(face.vector, dtype=np.float32)
         scores = {dog_id: float(np.sort(examples[dog_id] @ vector)[-3:].mean()) for dog_id in ids}
         target = max(scores, key=scores.get)
@@ -1333,6 +1352,48 @@ def dog_scores(face: Face, db: Session, only: list[int] | None = None):
     return {int(dog_id): float(sims[labels == dog_id].max()) for dog_id in np.unique(labels)}
 
 
+def dog_choices(db: Session):
+    return db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), func.lower(Dog.name))).all()
+
+
+MIXED_CACHE = {"key": None, "at": 0.0, "pairs": []}
+
+
+def mixed_pairs(db: Session):
+    key = tuple(db.execute(select(func.count(Face.id), func.max(Face.id), func.max(Face.checked_at)).where(Face.dog_id.is_not(None))).one())
+    if MIXED_CACHE["key"] == key and datetime.now(UTC).timestamp() - MIXED_CACHE["at"] < 600:
+        return MIXED_CACHE["pairs"]
+    rows = db.execute(select(Face.dog_id, Face.vector, Face.confirmed, Face.review, Face.predicted_dog_id).where(Face.dog_id.is_not(None))).all()
+    pairs = []
+    labels = np.array([row.dog_id for row in rows])
+    ids, counts = np.unique(labels, return_counts=True) if rows else (np.array([]), np.array([]))
+    if len(rows) >= 20 and len(ids) >= 2:
+        vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+        sims = vectors @ vectors.T
+        np.fill_diagonal(sims, -1.0)
+        per_dog = np.stack([sims[:, labels == dog_id].max(axis=1) for dog_id in ids], axis=1)
+        own_index = np.searchsorted(ids, labels)
+        own = per_dog[np.arange(len(rows)), own_index]
+        per_dog[np.arange(len(rows)), own_index] = -2.0
+        rival = ids[per_dog.argmax(axis=1)]
+        near = (per_dog.max(axis=1) >= own - 0.02) & (counts[own_index] >= 2)
+        alike, fixed = {}, {}
+        for index, row in enumerate(rows):
+            pair = tuple(sorted((int(row.dog_id), int(rival[index]))))
+            if near[index] and not row.confirmed:
+                alike[pair] = alike.get(pair, 0) + 1
+            if row.review:
+                fixed[pair] = fixed.get(pair, 0) + 1
+            elif row.confirmed and row.predicted_dog_id and row.predicted_dog_id != row.dog_id:
+                other = tuple(sorted((int(row.dog_id), int(row.predicted_dog_id))))
+                fixed[other] = fixed.get(other, 0) + 1
+        ranked = sorted(alike, key=lambda pair: -(alike[pair] + 2 * fixed.get(pair, 0)))
+        dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_({dog_id for pair in ranked[:3] for dog_id in pair})))}
+        pairs = [{"dogs": [dogs[pair[0]], dogs[pair[1]]], "alike": alike[pair], "fixed": fixed.get(pair, 0)} for pair in ranked[:3] if alike[pair] >= 2 and pair[0] in dogs and pair[1] in dogs]
+    MIXED_CACHE.update(key=key, at=datetime.now(UTC).timestamp(), pairs=pairs)
+    return pairs
+
+
 def card_dog(dog: Dog):
     return {"id": dog.id, "name": dog.name, "thumb": storage.small_url(dog.cover.thumb_key) if dog.cover else ""}
 
@@ -1342,13 +1403,18 @@ def sort_page(request: Request, db: Session = Depends(get_db)):
     faces = db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.dog_id.is_(None), Face.group_key.is_(None), Face.upload_id.is_not(None), func.cardinality(Face.candidates) == 2).order_by(Face.id).limit(80)).all()
     dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_({dog_id for face in faces for dog_id in face.candidates})))}
     cards = [(face, card_dog(dogs[face.candidates[0]]), card_dog(dogs[face.candidates[1]])) for face in faces if all(dog_id in dogs for dog_id in face.candidates)]
-    return templates.TemplateResponse(request, "sort.html", {"cards": cards})
+    return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
 
 
 @app.post("/sort/{face_id}", dependencies=[Depends(require_staff)])
 def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get_db)):
     face = db.get(Face, face_id)
     if not face or face.dog_id is not None or len(face.candidates) != 2:
+        return JSONResponse({"done": True})
+    if choice.isdigit() and int(choice) not in face.candidates and db.get(Dog, int(choice)):
+        face.dog_id, face.candidates, face.group_key, face.checked_at, face.confirmed, face.review = int(choice), [], None, datetime.now(UTC), True, False
+        link_photo(face.upload, face.dog_id, db)
+        db.commit()
         return JSONResponse({"done": True})
     if choice.isdigit() and int(choice) in face.candidates:
         chosen = int(choice)
@@ -1382,20 +1448,11 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
 def sort_review(face_id: int, action: str = Form(...), db: Session = Depends(get_db)):
     face = db.get(Face, face_id)
     if face and face.review and face.dog_id:
-        if action == "keep":
-            face.review = False
-            face.confirmed = True
-        else:
-            scores = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
-            other = next((dog_id for dog_id, _ in scores if dog_id != face.dog_id), None)
-            photo = db.scalar(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == face.dog_id))
-            if photo:
-                db.delete(photo)
-            face.candidates = [face.dog_id, other] if other else []
-            face.group_key = None if other else face.id
-            face.dog_id = None
-            face.review = False
-            face.confirmed = False
+        if action.isdigit() and db.get(Dog, int(action)):
+            move_face(face, int(action), db)
+        face.review = False
+        face.confirmed = True
+        face.checked_at = datetime.now(UTC)
         db.commit()
     return RedirectResponse("/cleanup#review", status_code=303)
 

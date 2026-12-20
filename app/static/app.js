@@ -231,6 +231,7 @@ document.querySelectorAll("select[data-dog-picker]").forEach((select) => {
     select.form.addEventListener("submit", (event) => { if (!select.value) { event.preventDefault(); open(); } });
   }
   render();
+  select.addEventListener("refresh", render);
   button.addEventListener("click", () => (panel.hidden ? open() : close(true)));
   search.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
@@ -298,6 +299,32 @@ document.querySelectorAll("form[data-pick-photos]").forEach((form) => {
   };
   form.addEventListener("change", refresh);
   refresh();
+});
+
+const askDog = (root, card) => new Promise((resolve) => {
+  const dialog = root.querySelector("[data-pick-dog]");
+  if (!dialog) {
+    resolve({ unsure: true });
+    return;
+  }
+  const select = dialog.querySelector("[data-pick-select]");
+  dialog.querySelector("[data-pick-new]").href = card.dataset.face ? `/dogs/new?face=${card.dataset.face}` : `/dogs/new?photo=${card.dataset.photo}`;
+  select.selectedIndex = 0;
+  select.dispatchEvent(new Event("refresh"));
+  let answered = false;
+  const done = (answer) => {
+    if (answered) return;
+    answered = true;
+    select.removeEventListener("change", picked);
+    if (dialog.open) dialog.close();
+    resolve(answer);
+  };
+  const picked = () => { if (select.value) done({ dog: select.value }); };
+  select.addEventListener("change", picked);
+  dialog.querySelector('[data-pick="unsure"]').onclick = () => done({ unsure: true });
+  dialog.querySelector('[data-pick="cancel"]').onclick = () => done({ cancel: true });
+  dialog.addEventListener("close", () => done({ cancel: true }), { once: true });
+  dialog.showModal();
 });
 
 const swipeable = (root, send) => {
@@ -368,13 +395,19 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
   const refresh = () => {
     progress.textContent = left ? `${left} photo${left === 1 ? "" : "s"} to go` : "All done";
     swipe.querySelectorAll("[data-count]").forEach((count) => { count.textContent = counts[count.dataset.count]; });
-    finish.disabled = !counts[ids.left] || !counts[ids.right];
+    finish.disabled = swipe.dataset.ready !== "1" && (!counts[ids.left] || !counts[ids.right]);
     empty.hidden = Boolean(top());
   };
   const top = swipeable(swipe, async (card, direction) => {
+    let choice = direction === "down" ? "both" : ids[direction];
+    if (direction === "up") {
+      const answer = await askDog(swipe, card);
+      if (answer.cancel) return true;
+      choice = answer.dog || "neither";
+    }
     const body = new FormData();
     body.append("photo_id", card.dataset.photo);
-    body.append("choice", direction === "up" ? "neither" : direction === "down" ? "both" : ids[direction]);
+    body.append("choice", choice);
     body.append("dogs", ids.left);
     body.append("dogs", ids.right);
     const response = await fetch("/cleanup/swipe", { method: "POST", body }).catch(() => null);
@@ -382,7 +415,7 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
       progress.textContent = "That one didn't save. Please try again.";
       return true;
     }
-    if (direction === "left" || direction === "right") counts[ids[direction]] += 1;
+    if (choice in counts) counts[choice] += 1;
     if (direction === "down") { counts[ids.left] += 1; counts[ids.right] += 1; }
     left -= 1;
     setTimeout(refresh, 0);
@@ -411,8 +444,14 @@ document.querySelectorAll("[data-sort]").forEach((sort) => {
     });
   };
   const top = swipeable(sort, async (card, direction) => {
+    let choice = card.dataset[`${direction}Id`];
+    if (direction === "up") {
+      const answer = await askDog(sort, card);
+      if (answer.cancel) return true;
+      choice = answer.dog || "neither";
+    }
     const body = new FormData();
-    body.append("choice", direction === "up" ? "neither" : card.dataset[`${direction}Id`]);
+    body.append("choice", choice);
     const response = await fetch(`/sort/${card.dataset.face}`, { method: "POST", body }).catch(() => null);
     if (!response || !response.ok) {
       progress.textContent = "That one didn't save. Please try again.";

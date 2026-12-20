@@ -9,9 +9,17 @@
     <label>Name
       <input name="name" required autofocus autocomplete="off">
     </label>
+    {% if image %}
+    <figure class="new-dog-photo">
+      <img src="{{ photo_url(image.thumb_key) }}" alt="">
+      <figcaption class="muted small-text">This photo will be the new dog's first photo.</figcaption>
+    </figure>
+    {% if face %}<input type="hidden" name="face_id" value="{{ face.id }}">{% else %}<input type="hidden" name="photo_id" value="{{ picked.id }}">{% endif %}
+    {% else %}
     <label>Photo <span class="muted">(optional)</span>
       <input type="file" name="photo" accept="image/*">
     </label>
+    {% endif %}
     <label>Section <span class="muted">(optional)</span>
       <select name="section">
         <option value="">No section yet</option>
