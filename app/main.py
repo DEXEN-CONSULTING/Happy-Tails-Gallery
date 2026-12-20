@@ -516,7 +516,7 @@ def create_dog(request: Request, name: str = Form(...), section: str = Form(""),
 @app.get("/dogs/{dog_id}", dependencies=[Depends(require_staff)])
 def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     dog = get_dog(dog_id, db)
-    others = db.scalars(select(Dog).where(Dog.id != dog_id).order_by(Dog.present.desc(), Dog.name)).all()
+    others = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id != dog_id).order_by(Dog.present.desc(), Dog.name)).all()
     return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db)})
 
 
@@ -668,7 +668,7 @@ def inbox_process(next: str = Form("/unnamed")):
 def unnamed_page(request: Request, db: Session = Depends(get_db)):
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     no_dog = db.scalars(select(Upload).where(Upload.status == "no_dog").order_by(Upload.id.desc())).all()
-    dogs = db.scalars(select(Dog).order_by(Dog.name)).all()
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
     return templates.TemplateResponse(request, "unnamed.html", {"groups": unnamed_groups(db), "no_dog": no_dog, "pending": pending, "dogs": dogs, "sections": section_names(db)})
 
 

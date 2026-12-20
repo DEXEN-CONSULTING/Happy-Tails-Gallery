@@ -144,3 +144,105 @@ document.querySelectorAll("[data-pin-form]").forEach((form) => {
   form.querySelector("[data-pin-del]").addEventListener("click", () => { input.value = input.value.slice(0, -1); });
   input.addEventListener("input", () => { if (/^\d{4}$/.test(input.value)) form.requestSubmit(); });
 });
+
+document.querySelectorAll("select[data-dog-picker]").forEach((select) => {
+  const picker = document.createElement("div");
+  const button = document.createElement("button");
+  const panel = document.createElement("div");
+  const list = document.createElement("ul");
+  const search = document.createElement("input");
+  const choices = [...select.options].filter((option) => !option.hidden);
+  const face = (option) => {
+    const box = document.createElement("span");
+    box.className = "dog-picker-face";
+    if (option.dataset.thumb) box.innerHTML = `<img src="${option.dataset.thumb}" alt="" loading="lazy">`;
+    else box.innerHTML = /^\d+$/.test(option.value) ? '<svg aria-hidden="true"><use href="#i-paw"/></svg>' : '<svg class="dog-picker-plain" aria-hidden="true"><use href="#i-plus"/></svg>';
+    return box;
+  };
+  const row = (option) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = option.textContent;
+    item.append(face(option), name);
+    return item;
+  };
+  const render = () => {
+    const option = select.options[select.selectedIndex];
+    button.replaceChildren(option && !option.hidden ? row(option).firstChild : face({ dataset: {}, value: "0" }), Object.assign(document.createElement("span"), { textContent: option ? option.textContent : "" }));
+    items.forEach((item) => item.setAttribute("aria-selected", String(item.dataset.value === select.value && !select.options[select.selectedIndex].hidden)));
+  };
+  const visible = () => items.filter((item) => !item.hidden);
+  const close = (focus) => {
+    panel.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (focus) button.focus();
+  };
+  const choose = (item) => {
+    select.value = item.dataset.value;
+    render();
+    close(true);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  const open = () => {
+    panel.hidden = false;
+    button.setAttribute("aria-expanded", "true");
+    panel.classList.remove("up");
+    panel.style.left = "";
+    const room = button.getBoundingClientRect();
+    if (innerHeight - room.bottom < panel.offsetHeight + 12 && room.top > innerHeight - room.bottom) panel.classList.add("up");
+    const edge = panel.getBoundingClientRect();
+    if (edge.right > innerWidth - 8) panel.style.left = `${innerWidth - 8 - edge.right}px`;
+    (choices.length > 8 ? search : items.find((item) => item.getAttribute("aria-selected") === "true") || visible()[0])?.focus();
+  };
+  picker.className = "dog-picker";
+  button.type = "button";
+  button.className = "dog-picker-button";
+  button.setAttribute("aria-haspopup", "listbox");
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-label", (select.labels[0]?.textContent.trim() || "Choose a dog").replace(/\s+/g, " "));
+  panel.className = "dog-picker-panel";
+  panel.hidden = true;
+  list.setAttribute("role", "listbox");
+  search.type = "search";
+  search.placeholder = "Find a dog";
+  search.autocomplete = "off";
+  search.setAttribute("aria-label", "Find a dog");
+  const items = choices.map((option) => {
+    const item = row(option);
+    item.dataset.value = option.value;
+    item.dataset.name = option.textContent.toLowerCase();
+    item.setAttribute("role", "option");
+    item.tabIndex = -1;
+    item.addEventListener("click", () => choose(item));
+    return item;
+  });
+  list.append(...items);
+  if (choices.length > 8) panel.append(search);
+  panel.append(list);
+  picker.append(button, panel);
+  select.before(picker);
+  select.hidden = true;
+  if (select.required) {
+    select.required = false;
+    select.form.addEventListener("submit", (event) => { if (!select.value) { event.preventDefault(); open(); } });
+  }
+  render();
+  button.addEventListener("click", () => (panel.hidden ? open() : close(true)));
+  search.addEventListener("input", () => {
+    const query = search.value.trim().toLowerCase();
+    items.forEach((item) => { item.hidden = !item.dataset.name.includes(query); });
+  });
+  panel.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    const shown = visible();
+    const index = shown.indexOf(document.activeElement);
+    if (event.key === "ArrowDown") { event.preventDefault(); shown[Math.min(index + 1, shown.length - 1)]?.focus(); }
+    if (event.key === "ArrowUp") { event.preventDefault(); (index <= 0 && choices.length > 8 ? search : shown[Math.max(index - 1, 0)])?.focus(); }
+    if ((event.key === "Enter" || event.key === " ") && index >= 0) { event.preventDefault(); choose(shown[index]); }
+    if (event.key === "Enter" && document.activeElement === search && shown.length) { event.preventDefault(); choose(shown[0]); }
+    if (event.key === "Escape") { event.preventDefault(); close(true); }
+    if (event.key === "Tab") close(false);
+  });
+  ["touchstart", "touchend"].forEach((type) => panel.addEventListener(type, (event) => event.stopPropagation(), { passive: true }));
+  document.addEventListener("click", (event) => { if (!picker.contains(event.target)) close(false); });
+});

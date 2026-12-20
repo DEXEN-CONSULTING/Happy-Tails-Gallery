@@ -501,3 +501,21 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
   .check-list .button .icon { display: none; }
   .check-list img, .check-list .no-photo { width: 52px; height: 52px; }
 }
+
+.dog-picker { position: relative; min-width: 0; width: 100%; }
+.dog-picker-button { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 56px; padding: 6px 44px 6px 8px; border: 1.5px solid var(--field); border-radius: var(--radius-sm); background-color: var(--surface); background-image: linear-gradient(45deg, transparent 50%, var(--lake) 50%), linear-gradient(135deg, var(--lake) 50%, transparent 50%); background-position: calc(100% - 22px) 50%, calc(100% - 16px) 50%; background-size: 6px 6px; background-repeat: no-repeat; color: var(--ink); text-align: left; font-weight: 700; }
+.dog-picker-button:focus-visible, .dog-picker-button[aria-expanded="true"] { outline: none; border-color: var(--lake); box-shadow: 0 0 0 4px rgba(29, 84, 112, 0.18); }
+.dog-picker-button > span:last-child, .dog-picker-panel li > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dog-picker-face { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; overflow: hidden; background: var(--sun-tint); color: #d48f12; }
+.dog-picker-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dog-picker-face svg { width: 58%; height: 58%; fill: currentColor; }
+.dog-picker-face .dog-picker-plain { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.dog-picker-panel { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: 0 12px 32px rgba(29, 43, 54, 0.18); color: var(--ink); }
+.dog-picker-panel.up { top: auto; bottom: calc(100% + 6px); }
+.dog-picker-panel input { min-height: 44px; margin-bottom: 6px; padding: 8px 12px; }
+.dog-picker-panel ul { list-style: none; margin: 0; padding: 0; max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; }
+.dog-picker-panel li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 10px 6px 6px; border-radius: 10px; cursor: pointer; font-weight: 700; }
+.dog-picker-panel li:hover, .dog-picker-panel li:focus { outline: none; background: var(--lake-tint); }
+.dog-picker-panel li[aria-selected="true"] { color: var(--lake-dark); background: var(--lake-tint); }
+.reassign .dog-picker { width: auto; }
+.reassign .dog-picker-button { min-height: 48px; max-width: 60vw; }
