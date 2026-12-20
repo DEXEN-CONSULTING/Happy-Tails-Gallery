@@ -18,6 +18,15 @@
   </form>
 </section>
 <section class="card">
+  <h2>What volunteers and staff can do</h2>
+  <p class="muted">Admins can always do everything.</p>
+  <form method="post" action="/people/permissions" class="perm-row">
+    {% for key, label in actions.items() %}<label class="check"><input type="checkbox" name="allowed" value="{{ key }}"{% if staff[key] %} checked{% endif %}> {{ label }}</label>{% endfor %}
+    <button class="button" type="submit">Save</button>
+  </form>
+  {% if saved %}<p class="muted small-text">Saved.</p>{% endif %}
+</section>
+<section class="card">
   <h2>Everyone</h2>
   {% if people %}
   <table class="people-table">

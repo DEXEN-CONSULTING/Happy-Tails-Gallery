@@ -1,13 +1,20 @@
 {% extends "base.html" %}
 {% block title %}{{ dog.name }} · Happy Tails{% endblock %}
 {% block content %}
-<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+{% if dog.present %}<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>{% else %}<a class="back" href="/away"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Not here</a>{% endif %}
 <section class="profile">
   {% if dog.cover %}<img class="avatar" src="{{ photo_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="avatar no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
   <div>
     <h1>{{ dog.name }}</h1>
     <p class="muted">{{ dog.section or "No section yet" }}{% if dog.size %} · {{ dog.size }}{% endif %}</p>
   </div>
+</section>
+
+<section class="card stay">
+  <p><span class="status {{ 'here' if dog.present else 'away' }}">{{ "Here now" if dog.present else "Not here" }}</span>
+  {% if dog.present and dog.arrival %}since {{ dog.arrival.strftime("%b %-d") }}{% elif not dog.present and dog.departure %}left {{ dog.departure.strftime("%b %-d, %Y") }}{% endif %}</p>
+  {% set next = "/dogs/" ~ dog.id %}
+  {% include "_check.html" %}
 </section>
 
 <section class="card send">
@@ -45,6 +52,7 @@
     <dt>WhatsApp</dt><dd>{{ dog.owner_phone or "Not set" }}</dd>
     <dt>Email</dt><dd>{{ dog.owner_email or "Not set" }}</dd>
     <dt>Notes</dt><dd class="notes">{{ dog.notes or "None yet" }}</dd>
+    {% if dog.visits %}<dt>History</dt><dd><ul class="history">{% for visit in dog.visits[:6] %}<li>{{ "Checked in" if visit.action == "check_in" else "Checked out" }} {{ visit.created_at|age }}{% if visit.person %} by {{ visit.person }}{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
   </dl>
   <a class="button" href="/dogs/{{ dog.id }}/edit"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit details</a>
 </section>

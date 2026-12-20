@@ -1,0 +1,8 @@
+{% set action = "check_out" if dog.present else "check_in" %}
+{% if can[action] %}
+<form method="post" action="/dogs/{{ dog.id }}/check"{% if dog.present %} data-confirm="Check out {{ dog.name }}? {{ dog.name }} will move to Not here."{% endif %}>
+  <input type="hidden" name="action" value="{{ action }}">
+  <input type="hidden" name="next" value="{{ next }}">
+  <button class="button{% if not dog.present %} primary{% endif %}" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-{{ 'out' if dog.present else 'in' }}"/></svg>{{ "Check out" if dog.present else "Check in" }}</button>
+</form>
+{% endif %}

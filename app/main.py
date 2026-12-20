@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Base, Dog, Face, Person, Photo, Section, SessionLocal, Upload, engine
+from app.db import Base, Dog, Face, Person, Photo, RolePermission, Section, SessionLocal, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -31,6 +31,7 @@ PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
 VARIANT_SIZES = {"web": 2048, "thumb": 720}
 SIZES = ["Small", "Medium", "Large"]
 ROLES = {"staff": "Volunteer or staff", "admin": "Admin"}
+ACTIONS = {"check_in": "Check dogs in", "check_out": "Check dogs out"}
 PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
@@ -46,6 +47,8 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE dog_photos ADD COLUMN upload_id INTEGER REFERENCES uploads(id) ON DELETE SET NULL"))
     if "indexed" not in photo_columns:
         connection.execute(text("ALTER TABLE dog_photos ADD COLUMN indexed BOOLEAN NOT NULL DEFAULT false"))
+    if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
+        connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
@@ -116,6 +119,12 @@ def hash_pin(pin: str):
 def check_pin(pin: str, stored: str):
     salt, digest = stored.split("$", 1)
     return secrets.compare_digest(hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 200_000).hex(), digest)
+
+
+def permissions(request: Request, db: Session, role: str = ""):
+    role = role or ("admin" if request.session.get("admin") else "staff")
+    saved = {row.action: row.allowed for row in db.scalars(select(RolePermission).where(RolePermission.role == role))}
+    return {action: role == "admin" or saved.get(action, True) for action in ACTIONS}
 
 
 def get_dog(dog_id: int, db: Session):
@@ -317,9 +326,19 @@ def pin_login(request: Request, person_id: int, pin: str = Form(...), db: Sessio
 
 
 @app.get("/people", dependencies=[Depends(require_admin)])
-def people_page(request: Request, error: str = "", db: Session = Depends(get_db)):
+def people_page(request: Request, error: str = "", saved: str = "", db: Session = Depends(get_db)):
     people = db.scalars(select(Person).order_by(Person.active.desc(), Person.name)).all()
-    return templates.TemplateResponse(request, "people.html", {"people": people, "roles": ROLES, "error": error})
+    return templates.TemplateResponse(request, "people.html", {"people": people, "roles": ROLES, "actions": ACTIONS, "staff": permissions(request, db, "staff"), "error": error, "saved": saved})
+
+
+@app.post("/people/permissions", dependencies=[Depends(require_admin)])
+def update_permissions(allowed: list[str] = Form([]), db: Session = Depends(get_db)):
+    for action in ACTIONS:
+        row = db.get(RolePermission, ("staff", action)) or RolePermission(role="staff", action=action)
+        row.allowed = action in allowed
+        db.add(row)
+    db.commit()
+    return RedirectResponse("/people?saved=1", status_code=303)
 
 
 @app.post("/people", dependencies=[Depends(require_admin)])
@@ -359,14 +378,44 @@ def logout(request: Request):
 
 @app.get("/", dependencies=[Depends(require_staff)])
 def index(request: Request, db: Session = Depends(get_db)):
-    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(True)).order_by(Dog.name)).all()
     names = section_names(db)
     sections = [(name, [dog for dog in dogs if dog.section == name]) for name in names]
     sections.append(("No section yet", [dog for dog in dogs if dog.section not in names]))
     sections = [(name, group) for name, group in sections if group]
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog"))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed})
+    away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "pending": pending, "unnamed": unnamed, "away": away})
+
+
+@app.get("/away", dependencies=[Depends(require_staff)])
+def away_page(request: Request, db: Session = Depends(get_db)):
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(False)).order_by(Dog.departure.desc().nulls_last(), Dog.name)).all()
+    return templates.TemplateResponse(request, "away.html", {"dogs": dogs, "can": permissions(request, db)})
+
+
+@app.get("/checkin", dependencies=[Depends(require_staff)])
+def checkin_page(request: Request, db: Session = Depends(get_db)):
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
+    return templates.TemplateResponse(request, "checkin.html", {"dogs": dogs, "can": permissions(request, db)})
+
+
+@app.post("/dogs/{dog_id}/check", dependencies=[Depends(require_staff)])
+def check_dog(request: Request, dog_id: int, action: str = Form(...), next: str = Form(""), db: Session = Depends(get_db)):
+    dog = get_dog(dog_id, db)
+    if action not in ACTIONS or not permissions(request, db)[action]:
+        raise HTTPException(status_code=403)
+    if dog.present != (action == "check_in"):
+        dog.present = action == "check_in"
+        if dog.present:
+            dog.arrival = date.today()
+            dog.departure = None
+        else:
+            dog.departure = date.today()
+        dog.visits.append(Visit(action=action, person=request.session.get("person", "")))
+        db.commit()
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else f"/dogs/{dog_id}", status_code=303)
 
 
 @app.get("/api/dogs", dependencies=[Depends(require_staff)])
@@ -374,20 +423,20 @@ def api_dogs(db: Session = Depends(get_db)):
     dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
     return {
         "sections": section_names(db),
-        "dogs": [{"id": dog.id, "name": dog.name, "section": dog.section, "photos": len(dog.photos), "thumbs": [storage.url(photo.thumb_key) for photo in dog.photos[:6]]} for dog in dogs],
+        "dogs": [{"id": dog.id, "name": dog.name, "section": dog.section, "present": dog.present, "photos": len(dog.photos), "thumbs": [storage.url(photo.thumb_key) for photo in dog.photos[:6]]} for dog in dogs],
     }
 
 
 @app.get("/upload", dependencies=[Depends(require_staff)])
 def upload_picker(request: Request, db: Session = Depends(get_db)):
-    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(True)).order_by(Dog.name)).all()
     return templates.TemplateResponse(request, "upload.html", {"dogs": dogs})
 
 
 @app.get("/sections", dependencies=[Depends(require_staff)])
 def sections_page(request: Request, error: str = "", db: Session = Depends(get_db)):
     sections = db.scalars(select(Section).order_by(Section.position, Section.id)).all()
-    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.name)).all()
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.present.is_(True)).order_by(Dog.name)).all()
     names = [section.name for section in sections]
     groups = {name: [dog for dog in dogs if dog.section == name] for name in names}
     unsorted = [dog for dog in dogs if dog.section not in names]
@@ -454,8 +503,9 @@ def new_dog(request: Request, db: Session = Depends(get_db)):
 
 
 @app.post("/dogs", dependencies=[Depends(require_staff)])
-def create_dog(name: str = Form(...), section: str = Form(""), size: str = Form(""), photo: UploadFile | None = None, db: Session = Depends(get_db)):
+def create_dog(request: Request, name: str = Form(...), section: str = Form(""), size: str = Form(""), photo: UploadFile | None = None, db: Session = Depends(get_db)):
     dog = Dog(name=name.strip()[:120], section=section if section in section_names(db) else "", size=size if size in SIZES else "", share_token=secrets.token_urlsafe(16), arrival=date.today())
+    dog.visits.append(Visit(action="check_in", person=request.session.get("person", "")))
     db.add(dog)
     db.commit()
     if photo and photo.filename:
@@ -466,8 +516,8 @@ def create_dog(name: str = Form(...), section: str = Form(""), size: str = Form(
 @app.get("/dogs/{dog_id}", dependencies=[Depends(require_staff)])
 def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     dog = get_dog(dog_id, db)
-    others = db.scalars(select(Dog).where(Dog.id != dog_id).order_by(Dog.name)).all()
-    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others})
+    others = db.scalars(select(Dog).where(Dog.id != dog_id).order_by(Dog.present.desc(), Dog.name)).all()
+    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db)})
 
 
 @app.get("/dogs/{dog_id}/edit", dependencies=[Depends(require_staff)])

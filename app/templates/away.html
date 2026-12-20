@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Not here · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Not here right now</h1>
+<p class="muted">Dogs who have stayed with us before. Their photos and details are kept for their next visit.</p>
+<label class="search">
+  <span class="sr-only">Find a dog</span>
+  <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
+</label>
+<ul class="check-list" data-section>
+  {% for dog in dogs %}
+  {% set next = "/away" %}
+  <li data-name="{{ dog.name|lower }}">
+    <a href="/dogs/{{ dog.id }}">
+      {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+      <span>{{ dog.name }}<small>{% if dog.departure %}Left {{ dog.departure.strftime("%b %-d, %Y") }} · {% endif %}{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}</small></span>
+    </a>
+    {% include "_check.html" %}
+  </li>
+  {% else %}
+  <li class="card empty-state">
+    <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+    <p><strong>Every dog is here</strong></p>
+    <p class="muted">When a dog goes home, check it out and it shows up here.</p>
+  </li>
+  {% endfor %}
+</ul>
+{% endblock %}

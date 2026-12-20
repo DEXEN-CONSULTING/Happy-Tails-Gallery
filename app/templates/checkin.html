@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Check in or out · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Check in or out</h1>
+<p class="muted">Find any dog, whether it's here now or not.</p>
+<label class="search">
+  <span class="sr-only">Find a dog</span>
+  <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
+</label>
+<ul class="check-list" data-section>
+  {% for dog in dogs %}
+  {% set next = "/checkin" %}
+  <li data-name="{{ dog.name|lower }}">
+    <a href="/dogs/{{ dog.id }}">
+      {% if dog.cover %}<img src="{{ photo_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+      <span>{{ dog.name }}<small><span class="status {{ 'here' if dog.present else 'away' }}">{{ "Here" if dog.present else "Not here" }}</span>{% if dog.present and dog.section %} · {{ dog.section }}{% elif not dog.present and dog.departure %} · left {{ dog.departure.strftime("%b %-d") }}{% endif %}</small></span>
+    </a>
+    {% include "_check.html" %}
+  </li>
+  {% else %}
+  <li class="muted">No dogs yet.</li>
+  {% endfor %}
+</ul>
+{% endblock %}

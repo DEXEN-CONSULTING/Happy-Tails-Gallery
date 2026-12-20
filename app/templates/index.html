@@ -3,6 +3,7 @@
 <div class="actions">
   <a class="button primary" href="/inbox"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Upload photos</a>
   <a class="button" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
+  <a class="button" href="/checkin"><svg class="icon" aria-hidden="true"><use href="#i-in"/></svg>Check in or out</a>
   <a class="button" href="/sections"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg>Sections</a>
 </div>
 {% if pending or unnamed %}
@@ -15,7 +16,7 @@
   <span class="sr-only">Find a dog</span>
   <input type="search" placeholder="Find a dog by name" data-search autocomplete="off">
 </label>
-<p class="muted count">{{ total }} dog{{ "" if total == 1 else "s" }} staying with us</p>
+<p class="muted count">{{ total }} dog{{ "" if total == 1 else "s" }} staying with us{% if away %} · <a class="link" href="/away">{{ away }} not here right now</a>{% endif %}</p>
 {% for section, dogs in sections %}
 <section class="section" data-section>
   <h2>{{ section }}</h2>
@@ -34,8 +35,8 @@
 {% else %}
 <section class="card empty-state">
   <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
-  <p><strong>No dogs yet</strong></p>
-  <p class="muted">Add the first dog to start sharing photos with owners.</p>
+  <p><strong>{% if away %}No dogs staying right now{% else %}No dogs yet{% endif %}</strong></p>
+  <p class="muted">{% if away %}Check a dog in when it arrives.{% else %}Add the first dog to start sharing photos with owners.{% endif %}</p>
   <a class="button primary" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>
 </section>
 {% endfor %}

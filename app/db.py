@@ -27,6 +27,24 @@ class Person(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+
+    role: Mapped[str] = mapped_column(String(20), primary_key=True)
+    action: Mapped[str] = mapped_column(String(40), primary_key=True)
+    allowed: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Visit(Base):
+    __tablename__ = "dog_visits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dog_id: Mapped[int] = mapped_column(ForeignKey("dogs.id", ondelete="CASCADE"), index=True)
+    action: Mapped[str] = mapped_column(String(20))
+    person: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Section(Base):
     __tablename__ = "sections"
 
@@ -50,9 +68,11 @@ class Dog(Base):
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
     share_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     cover_photo_id: Mapped[int | None]
+    present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
+    visits: Mapped[list["Visit"]] = relationship(cascade="all, delete-orphan", order_by=lambda: Visit.id.desc())
 
     @property
     def cover(self):
