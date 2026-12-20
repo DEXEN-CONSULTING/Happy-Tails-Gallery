@@ -153,3 +153,41 @@ class RecognizerSetting(Base):
     name: Mapped[str] = mapped_column(String(40), primary_key=True)
     value: Mapped[float]
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Album(Base):
+    __tablename__ = "albums"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    share_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    items: Mapped[list["AlbumItem"]] = relationship(back_populates="album", cascade="all, delete-orphan", order_by=lambda: (AlbumItem.position, AlbumItem.id))
+
+    @property
+    def cover(self):
+        return self.items[0].image if self.items else None
+
+
+class AlbumItem(Base):
+    __tablename__ = "album_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    album_id: Mapped[int] = mapped_column(ForeignKey("albums.id", ondelete="CASCADE"), index=True)
+    upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"), index=True)
+    photo_id: Mapped[int | None] = mapped_column(ForeignKey("dog_photos.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(default=0)
+    added_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    album: Mapped[Album] = relationship(back_populates="items")
+    upload: Mapped[Upload | None] = relationship()
+    photo: Mapped[Photo | None] = relationship()
+
+    @property
+    def image(self):
+        return self.upload or self.photo
+

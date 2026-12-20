@@ -46,7 +46,7 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
 });
 
 document.querySelectorAll("dialog.viewer").forEach((viewer) => {
-  const photos = [...document.querySelectorAll(".photo")];
+  const photos = [...document.querySelectorAll("[data-full]")];
   const image = viewer.querySelector("img");
   const download = viewer.querySelector("[data-download-link]");
   const age = viewer.querySelector("[data-age-label]");
@@ -281,4 +281,19 @@ document.querySelectorAll("[data-cleanup-form]").forEach((form) => {
     item.querySelector(".cleanup-actions").hidden = true;
     item.classList.add("cleaned");
   });
+});
+
+document.querySelectorAll("select[data-autosubmit]").forEach((select) => {
+  select.addEventListener("change", () => select.form.submit());
+});
+
+document.querySelectorAll("form[data-pick-photos]").forEach((form) => {
+  const submit = form.querySelector("[data-pick-submit]");
+  const refresh = () => {
+    const picked = form.querySelectorAll("input[type=checkbox]:checked:not(:disabled)").length;
+    submit.disabled = !picked;
+    submit.textContent = picked ? `Add ${picked} photo${picked === 1 ? "" : "s"}` : "Add photos";
+  };
+  form.addEventListener("change", refresh);
+  refresh();
 });

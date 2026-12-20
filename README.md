@@ -49,3 +49,14 @@ pip install -r requirements.txt
 cp .env.example .env
 uvicorn app.main:app --reload --env-file .env
 ```
+
+## Albums
+
+Anyone signed in can make an album: a name, a description and any photos, of dogs or not. Each album has a link at `/a/<share_token>` that shows only that album, with no sign-in, and lets people download each photo. Only the person who made it, or an admin, can change it.
+
+| Table | Columns |
+| --- | --- |
+| `albums` | `id`, `name`, `description`, `share_token`, `created_by` (the person's name), `created_at` |
+| `album_items` | `id`, `album_id`, `upload_id` or `photo_id`, `position`, `added_by`, `created_at` |
+
+An item points at `uploads` when the photo came in through an upload (sorted or not, including Other photos), and at `dog_photos` only for photos added straight to a dog's profile. Read the image keys from whichever one is set. Items are shown by `position`, then `id`.

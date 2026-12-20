@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Base, Dog, Face, Person, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
+from app.db import Album, AlbumItem, Base, Dog, Face, Person, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -709,39 +709,43 @@ def inbox_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "inbox.html", {"pending": pending, "max_mb": 60})
 
 
+def store_upload(upload_file: UploadFile, status: str, db: Session):
+    data = upload_file.file.read()
+    digest = hashlib.sha256(data).hexdigest()
+    existing = db.scalar(select(Upload).where(Upload.sha256 == digest))
+    if existing:
+        return existing, False
+    try:
+        width, height, variants, taken = render_variants(data)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+        raise HTTPException(status_code=400, detail=f"{upload_file.filename} is not a photo we can read")
+    stem = uuid4().hex
+    filename = Path(upload_file.filename or "photo.jpg").name
+    upload = Upload(
+        filename=filename,
+        content_type=upload_file.content_type or "image/jpeg",
+        original_key=f"originals/inbox/{stem}{Path(filename).suffix.lower() or '.jpg'}",
+        web_key=f"web/inbox/{stem}.jpg",
+        thumb_key=f"thumbs/inbox/{stem}.jpg",
+        width=width,
+        height=height,
+        size_bytes=len(data),
+        sha256=digest,
+        taken_at=trusted_date(taken),
+        camera_taken_at=taken,
+        status=status,
+    )
+    storage.put(upload.original_key, data, upload.content_type)
+    storage.put(upload.web_key, variants["web"], "image/jpeg")
+    storage.put(upload.thumb_key, variants["thumb"], "image/jpeg")
+    db.add(upload)
+    db.commit()
+    return upload, True
+
+
 @app.post("/inbox", dependencies=[Depends(require_staff)])
 def inbox_upload(files: list[UploadFile], db: Session = Depends(get_db)):
-    added = 0
-    for upload_file in files:
-        data = upload_file.file.read()
-        digest = hashlib.sha256(data).hexdigest()
-        if db.scalar(select(Upload.id).where(Upload.sha256 == digest)):
-            continue
-        try:
-            width, height, variants, taken = render_variants(data)
-        except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
-            raise HTTPException(status_code=400, detail=f"{upload_file.filename} is not a photo we can read")
-        stem = uuid4().hex
-        filename = Path(upload_file.filename or "photo.jpg").name
-        upload = Upload(
-            filename=filename,
-            content_type=upload_file.content_type or "image/jpeg",
-            original_key=f"originals/inbox/{stem}{Path(filename).suffix.lower() or '.jpg'}",
-            web_key=f"web/inbox/{stem}.jpg",
-            thumb_key=f"thumbs/inbox/{stem}.jpg",
-            width=width,
-            height=height,
-            size_bytes=len(data),
-            sha256=digest,
-            taken_at=trusted_date(taken),
-            camera_taken_at=taken,
-        )
-        storage.put(upload.original_key, data, upload.content_type)
-        storage.put(upload.web_key, variants["web"], "image/jpeg")
-        storage.put(upload.thumb_key, variants["thumb"], "image/jpeg")
-        db.add(upload)
-        db.commit()
-        added += 1
+    added = sum(store_upload(upload_file, "pending", db)[1] for upload_file in files)
     return JSONResponse({"added": added, "duplicates": len(files) - added})
 
 
@@ -854,3 +858,126 @@ def owner_gallery(request: Request, token: str, db: Session = Depends(get_db)):
     if not dog:
         raise HTTPException(status_code=404)
     return templates.TemplateResponse(request, "owner.html", {"dog": dog, "public": True})
+
+
+def get_album(request: Request, album_id: int, db: Session, manage: bool = False):
+    album = db.get(Album, album_id)
+    if not album:
+        raise HTTPException(status_code=404)
+    if manage and not can_manage(request, album):
+        raise HTTPException(status_code=403)
+    return album
+
+
+def can_manage(request: Request, album: Album):
+    return bool(request.session.get("admin")) or album.created_by == request.session.get("person", "")
+
+
+def album_share(request: Request, album: Album):
+    link = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/a/{album.share_token}"
+    return {"link": link, "whatsapp": f"https://wa.me/?text={quote(f'{album.name}, photos from Happy Tails: {link}')}"}
+
+
+def add_to_album(album: Album, upload_id: int | None, photo_id: int | None, person: str):
+    if any(item.upload_id == upload_id and item.photo_id == photo_id for item in album.items):
+        return
+    album.items.append(AlbumItem(upload_id=upload_id, photo_id=photo_id, position=max((item.position for item in album.items), default=0) + 1, added_by=person))
+
+
+@app.get("/albums", dependencies=[Depends(require_staff)])
+def albums_page(request: Request, show: str = "", db: Session = Depends(get_db)):
+    person = request.session.get("person", "")
+    query = select(Album).options(selectinload(Album.items).selectinload(AlbumItem.upload), selectinload(Album.items).selectinload(AlbumItem.photo)).order_by(Album.created_at.desc())
+    mine = db.scalars(query.where(Album.created_by == person)).all()
+    show = show if show in ("mine", "all") else ("mine" if mine else "all")
+    albums = mine if show == "mine" else db.scalars(query).all()
+    return templates.TemplateResponse(request, "albums.html", {"albums": albums, "show": show, "mine_count": len(mine)})
+
+
+@app.post("/albums", dependencies=[Depends(require_staff)])
+def create_album(request: Request, name: str = Form(...), description: str = Form(""), db: Session = Depends(get_db)):
+    album = Album(name=name.strip()[:160] or "New album", description=description.strip(), share_token=secrets.token_urlsafe(16), created_by=request.session.get("person", ""))
+    db.add(album)
+    db.commit()
+    return RedirectResponse(f"/albums/{album.id}/add", status_code=303)
+
+
+@app.get("/albums/{album_id}", dependencies=[Depends(require_staff)])
+def album_page(request: Request, album_id: int, db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db)
+    return templates.TemplateResponse(request, "album.html", {"album": album, "share": album_share(request, album), "manage": can_manage(request, album)})
+
+
+@app.post("/albums/{album_id}", dependencies=[Depends(require_staff)])
+def update_album(request: Request, album_id: int, name: str = Form(...), description: str = Form(""), db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db, manage=True)
+    album.name = name.strip()[:160] or album.name
+    album.description = description.strip()
+    db.commit()
+    return RedirectResponse(f"/albums/{album_id}", status_code=303)
+
+
+@app.post("/albums/{album_id}/delete", dependencies=[Depends(require_staff)])
+def delete_album(request: Request, album_id: int, db: Session = Depends(get_db)):
+    db.delete(get_album(request, album_id, db, manage=True))
+    db.commit()
+    return RedirectResponse("/albums", status_code=303)
+
+
+@app.get("/albums/{album_id}/add", dependencies=[Depends(require_staff)])
+def album_add_page(request: Request, album_id: int, source: str = "", db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db, manage=True)
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
+    if source.isdigit():
+        dog = next((dog for dog in dogs if dog.id == int(source)), None)
+        choices = [("photo", photo) for photo in dog.photos] if dog else []
+    elif source == "other":
+        choices = [("upload", upload) for upload in db.scalars(select(Upload).where(Upload.status == "kept").order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc()))]
+    else:
+        choices = []
+    added = {("upload", item.upload_id) for item in album.items if item.upload_id} | {("photo", item.photo_id) for item in album.items if item.photo_id}
+    added |= {("photo", image.id) for kind, image in choices if kind == "photo" and image.upload_id and ("upload", image.upload_id) in added}
+    return templates.TemplateResponse(request, "album_add.html", {"album": album, "dogs": dogs, "source": source, "choices": choices, "added": added})
+
+
+@app.post("/albums/{album_id}/add", dependencies=[Depends(require_staff)])
+def album_add(request: Request, album_id: int, photos: list[int] = Form([]), uploads: list[int] = Form([]), db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db, manage=True)
+    person = request.session.get("person", "")
+    for photo in db.scalars(select(Photo).where(Photo.id.in_(photos))):
+        add_to_album(album, photo.upload_id, None if photo.upload_id else photo.id, person)
+    for upload_id in db.scalars(select(Upload.id).where(Upload.id.in_(uploads))):
+        add_to_album(album, upload_id, None, person)
+    db.commit()
+    return RedirectResponse(f"/albums/{album_id}", status_code=303)
+
+
+@app.post("/albums/{album_id}/photos", dependencies=[Depends(require_staff)])
+def album_upload(request: Request, album_id: int, files: list[UploadFile], db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db, manage=True)
+    for upload_file in files:
+        upload, _ = store_upload(upload_file, "kept", db)
+        add_to_album(album, upload.id, None, request.session.get("person", ""))
+        db.commit()
+    if request.headers.get("accept") == "application/json":
+        return JSONResponse({"count": len(album.items)})
+    return RedirectResponse(f"/albums/{album_id}", status_code=303)
+
+
+@app.post("/albums/{album_id}/items/{item_id}/remove", dependencies=[Depends(require_staff)])
+def album_remove(request: Request, album_id: int, item_id: int, db: Session = Depends(get_db)):
+    album = get_album(request, album_id, db, manage=True)
+    item = db.get(AlbumItem, item_id)
+    if item and item.album_id == album.id:
+        db.delete(item)
+        db.commit()
+    return RedirectResponse(f"/albums/{album_id}", status_code=303)
+
+
+@app.get("/a/{token}")
+def public_album(request: Request, token: str, db: Session = Depends(get_db)):
+    album = db.scalar(select(Album).where(Album.share_token == token))
+    if not album:
+        raise HTTPException(status_code=404)
+    return templates.TemplateResponse(request, "album_public.html", {"album": album, "public": True})
+

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ album.name }} · Happy Tails{% endblock %}
+{% block content %}
+<header class="album-head owner-hero">
+  <svg class="login-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+  <h1>{{ album.name }}</h1>
+  {% if album.description %}<p class="notes muted">{{ album.description }}</p>{% endif %}
+  <p class="muted small-text">Scroll to see every photo. Tap one to see it big or download it.</p>
+</header>
+{% include "_album_stack.html" %}
+{% endblock %}
+{% block footer %}
+<footer class="site-footer">
+  <svg class="footer-mark" aria-hidden="true"><use href="#i-logo"/></svg>
+  <span>With love from Happy Tails</span>
+</footer>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Albums · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Albums</h1>
+<p class="muted">Put any photos together, of dogs or anything else, and share them with a link or on WhatsApp.</p>
+<details class="card new-album"{% if not albums and show == "all" %} open{% endif %}>
+  <summary class="button primary"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New album</summary>
+  <form method="post" action="/albums" class="stack">
+    <label>Name<input name="name" required maxlength="160" autocomplete="off" placeholder="Christmas at Happy Tails"></label>
+    <label>Description <span class="muted">(optional)</span><textarea name="description" rows="3" placeholder="What these photos are for"></textarea></label>
+    <button class="primary" type="submit">Create and add photos</button>
+  </form>
+</details>
+<nav class="tabs" aria-label="Which albums">
+  <a href="/albums?show=mine"{% if show == "mine" %} aria-current="page"{% endif %}>Mine ({{ mine_count }})</a>
+  <a href="/albums?show=all"{% if show == "all" %} aria-current="page"{% endif %}>Everyone's</a>
+</nav>
+{% if albums %}
+<ul class="album-scatter">
+  {% for album in albums %}
+  <li style="--t: {{ [1.4, -1.1, 0.6, -1.7, 1.9, -0.5][album.id % 6] }}deg">
+    <a class="album-tile" href="/albums/{{ album.id }}">
+      {% if album.cover %}<img src="{{ photo_url(album.cover.thumb_key) }}" width="{{ album.cover.width }}" height="{{ album.cover.height }}" alt="" loading="lazy">{% else %}<span class="no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+      <span class="album-tile-name">{{ album.name }}</span>
+      <span class="album-tile-meta">{{ album.items|length }} photo{{ "" if album.items|length == 1 else "s" }}{% if show == "all" and album.created_by %} · {{ album.created_by }}{% endif %}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="muted">{% if show == "mine" %}You haven't made an album yet.{% else %}No albums yet. Make the first one above.{% endif %}</p>
+{% endif %}
+{% endblock %}

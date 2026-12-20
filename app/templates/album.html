@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}{{ album.name }} · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/albums"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Albums</a>
+<header class="album-head">
+  <h1>{{ album.name }}</h1>
+  {% if album.description %}<p class="notes">{{ album.description }}</p>{% endif %}
+  <p class="muted small-text">{{ album.items|length }} photo{{ "" if album.items|length == 1 else "s" }}{% if album.created_by %} · made by {{ album.created_by }}{% endif %}</p>
+</header>
+<section class="card send">
+  <h2>Share this album</h2>
+  <div class="actions">
+    <a class="button whatsapp" href="{{ share.whatsapp }}" target="_blank" rel="noopener"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Send on WhatsApp</a>
+    <button class="button" type="button" data-copy="{{ share.link }}"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy link</span></button>
+  </div>
+  <p class="muted small-text">Anyone with the link can see and download these photos, without signing in.</p>
+</section>
+{% if manage %}
+<section class="card">
+  <div class="actions">
+    <a class="button primary" href="/albums/{{ album.id }}/add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add photos from the app</a>
+  </div>
+  <form class="upload" method="post" action="/albums/{{ album.id }}/photos" enctype="multipart/form-data" data-upload>
+    <label class="button block"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Upload new photos
+      <input type="file" name="files" accept="image/*" multiple hidden>
+    </label>
+    <p class="progress muted" hidden aria-live="polite"></p>
+    <p class="muted small-text">New photos you upload here also go to Other photos, not to any dog.</p>
+  </form>
+  <details class="skip">
+    <summary>Edit or delete the album</summary>
+    <form method="post" action="/albums/{{ album.id }}" class="stack">
+      <label>Name<input name="name" value="{{ album.name }}" required maxlength="160"></label>
+      <label>Description<textarea name="description" rows="3">{{ album.description }}</textarea></label>
+      <button class="button" type="submit">Save</button>
+    </form>
+    <form method="post" action="/albums/{{ album.id }}/delete" data-confirm="Delete the album {{ album.name }}? The photos stay in the app.">
+      <button class="quiet danger-text" type="submit">Delete album</button>
+    </form>
+  </details>
+</section>
+{% endif %}
+{% include "_album_stack.html" %}
+{% endblock %}

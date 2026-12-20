@@ -1,0 +1,43 @@
+{% set heights = [74, 60, 68, 54, 64] %}
+{% set tall = [84, 72, 80, 68, 76] %}
+{% set tilts = [1.6, -1.3, -0.7, -1.8, 0.6, 2, 1.4] %}
+{% if album.items %}
+<ol class="album-stack">
+  {% for item in album.items %}
+  {% set image = item.image %}
+  {% set height = tall[item.id * 7 % 5] if image.height > image.width else heights[item.id * 7 % 5] %}
+  <li class="stack-item" style="--h: {{ height }}vh; --r: {{ (image.width / image.height) | round(4) }}; --t: {{ tilts[item.id * 3 % 7] }}deg">
+    <div class="stack-photo">
+      <button type="button" class="stack-open" data-full="{{ photo_url(image.web_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
+        <img src="{{ photo_url(image.web_key) }}" width="{{ image.width }}" height="{{ image.height }}" alt="Photo {{ loop.index }} of {{ album.name }}" decoding="async"{% if loop.index > 2 %} loading="lazy"{% endif %}>
+      </button>
+      {% if manage %}
+      <form method="post" action="/albums/{{ album.id }}/items/{{ item.id }}/remove" class="stack-remove">
+        <button class="round-light" type="submit" aria-label="Take this photo out of the album" title="Take out of the album"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </form>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+<footer class="album-end">
+  <p class="album-end-title">{{ album.name }}</p>
+  <p class="album-end-count">{{ album.items|length }} photo{{ "" if album.items|length == 1 else "s" }}</p>
+</footer>
+<dialog class="viewer">
+  <img alt="">
+  <p class="viewer-age" data-age-label></p>
+  <div class="viewer-bar">
+    <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
+    <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button type="button" class="round close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+</dialog>
+{% else %}
+<div class="empty-state">
+  <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+  <p><strong>No photos yet</strong></p>
+  {% if manage %}<a class="button primary" href="/albums/{{ album.id }}/add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add photos</a>{% endif %}
+</div>
+{% endif %}

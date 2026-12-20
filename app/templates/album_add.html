@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Add photos · {{ album.name }}{% endblock %}
+{% block content %}
+<a class="back" href="/albums/{{ album.id }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ album.name }}</a>
+<h1>Add photos to {{ album.name }}</h1>
+<form method="get" action="/albums/{{ album.id }}/add" class="stack album-source">
+  <label>Photos from
+    <select name="source" data-dog-picker data-autosubmit>
+      <option value="" disabled{% if not source %} selected{% endif %} hidden>Choose a dog or Other photos</option>
+      <option value="other"{% if source == "other" %} selected{% endif %}>Other photos (people and everything else)</option>
+      {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ photo_url(dog.cover.thumb_key) if dog.cover else '' }}"{% if source == dog.id|string %} selected{% endif %}>{{ dog.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <noscript><button class="button" type="submit">Show photos</button></noscript>
+</form>
+{% if source %}
+<form method="post" action="/albums/{{ album.id }}/add" data-pick-photos>
+  {% if choices %}
+  <ul class="pick-photos">
+    {% for kind, image in choices %}
+    {% set done = (kind, image.id) in added %}
+    <li>
+      <label class="pick-photo{% if done %} is-added{% endif %}">
+        <input type="checkbox" name="{{ 'photos' if kind == 'photo' else 'uploads' }}" value="{{ image.id }}"{% if done %} checked disabled{% endif %}>
+        <img src="{{ photo_url(image.thumb_key) }}" alt="" loading="lazy">
+        <span class="pick-photo-age">{% if done %}In the album{% else %}{{ image.when|age }}{% endif %}</span>
+      </label>
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="pick-bar">
+    <button class="primary" type="submit" data-pick-submit disabled>Add photos</button>
+  </div>
+  {% else %}
+  <p class="muted">No photos here yet.</p>
+  {% endif %}
+</form>
+{% endif %}
+{% endblock %}
