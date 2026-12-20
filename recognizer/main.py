@@ -20,6 +20,7 @@ GROUP = float(os.getenv("GROUP_THRESHOLD", "0.75"))
 CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
 CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
+BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
 MAX_WRONG = float(os.getenv("MAX_WRONG_RATE", "0.01"))
 DOG_CLASS = 16
 
@@ -40,19 +41,23 @@ lock = threading.Lock()
 app = FastAPI(title="Happy Tails recognizer")
 
 
-def dogs_in(key: str):
+def boxes_in(key: str):
     image = Image.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=key)["Body"].read())).convert("RGB")
     result = detector.predict(image, classes=[DOG_CLASS], conf=CONFIDENCE, verbose=False)[0]
-    boxes = sorted(result.boxes.xyxy.tolist(), key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
+    return image, sorted(result.boxes.xyxy.tolist(), key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
+
+
+def dogs_in(key: str):
+    image, boxes = boxes_in(key)
     crops = []
     for left, top, right, bottom in boxes:
         margin_x, margin_y = (right - left) * 0.08, (bottom - top) * 0.08
         crops.append(image.crop((max(0, left - margin_x), max(0, top - margin_y), min(image.width, right + margin_x), min(image.height, bottom + margin_y))))
     if not crops:
-        return []
+        return [], []
     with torch.no_grad():
         vectors = model(**processor(images=crops, return_tensors="pt")).last_hidden_state[:, 0].numpy()
-    return list(vectors / np.linalg.norm(vectors, axis=1, keepdims=True))
+    return list(vectors / np.linalg.norm(vectors, axis=1, keepdims=True)), [[left / image.width, top / image.height, right / image.width, bottom / image.height] for left, top, right, bottom in boxes]
 
 
 def best_dog(vector, refs, match, margin):
@@ -115,7 +120,7 @@ def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'review'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'box'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
@@ -123,29 +128,29 @@ def run():
             photos = connection.execute(text("select id, dog_id, web_key from dog_photos where indexed = false and upload_id is null order by id")).all()
         for photo in photos:
             started = time.perf_counter()
-            vectors = dogs_in(photo.web_key)
+            vectors, boxes = dogs_in(photo.web_key)
             with engine.begin() as connection:
                 if vectors:
-                    connection.execute(text("insert into faces (photo_id, dog_id, score, confirmed, vector, created_at) values (:photo_id, :dog_id, 1, true, :vector, now())"), {"photo_id": photo.id, "dog_id": photo.dog_id, "vector": vectors[0].astype(np.float32).tobytes()})
+                    connection.execute(text("insert into faces (photo_id, dog_id, score, confirmed, box, vector, created_at) values (:photo_id, :dog_id, 1, true, :box, :vector, now())"), {"photo_id": photo.id, "dog_id": photo.dog_id, "box": boxes[0], "vector": vectors[0].astype(np.float32).tobytes()})
                 connection.execute(text("update dog_photos set indexed = true where id = :id"), {"id": photo.id})
             print(f"indexed photo={photo.id} dogs={len(vectors)} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             uploads = connection.execute(text("select id, web_key from uploads where status = 'pending' order by id")).all()
         for upload in uploads:
             started = time.perf_counter()
-            vectors = dogs_in(upload.web_key)
+            vectors, boxes = dogs_in(upload.web_key)
             with engine.begin() as connection:
                 refs = refs_from(connection)
                 unnamed = [(row.group_key, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select group_key, vector from faces where dog_id is null and group_key > 0"))]
                 matched = []
-                for vector in vectors:
+                for vector, box in zip(vectors, boxes):
                     dog_id, score, candidates = best_dog(vector, refs, match, margin)
                     group_key = None
                     if dog_id is None and not candidates:
                         sims = [(key, float(ref @ vector)) for key, ref in unnamed]
                         key, sim = max(sims, key=lambda item: item[1], default=(None, 0.0))
                         group_key = key if sim >= group else None
-                    face_id = connection.execute(text("insert into faces (upload_id, dog_id, predicted_dog_id, group_key, candidates, score, vector, created_at) values (:upload_id, :dog_id, :dog_id, :group_key, :candidates, :score, :vector, now()) returning id"), {"upload_id": upload.id, "dog_id": dog_id, "group_key": group_key, "candidates": candidates, "score": score, "vector": vector.astype(np.float32).tobytes()}).scalar()
+                    face_id = connection.execute(text("insert into faces (upload_id, dog_id, predicted_dog_id, group_key, candidates, score, box, vector, created_at) values (:upload_id, :dog_id, :dog_id, :group_key, :candidates, :score, :box, :vector, now()) returning id"), {"upload_id": upload.id, "dog_id": dog_id, "group_key": group_key, "candidates": candidates, "score": score, "box": box, "vector": vector.astype(np.float32).tobytes()}).scalar()
                     if candidates:
                         matched.append("ask")
                     elif dog_id is None and group_key is None:
@@ -169,6 +174,19 @@ def run():
                 else:
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
             calibrate(connection)
+        with engine.begin() as connection:
+            missing = connection.execute(text("select u.id, u.web_key, array_agg(f.id order by f.id) as faces from uploads u join faces f on f.upload_id = u.id where f.box is null group by u.id order by u.id desc limit :limit"), {"limit": BOX_BATCH}).all()
+        for upload in missing:
+            image, boxes = boxes_in(upload.web_key)
+            with engine.begin() as connection:
+                total = connection.execute(text("select count(*) from faces where upload_id = :id"), {"id": upload.id}).scalar()
+                ids = connection.execute(text("select id from faces where upload_id = :id order by id"), {"id": upload.id}).scalars().all()
+                for face_id, (left, top, right, bottom) in zip(ids, boxes):
+                    connection.execute(text("update faces set box = :box where id = :id and box is null"), {"box": [left / image.width, top / image.height, right / image.width, bottom / image.height], "id": face_id})
+                if len(boxes) < total:
+                    connection.execute(text("update faces set box = '{}' where upload_id = :id and box is null"), {"id": upload.id})
+        if missing:
+            print(f"boxes added uploads={len(missing)}", flush=True)
     finally:
         engine.dispose()
         lock.release()

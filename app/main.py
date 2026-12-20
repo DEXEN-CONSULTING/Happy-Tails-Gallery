@@ -62,6 +62,8 @@ with engine.begin() as connection:
             connection.execute(text(f"UPDATE {table} SET taken_at = NULL WHERE taken_at < created_at - :window OR taken_at > created_at + interval '1 day'"), {"window": PHOTO_DATE_WINDOW})
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
+    if "box" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
+        connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS box REAL[]"))
     if "review" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
         connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS candidates INTEGER[] NOT NULL DEFAULT '{}'"))
         connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS review BOOLEAN NOT NULL DEFAULT false"))
@@ -840,9 +842,30 @@ def swipe_page(request: Request, dogs: list[int] = Query([]), db: Session = Depe
             for each in pair:
                 mask = (labels == each.id) & (np.arange(len(faces)) != index) if index is not None else labels == each.id
                 score[each.id] = float(np.sort(sims[index, mask])[-3:].mean()) if index is not None and mask.any() else 0.0
-            cards.append({"photo": photo, "dog": dog, "doubt": score[other.id] - score[dog.id] if index is not None else -9.0})
+            cards.append({"photo": photo, "dog": dog, "box": faces[index].box if index is not None else None, "doubt": score[other.id] - score[dog.id] if index is not None else -9.0})
     cards.sort(key=lambda card: -card["doubt"])
     return templates.TemplateResponse(request, "swipe.html", {"pair": pair, "cards": cards, "since": int(datetime.now(UTC).timestamp())})
+
+
+def move_face(face: Face, target: int, db: Session):
+    old = face.dog_id
+    if old == target:
+        return
+    face.dog_id = target
+    if face.upload_id:
+        link_photo(face.upload, target, db)
+        db.flush()
+        if old and not db.scalar(select(Face.id).where(Face.upload_id == face.upload_id, Face.dog_id == old, Face.id != face.id)):
+            for photo in db.scalars(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == old)).all():
+                db.delete(photo)
+    elif face.photo_id:
+        photo = db.get(Photo, face.photo_id)
+        if photo:
+            photo.dog_id = target
+
+
+def card_face(photo: Photo, db: Session):
+    return db.scalar(select(Face).where(Face.upload_id == photo.upload_id, Face.dog_id == photo.dog_id).order_by(Face.id) if photo.upload_id else select(Face).where(Face.photo_id == photo.id))
 
 
 @app.post("/cleanup/swipe", dependencies=[Depends(require_staff)])
@@ -850,12 +873,30 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
     pair = cleanup_pair(dogs, db)
     ids = [dog.id for dog in pair]
     photo = get_photo(photo_id, db)
+    face = card_face(photo, db)
     now = datetime.now(UTC)
     if choice.isdigit() and int(choice) in ids:
-        target = int(choice)
-        upload_id = photo.upload_id
-        reassign_photo(photo_id, choice, "", db)
-        db.execute(update(Face).where((Face.upload_id == upload_id) & (Face.dog_id == target) if upload_id else Face.photo_id == photo_id).values(checked_at=now, confirmed=True))
+        if face:
+            move_face(face, int(choice), db)
+            face.checked_at, face.confirmed = now, True
+        elif int(choice) != photo.dog_id:
+            reassign_photo(photo_id, choice, "", db)
+        db.commit()
+        return JSONResponse({"ok": True})
+    if choice == "both":
+        other = next(dog_id for dog_id in ids if dog_id != photo.dog_id)
+        if face:
+            face.checked_at, face.confirmed = now, True
+        if photo.upload_id:
+            spare = [each for each in db.scalars(select(Face).where(Face.upload_id == photo.upload_id, Face.id != (face.id if face else -1))) if each.dog_id is None or each.dog_id == other]
+            refs = [np.frombuffer(each.vector, dtype=np.float32) for each in db.scalars(select(Face).where(Face.dog_id == other, Face.review.is_(False)))]
+            best = max(spare, key=lambda each: max((float(ref @ np.frombuffer(each.vector, dtype=np.float32)) for ref in refs), default=0.0), default=None)
+            if best:
+                move_face(best, other, db)
+                best.group_key, best.candidates, best.checked_at, best.confirmed = None, [], now, True
+            link_photo(db.get(Upload, photo.upload_id), other, db)
+        elif not db.scalar(select(Photo.id).where(Photo.original_key == photo.original_key, Photo.dog_id == other)):
+            db.add(Photo(dog_id=other, filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, indexed=True))
         db.commit()
         return JSONResponse({"ok": True})
     upload_id = photo.upload_id
@@ -864,13 +905,10 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
         db.add(upload)
         db.flush()
         db.execute(update(Face).where(Face.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
+        db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
         upload_id = upload.id
-    db.execute(update(Face).where(Face.upload_id == upload_id, Face.dog_id.in_(ids)).values(dog_id=None, predicted_dog_id=None, confirmed=False, checked_at=now, not_dogs=ids, group_key=Face.id))
-    db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload_id))
-    for each in db.scalars(select(Photo).where(Photo.upload_id == upload_id, Photo.dog_id.in_(ids))).all():
-        db.delete(each)
-    if photo.upload_id is None:
-        db.delete(photo)
+    db.execute(update(Face).where(Face.upload_id == upload_id, Face.dog_id == photo.dog_id).values(dog_id=None, predicted_dog_id=None, confirmed=False, checked_at=now, not_dogs=ids, group_key=Face.id))
+    db.delete(photo)
     db.flush()
     upload = db.get(Upload, upload_id)
     if not db.scalar(select(Face.id).where(Face.upload_id == upload_id)) and not db.scalar(select(Photo.id).where(Photo.upload_id == upload_id)):
@@ -896,12 +934,8 @@ def swipe_finish(dogs: list[int] = Form([]), since: int = Form(0), db: Session =
         target = max(scores, key=scores.get)
         if target == face.dog_id:
             continue
-        photo = db.scalar(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == face.dog_id) if face.upload_id else select(Photo).where(Photo.id == face.photo_id))
-        if not photo:
-            continue
-        upload_id, photo_id = photo.upload_id, photo.id
-        reassign_photo(photo_id, str(target), "", db)
-        db.execute(update(Face).where((Face.upload_id == upload_id) & (Face.dog_id == target) if upload_id else Face.photo_id == photo_id).values(confirmed=False, predicted_dog_id=target))
+        move_face(face, target, db)
+        face.confirmed, face.predicted_dog_id = False, target
         db.commit()
         moved += 1
     start_recognizer()

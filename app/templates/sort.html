@@ -4,7 +4,7 @@
 <a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <section class="swipe" data-sort>
   <h1>Which dog is it?</h1>
-  <p class="muted small-text">The app isn't sure, but it has it down to two dogs. Swipe toward the right one, or up if it's neither.</p>
+  <p class="muted small-text">The app isn't sure, but it has it down to two dogs. Swipe toward the right one, or up if it's neither. If the photo has more than one dog, answer for the one with the outline; the others get their own card.</p>
   <header class="swipe-head">
     <div class="swipe-dog swipe-dog-left"><img data-face-left data-blank="{{ url_for('static', path='favicon.svg') }}" alt=""><span><strong data-name-left></strong><small>Swipe left</small></span></div>
     <div class="swipe-dog swipe-dog-right"><img data-face-right data-blank="{{ url_for('static', path='favicon.svg') }}" alt=""><span><strong data-name-right></strong><small>Swipe right</small></span></div>
@@ -13,7 +13,10 @@
     <ol class="swipe-deck" data-deck>
       {% for face, left, right in cards %}
       <li class="swipe-card" data-face="{{ face.id }}" data-left-id="{{ left.id }}" data-left-name="{{ left.name }}" data-left-thumb="{{ left.thumb }}" data-right-id="{{ right.id }}" data-right-name="{{ right.name }}" data-right-thumb="{{ right.thumb }}">
-        <img src="{{ photo_url(face.upload.thumb_key) }}" alt="Photo to sort" draggable="false" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}">
+        <div class="swipe-frame" style="--r: {{ (face.upload.width / face.upload.height) | round(4) }}">
+          <img src="{{ photo_url(face.upload.thumb_key) }}" alt="Photo to sort" draggable="false" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}">
+          {% if face.box and face.box|length == 4 %}<span class="swipe-box" style="left: {{ (face.box[0] * 100)|round(2) }}%; top: {{ (face.box[1] * 100)|round(2) }}%; width: {{ ((face.box[2] - face.box[0]) * 100)|round(2) }}%; height: {{ ((face.box[3] - face.box[1]) * 100)|round(2) }}%"></span>{% endif %}
+        </div>
         <span class="swipe-tag swipe-tag-left">{{ left.name }}</span>
         <span class="swipe-tag swipe-tag-right">{{ right.name }}</span>
         <span class="swipe-tag swipe-tag-up">Neither</span>

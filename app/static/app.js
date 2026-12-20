@@ -301,6 +301,7 @@ document.querySelectorAll("form[data-pick-photos]").forEach((form) => {
 const swipeable = (root, send) => {
   const deck = root.querySelector("[data-deck]");
   const top = () => deck.querySelector(".swipe-card:not(.is-gone)");
+  const down = Boolean(root.querySelector('[data-choice="down"]'));
   let busy = false;
   const go = async (card, direction) => {
     if (busy || !card) return;
@@ -327,8 +328,8 @@ const swipeable = (root, send) => {
     if (!start) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
-    start.card.style.transform = `translate(${dx}px, ${Math.min(dy, 40)}px) rotate(${dx / 18}deg)`;
-    start.card.dataset.lean = dy < -60 && Math.abs(dy) > Math.abs(dx) ? "up" : dx > 40 ? "right" : dx < -40 ? "left" : "";
+    start.card.style.transform = `translate(${dx}px, ${down ? dy : Math.min(dy, 40)}px) rotate(${dx / 18}deg)`;
+    start.card.dataset.lean = dy < -60 && Math.abs(dy) > Math.abs(dx) ? "up" : down && dy > 60 && Math.abs(dy) > Math.abs(dx) ? "down" : dx > 40 ? "right" : dx < -40 ? "left" : "";
   });
   const release = (event) => {
     if (!start) return;
@@ -339,6 +340,7 @@ const swipeable = (root, send) => {
     card.classList.remove("is-dragging");
     card.dataset.lean = "";
     if (dy < -90 && Math.abs(dy) > Math.abs(dx)) go(card, "up");
+    else if (down && dy > 90 && Math.abs(dy) > Math.abs(dx)) go(card, "down");
     else if (Math.abs(dx) > 90) go(card, dx > 0 ? "right" : "left");
     else card.style.transform = "";
   };
@@ -346,7 +348,7 @@ const swipeable = (root, send) => {
   deck.addEventListener("pointercancel", release);
   root.querySelectorAll("[data-choice]").forEach((button) => button.addEventListener("click", () => go(top(), button.dataset.choice)));
   document.addEventListener("keydown", (event) => {
-    const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up" }[event.key];
+    const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ...(down ? { ArrowDown: "down" } : {}) }[event.key];
     if (!direction || event.target.closest?.("input, textarea, select, dialog[open]")) return;
     event.preventDefault();
     go(top(), direction);
@@ -370,7 +372,7 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
   const top = swipeable(swipe, async (card, direction) => {
     const body = new FormData();
     body.append("photo_id", card.dataset.photo);
-    body.append("choice", direction === "up" ? "neither" : ids[direction]);
+    body.append("choice", direction === "up" ? "neither" : direction === "down" ? "both" : ids[direction]);
     body.append("dogs", ids.left);
     body.append("dogs", ids.right);
     const response = await fetch("/cleanup/swipe", { method: "POST", body }).catch(() => null);
@@ -378,7 +380,8 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
       progress.textContent = "That one didn't save. Please try again.";
       return true;
     }
-    if (direction !== "up") counts[ids[direction]] += 1;
+    if (direction === "left" || direction === "right") counts[ids[direction]] += 1;
+    if (direction === "down") { counts[ids.left] += 1; counts[ids.right] += 1; }
     left -= 1;
     setTimeout(refresh, 0);
     return false;

@@ -16,11 +16,15 @@
     <ol class="swipe-deck" data-deck>
       {% for card in cards %}
       <li class="swipe-card" data-photo="{{ card.photo.id }}" data-dog="{{ card.dog.id }}">
-        <img src="{{ photo_url(card.photo.thumb_key) }}" alt="Photo now with {{ card.dog.name }}" draggable="false" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}">
+        <div class="swipe-frame" style="--r: {{ (card.photo.width / card.photo.height) | round(4) }}">
+          <img src="{{ photo_url(card.photo.thumb_key) }}" alt="Photo now with {{ card.dog.name }}" draggable="false" loading="{{ 'eager' if loop.index <= 3 else 'lazy' }}">
+          {% if card.box and card.box|length == 4 %}<span class="swipe-box" style="left: {{ (card.box[0] * 100)|round(2) }}%; top: {{ (card.box[1] * 100)|round(2) }}%; width: {{ ((card.box[2] - card.box[0]) * 100)|round(2) }}%; height: {{ ((card.box[3] - card.box[1]) * 100)|round(2) }}%"></span>{% endif %}
+        </div>
         <span class="swipe-now">Now with {{ card.dog.name }}</span>
         <span class="swipe-tag swipe-tag-left">{{ pair[0].name }}</span>
         <span class="swipe-tag swipe-tag-right">{{ pair[1].name }}</span>
         <span class="swipe-tag swipe-tag-up">Neither</span>
+        <span class="swipe-tag swipe-tag-down">Both</span>
       </li>
       {% endfor %}
     </ol>
@@ -29,13 +33,14 @@
       <p><strong>That's every photo of both dogs</strong></p>
     </div>
   </div>
+  <p class="muted small-text swipe-hint">When a photo has more than one dog, the outline shows which one this card is about. Swipe down if both dogs are in it.</p>
   <p class="swipe-progress muted small-text" aria-live="polite" data-progress>{{ cards|length }} photos to go</p>
   <div class="swipe-buttons">
     <button class="button" type="button" data-choice="left" aria-label="It's {{ pair[0].name }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ pair[0].name }}</button>
-    <button class="quiet" type="button" data-choice="up">Neither</button>
+    <span class="swipe-middle"><button class="quiet" type="button" data-choice="up">Neither</button><button class="quiet" type="button" data-choice="down">Both</button></span>
     <button class="button" type="button" data-choice="right" aria-label="It's {{ pair[1].name }}">{{ pair[1].name }}<svg class="icon flip" aria-hidden="true"><use href="#i-back"/></svg></button>
   </div>
-  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for neither.</p>
+  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for neither, ↓ if both dogs are in it.</p>
   <form method="post" action="/cleanup/finish" class="swipe-finish">
     <input type="hidden" name="dogs" value="{{ pair[0].id }}">
     <input type="hidden" name="dogs" value="{{ pair[1].id }}">
