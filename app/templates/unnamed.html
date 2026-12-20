@@ -65,4 +65,12 @@
   <a class="button" href="/inbox">Upload many photos</a>
 </div>
 {% endif %}
+{% if learning.examples %}
+<section class="card learning">
+  <h2>What the app has learned</h2>
+  <p>It knows {{ learning.dogs }} dog{{ "" if learning.dogs == 1 else "s" }} from {{ learning.examples }} photo{{ "" if learning.examples == 1 else "s" }}. Every name you give and every Wrong dog fix becomes a new example.</p>
+  {% if learning.guessed %}<p class="muted">It sorted {{ learning.guessed }} photo{{ "" if learning.guessed == 1 else "s" }} on its own, and people corrected {{ learning.corrected }}.{% if learning.named %} People named the dog in {{ learning.named }} more.{% endif %}</p>{% endif %}
+  {% if settings.match %}<p class="muted small-text">It last tuned itself {{ settings.match.updated_at|age }}, using the photos people have checked.</p>{% else %}<p class="muted small-text">Once people have named or checked about 30 photos of at least 3 dogs, it starts tuning itself.</p>{% endif %}
+</section>
+{% endif %}
 {% endblock %}

@@ -133,7 +133,17 @@ class Face(Base):
     dog_id: Mapped[int | None] = mapped_column(ForeignKey("dogs.id", ondelete="SET NULL"), index=True)
     group_key: Mapped[int | None] = mapped_column(index=True)
     score: Mapped[float] = mapped_column(Float, default=0)
+    predicted_dog_id: Mapped[int | None] = mapped_column(ForeignKey("dogs.id", ondelete="SET NULL"))
+    confirmed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     vector: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     upload: Mapped[Upload | None] = relationship(back_populates="faces")
+
+
+class RecognizerSetting(Base):
+    __tablename__ = "recognizer_settings"
+
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[float]
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

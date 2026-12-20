@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Base, Dog, Face, Person, Photo, RolePermission, Section, SessionLocal, Upload, Visit, engine
+from app.db import Base, Dog, Face, Person, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -49,6 +49,12 @@ with engine.begin() as connection:
         connection.execute(text("ALTER TABLE dog_photos ADD COLUMN indexed BOOLEAN NOT NULL DEFAULT false"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
+    if "confirmed" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
+        connection.execute(text("ALTER TABLE faces ADD COLUMN predicted_dog_id INTEGER REFERENCES dogs(id) ON DELETE SET NULL"))
+        connection.execute(text("ALTER TABLE faces ADD COLUMN confirmed BOOLEAN NOT NULL DEFAULT false"))
+        connection.execute(text("UPDATE faces SET confirmed = true WHERE photo_id IS NOT NULL AND dog_id IS NOT NULL"))
+        connection.execute(text("UPDATE faces SET predicted_dog_id = dog_id WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND score >= 0.72"))
+        connection.execute(text("UPDATE faces SET confirmed = true WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND predicted_dog_id IS NULL"))
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
@@ -602,7 +608,7 @@ def reassign_photo(photo_id: int, target: str = Form(""), db: Session = Depends(
     if not photo.upload_id:
         if new_dog:
             photo.dog_id = new_dog.id
-            db.execute(update(Face).where(Face.photo_id == photo.id).values(dog_id=new_dog.id))
+            db.execute(update(Face).where(Face.photo_id == photo.id).values(dog_id=new_dog.id, confirmed=True))
             db.commit()
         return RedirectResponse(f"/dogs/{dog_id}", status_code=303)
     upload = db.get(Upload, photo.upload_id)
@@ -611,6 +617,7 @@ def reassign_photo(photo_id: int, target: str = Form(""), db: Session = Depends(
     for face in faces:
         face.dog_id = new_dog.id if new_dog else None
         face.group_key = None if new_dog else face.id
+        face.confirmed = bool(new_dog)
     if new_dog:
         link_photo(upload, new_dog.id, db)
     db.commit()
@@ -669,7 +676,15 @@ def unnamed_page(request: Request, db: Session = Depends(get_db)):
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     no_dog = db.scalars(select(Upload).where(Upload.status == "no_dog").order_by(Upload.id.desc())).all()
     dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
-    return templates.TemplateResponse(request, "unnamed.html", {"groups": unnamed_groups(db), "no_dog": no_dog, "pending": pending, "dogs": dogs, "sections": section_names(db)})
+    learning = db.execute(select(
+        func.count(Face.id).filter(Face.dog_id.is_not(None)).label("examples"),
+        func.count(Face.dog_id.distinct()).label("dogs"),
+        func.count(Face.id).filter(Face.predicted_dog_id.is_not(None)).label("guessed"),
+        func.count(Face.id).filter(Face.predicted_dog_id.is_not(None), Face.dog_id.is_distinct_from(Face.predicted_dog_id), Face.group_key.is_distinct_from(-1)).label("corrected"),
+        func.count(Face.id).filter(Face.predicted_dog_id.is_(None), Face.upload_id.is_not(None), Face.confirmed.is_(True)).label("named"),
+    )).one()
+    settings = {row.name: row for row in db.scalars(select(RecognizerSetting))}
+    return templates.TemplateResponse(request, "unnamed.html", {"groups": unnamed_groups(db), "no_dog": no_dog, "pending": pending, "dogs": dogs, "sections": section_names(db), "learning": learning, "settings": settings})
 
 
 @app.post("/unnamed/{group_key}/name", dependencies=[Depends(require_staff)])
@@ -685,6 +700,7 @@ def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""),
     for face in faces:
         face.dog_id = dog.id
         face.group_key = None
+        face.confirmed = True
         link_photo(face.upload, dog.id, db)
     db.commit()
     start_recognizer()
