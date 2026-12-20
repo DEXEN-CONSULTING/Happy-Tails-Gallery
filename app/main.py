@@ -77,6 +77,11 @@ def photo_age(moment: datetime):
 templates.env.filters["age"] = photo_age
 
 
+@app.on_event("startup")
+def wake_recognizer():
+    start_recognizer()
+
+
 @app.middleware("http")
 async def cache_static(request: Request, call_next):
     response = await call_next(request)
