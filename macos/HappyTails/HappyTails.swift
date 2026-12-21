@@ -13,7 +13,11 @@ struct HappyTailsApp: App {
         MenuBarExtra {
             MenuView().environmentObject(sync)
         } label: {
-            Image(systemName: sync.busy ? "arrow.triangle.2.circlepath" : "pawprint.fill")
+            if sync.busy {
+                Image(systemName: "arrow.triangle.2.circlepath")
+            } else {
+                Image(nsImage: Sync.menuIcon)
+            }
         }
         Window("Connect Happy Tails", id: "connect") {
             ConnectView().environmentObject(sync)
@@ -70,7 +74,7 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Connect this Mac").font(.title2).bold()
+            Text("Connect this Mac").font(.title2).bold().foregroundStyle(Sync.forest)
             Text("In Happy Tails, open the menu, choose Mac sync and add this Mac. Then click Connect this Mac on that page, or paste the link here.")
                 .fixedSize(horizontal: false, vertical: true)
             TextField("happytails://connect?…", text: $link)
@@ -85,17 +89,27 @@ struct ConnectView: View {
                     sync.connect(link: link)
                     if sync.connectError.isEmpty { dismiss() }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .frame(width: 440)
+        .tint(Sync.forest)
+        .background(Sync.cream)
     }
 }
 
 @MainActor
 final class Sync: ObservableObject {
     static let shared = Sync()
+    static let forest = Color(red: 0x2F / 255, green: 0x4A / 255, blue: 0x3C / 255)
+    static let cream = Color(red: 0xF7 / 255, green: 0xF3 / 255, blue: 0xEC / 255)
+    static let menuIcon: NSImage = {
+        let image = NSImage(named: "menubarTemplate") ?? NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "Happy Tails") ?? NSImage()
+        image.isTemplate = true
+        return image
+    }()
 
     @Published var status = "Not connected"
     @Published var busy = false
