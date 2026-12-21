@@ -175,17 +175,17 @@ def sign_in_page(request_id: str, client_name: str, error: str = "", status_code
     message = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ""
     return HTMLResponse(f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect to Happy Tails</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600&family=Nunito+Sans:wght@400;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #FFF8EF; color: #1D2B36; font: 18px/1.5 "Nunito Sans", system-ui, sans-serif; }}
+body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: #F7F3EC; color: #2B2D29; font: 17px/1.5 Poppins, system-ui, sans-serif; }}
 main {{ width: min(420px, calc(100% - 40px)); }}
-h1 {{ font: 600 2rem/1.2 Fredoka, system-ui, sans-serif; margin: 0 0 12px; }}
-h1 span {{ color: #1D5470; }}
+h1 {{ font: 600 2rem/1.2 Poppins, system-ui, sans-serif; margin: 0 0 12px; }}
+h1 span {{ color: #2F4A3C; }}
 p {{ color: #5B6770; margin: 0 0 20px; }}
 label {{ display: block; font-weight: 700; margin-bottom: 8px; }}
 input {{ box-sizing: border-box; width: 100%; min-height: 52px; padding: 0 16px; border: 2px solid #7D8B95; border-radius: 14px; font: inherit; background: #fff; }}
-input:focus {{ outline: 3px solid #F4B740; border-color: #1D5470; }}
-button {{ margin-top: 16px; width: 100%; min-height: 52px; border: 0; border-radius: 999px; background: #1D5470; color: #fff; font: 700 1rem "Nunito Sans", system-ui, sans-serif; cursor: pointer; }}
+input:focus {{ outline: 3px solid #C4A06A; border-color: #2F4A3C; }}
+button {{ margin-top: 16px; width: 100%; min-height: 52px; border: 0; border-radius: 10px; background: #2F4A3C; color: #fff; font: 600 1rem Poppins, system-ui, sans-serif; cursor: pointer; }}
 .error {{ color: #B3261E; font-weight: 700; }}
 </style></head>
 <body><main>
@@ -491,7 +491,7 @@ async def view_photos(refs: list[str] | None = None, dog_id: int | None = None, 
             raise ValueError("None of those photos exist")
         pictures = list(downloads.map(lambda pair: small_picture(pair[1]["thumb_key"]), rows))
         columns = min(SHEET_COLUMNS, len(rows))
-        sheet = Picture.new("RGB", (columns * TILE, -(-len(rows) // columns) * (TILE + LABEL_HEIGHT)), "#FFF8EF")
+        sheet = Picture.new("RGB", (columns * TILE, -(-len(rows) // columns) * (TILE + LABEL_HEIGHT)), "#F7F3EC")
         draw = ImageDraw.Draw(sheet)
         font = ImageFont.load_default(size=20)
         for index, ((ref, row), data) in enumerate(zip(rows, pictures)):
