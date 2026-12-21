@@ -194,7 +194,7 @@ final class Sync: ObservableObject {
         guard connected, !busy else { return }
         busy = true
         defer { busy = false; refreshStatus() }
-        await uploadStaged(askToErase: [])
+        await uploadStaged(askToErase: [:])
         status = "Checking for new photos…"
         guard let text = try? await call("sync/manifest"), text.hasSuffix("\n") else {
             status = "Can't reach Happy Tails right now"
