@@ -69,6 +69,7 @@
         <hr>
         {% if request.session.person and request.session.person != "Owner" %}<a href="/me"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>My profile</a>{% endif %}
         <a href="/crew"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Crew in photos</a>
+        {% if request.session.admin %}<a href="/sync"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Mac sync</a>{% endif %}
         {% if request.session.admin %}<a href="/people"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>People</a>{% endif %}
         <form method="post" action="/logout"><button type="submit"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg>{% if request.session.person %}Sign out {{ request.session.person }}{% else %}Sign out{% endif %}</button></form>
         {% endif %}

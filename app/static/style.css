@@ -810,3 +810,16 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 
 .pager { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
 .pager .button:only-child { margin-left: auto; }
+
+.sync-new { border: 2px solid var(--sun); }
+.sync-new .button { margin: 6px 0 10px; }
+.sync-link { width: 100%; font-size: 0.85rem; }
+.sync-modes { border: 0; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sync-modes legend { font-weight: 700; margin-bottom: 8px; }
+.sync-modes label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
+.sync-modes span { display: grid; gap: 2px; }
+.sync-modes small { color: var(--muted); }
+.sync-devices { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.sync-devices li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.sync-devices li > div { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
+.sync-devices form { margin: 0; }

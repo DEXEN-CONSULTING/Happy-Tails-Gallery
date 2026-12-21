@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, Face, Person, PersonPhoto, PersonRef, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, Face, Person, PersonPhoto, PersonRef, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -43,6 +43,7 @@ CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
+SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
 ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
@@ -1375,6 +1376,112 @@ def collect_photo(request: Request, ref: str = Form(...), album_id: str = Form("
     add_to_album(album, upload_id, None if upload_id else image.id, person)
     db.commit()
     return JSONResponse({"id": album.id, "name": album.name, "added": len(album.items) > count})
+
+
+def sync_device(request: Request, db: Session):
+    token = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    device = db.scalar(select(SyncDevice).where(SyncDevice.token_hash == hashlib.sha256(token.encode()).hexdigest())) if token else None
+    if not device:
+        raise HTTPException(status_code=401)
+    return device
+
+
+@app.get("/sync", dependencies=[Depends(require_admin)])
+def sync_page(request: Request, db: Session = Depends(get_db)):
+    devices = db.scalars(select(SyncDevice).order_by(SyncDevice.created_at)).all()
+    return templates.TemplateResponse(request, "sync.html", {"devices": devices, "modes": SYNC_MODES, "base": PUBLIC_URL or str(request.base_url).rstrip("/"), "new": None})
+
+
+@app.post("/sync", dependencies=[Depends(require_admin)])
+def sync_add(request: Request, name: str = Form(...), mode: str = Form("keep"), db: Session = Depends(get_db)):
+    token = secrets.token_urlsafe(24)
+    device = SyncDevice(name=name.strip()[:80] or "Mac", token_hash=hashlib.sha256(token.encode()).hexdigest(), mode=mode if mode in SYNC_MODES else "keep")
+    db.add(device)
+    db.commit()
+    devices = db.scalars(select(SyncDevice).order_by(SyncDevice.created_at)).all()
+    return templates.TemplateResponse(request, "sync.html", {"devices": devices, "modes": SYNC_MODES, "base": PUBLIC_URL or str(request.base_url).rstrip("/"), "new": {"device": device, "token": token}})
+
+
+@app.post("/sync/{device_id}/mode", dependencies=[Depends(require_admin)])
+def sync_mode(device_id: int, mode: str = Form(...), db: Session = Depends(get_db)):
+    device = db.get(SyncDevice, device_id)
+    if device and mode in SYNC_MODES:
+        device.mode = mode
+        db.commit()
+    return RedirectResponse("/sync", status_code=303)
+
+
+@app.post("/sync/{device_id}/remove", dependencies=[Depends(require_admin)])
+def sync_remove(device_id: int, db: Session = Depends(get_db)):
+    device = db.get(SyncDevice, device_id)
+    if device:
+        db.delete(device)
+        db.commit()
+    return RedirectResponse("/sync", status_code=303)
+
+
+@app.get("/sync/manifest")
+def sync_manifest(request: Request, db: Session = Depends(get_db)):
+    device = sync_device(request, db)
+    device.last_seen_at = datetime.now(UTC)
+    db.commit()
+    dogs = db.scalars(select(Dog)).all()
+    counts = {}
+    for dog in dogs:
+        counts[dog.name.strip().lower()] = counts.get(dog.name.strip().lower(), 0) + 1
+    folders = {dog.id: (re.sub(r"[/:\\\x00-\x1f]+", " ", dog.name).strip(" .") or f"Dog {dog.id}") + (f" ({dog.id})" if counts[dog.name.strip().lower()] > 1 else "") for dog in dogs}
+    lines = [f"mode\t{device.mode}"]
+    for photo in db.scalars(select(Photo).where(Photo.archived_at.is_(None))):
+        lines.append(f"{folders[photo.dog_id]}/{photo.when.astimezone(LOCAL_TZ):%Y-%m-%d %H.%M.%S} {photo.id}{(re.sub(r'[^.a-z0-9]', '', Path(photo.filename).suffix.lower()) or '.jpg')}\tphoto/{photo.id}")
+    for upload in db.scalars(select(Upload).where(Upload.status != "kept", Upload.archived_at.is_(None), ~select(Photo.id).where(Photo.upload_id == Upload.id).exists())):
+        lines.append(f"Not sorted yet/{upload.when.astimezone(LOCAL_TZ):%Y-%m-%d %H.%M.%S} {upload.id}{(re.sub(r'[^.a-z0-9]', '', Path(upload.filename).suffix.lower()) or '.jpg')}\tupload/{upload.id}")
+    for upload in db.scalars(select(Upload).where(Upload.status == "kept", Upload.archived_at.is_(None))):
+        lines.append(f"Other photos/{upload.when.astimezone(LOCAL_TZ):%Y-%m-%d %H.%M.%S} {upload.id}{(re.sub(r'[^.a-z0-9]', '', Path(upload.filename).suffix.lower()) or '.jpg')}\tupload/{upload.id}")
+    lines.append(f"end\t{len(lines) - 1}")
+    return Response("\n".join(lines) + "\n", media_type="text/plain")
+
+
+@app.get("/sync/file/{kind}/{item_id}")
+def sync_file(request: Request, kind: str, item_id: int, db: Session = Depends(get_db)):
+    sync_device(request, db)
+    item = db.get(Photo if kind == "photo" else Upload, item_id) if kind in ("photo", "upload") else None
+    if not item or item.archived_at:
+        raise HTTPException(status_code=404)
+    return Response(storage.url(item.original_key), media_type="text/plain")
+
+
+@app.post("/sync/mode")
+def sync_device_mode(request: Request, mode: str = Form(...), db: Session = Depends(get_db)):
+    device = sync_device(request, db)
+    if mode in SYNC_MODES:
+        device.mode = mode
+        db.commit()
+    return {"mode": device.mode}
+
+
+@app.post("/sync/upload")
+def sync_upload(request: Request, file: UploadFile, db: Session = Depends(get_db)):
+    sync_device(request, db)
+    upload, added = store_upload(file, "pending", db)
+    return {"sha256": upload.sha256, "added": added}
+
+
+@app.post("/sync/check")
+def sync_check(request: Request, hashes: str = Form(""), db: Session = Depends(get_db)):
+    sync_device(request, db)
+    wanted = {value.strip().lower() for value in hashes.split() if re.fullmatch(r"[0-9a-fA-F]{64}", value.strip())}
+    found = set(db.scalars(select(Upload.sha256).where(Upload.sha256.in_(wanted or {""}), Upload.size_bytes > 0))) if wanted else set()
+    if db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending")):
+        start_recognizer()
+    return Response("\n".join(sorted(found)) + "\n", media_type="text/plain")
+
+
+@app.post("/sync/report")
+def sync_report(request: Request, have: int = Form(0), failed: int = Form(0), db: Session = Depends(get_db)):
+    device = sync_device(request, db)
+    device.photos, device.failed, device.last_seen_at = have, failed, datetime.now(UTC)
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/albums", dependencies=[Depends(require_viewer)])

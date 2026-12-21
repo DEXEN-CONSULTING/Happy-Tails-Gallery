@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Mac sync · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Mac sync</h1>
+<p class="muted">The Happy Tails app for Mac keeps every photo on the Mac, sorted in a folder for each dog, and uploads the photos from the camera card when you put it in.</p>
+
+{% if new %}
+<section class="card sync-new">
+  <h2>Connect {{ new.device.name }}</h2>
+  <p>On that Mac, open this page and click the button. The Happy Tails app opens and connects by itself.</p>
+  <a class="button primary" href="happytails://connect?server={{ base|urlencode }}&amp;token={{ new.token }}">Connect this Mac</a>
+  <p class="muted small-text">Or copy this link and paste it in the app's Connect window. It only shows once, so connect the Mac now.</p>
+  <label class="sr-only" for="sync-link">Connection link</label>
+  <input id="sync-link" class="sync-link" readonly value="happytails://connect?server={{ base|urlencode }}&token={{ new.token }}">
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>1. Get the app</h2>
+  <p>Download it on the Mac, open the zip and drag Happy Tails into Applications.</p>
+  <a class="button" href="https://github.com/DEXEN-CONSULTING/Happy-Tails-Gallery/releases/latest/download/HappyTails.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download for Mac</a>
+  <p class="muted small-text">The first time, the Mac may say it can't check the app. Open System Settings, then Privacy &amp; Security, and click Open Anyway next to Happy Tails. It only asks once.</p>
+</section>
+
+<section class="card">
+  <h2>2. Add a Mac</h2>
+  <form method="post" action="/sync" class="stack">
+    <label>Name<input name="name" value="Lisa's Mac" maxlength="80" required></label>
+    <fieldset class="sync-modes">
+      <legend>When a photo is archived here</legend>
+      <label><input type="radio" name="mode" value="keep" checked> <span><strong>Keep everything</strong><small>The Mac only downloads. Photos stay on the Mac even after they're archived here.</small></span></label>
+      <label><input type="radio" name="mode" value="mirror"> <span><strong>Match the app</strong><small>The Mac also removes photos that are archived here, so the disk doesn't fill up.</small></span></label>
+    </fieldset>
+    <button class="primary" type="submit">Add this Mac</button>
+  </form>
+</section>
+
+{% if devices %}
+<section class="card">
+  <h2>Connected Macs</h2>
+  <ul class="sync-devices">
+    {% for device in devices %}
+    <li>
+      <div>
+        <strong>{{ device.name }}</strong>
+        <small class="muted">{% if device.last_seen_at %}Last checked {{ device.last_seen_at|age }} · {{ device.photos }} photo{{ "" if device.photos == 1 else "s" }} on the Mac{% if device.failed %} · {{ device.failed }} could not download{% endif %}{% else %}Not connected yet{% endif %}</small>
+      </div>
+      <form method="post" action="/sync/{{ device.id }}/mode">
+        <label class="sr-only" for="mode-{{ device.id }}">Mode for {{ device.name }}</label>
+        <select id="mode-{{ device.id }}" name="mode" data-autosubmit>
+          {% for key, label in modes.items() %}<option value="{{ key }}"{% if device.mode == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </form>
+      <form method="post" action="/sync/{{ device.id }}/remove" data-confirm="Disconnect {{ device.name }}? The photos already on it stay there.">
+        <button class="quiet danger-text" type="submit">Disconnect</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

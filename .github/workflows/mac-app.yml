@@ -1,0 +1,29 @@
+name: Mac app
+
+on:
+  push:
+    branches: [master]
+    paths: ["macos/**", ".github/workflows/mac-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: BUILD_NUMBER=${{ github.run_number }} macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HappyTails
+          path: macos/build/HappyTails.zip
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mac-${{ github.run_number }}
+          name: Happy Tails for Mac ${{ github.run_number }}
+          files: macos/build/HappyTails.zip
+          make_latest: true

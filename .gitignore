@@ -7,3 +7,4 @@ venv/
 .DS_Store
 .venv-fotos/
 happy-tails-scan/
+macos/build/
