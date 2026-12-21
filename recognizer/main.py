@@ -481,6 +481,9 @@ def run():
         more = find_people(engine) or more
         more = tidy(engine) or more
         with engine.begin() as connection:
+            calibrate(connection)
+            settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
+            match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
             refs = refs_from(connection)
             for face in connection.execute(text("select id, upload_id, vector, not_dogs, group_key from faces where dog_id is null and predicted_dog_id is null and upload_id is not null and (group_key > 0 or (group_key is null and cardinality(candidates) > 0))")).all():
                 dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
@@ -490,7 +493,6 @@ def run():
                     print(f"rematched face={face.id} dog={dog_id} score={score:.2f}", flush=True)
                 else:
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
-            calibrate(connection)
             regroup(connection)
             global diagnosed
             if not diagnosed:
