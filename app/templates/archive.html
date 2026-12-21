@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Archived photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Archived photos</h1>
+<p class="muted">The app puts away photos that are out of focus and extra copies of nearly the same shot, keeping the sharpest one. They're hidden from the dogs' galleries but nothing is deleted. Restore any that you want back.</p>
+<nav class="tabs" aria-label="Which archived photos">
+  <a href="/archive"{% if not reason %} aria-current="page"{% endif %}>All · {{ total }}</a>
+  {% for key, label in reasons.items() %}{% if counts.get(key) %}<a href="/archive?reason={{ key }}"{% if reason == key %} aria-current="page"{% endif %}>{{ label }} · {{ counts[key] }}</a>{% endif %}{% endfor %}
+</nav>
+<section class="card">
+  {% if uploads %}
+  <ul class="archive-list">
+    {% for upload in uploads %}
+    <li>
+      <a href="{{ photo_url(upload.web_key) }}" target="_blank" rel="noopener"><img src="{{ small_url(upload.thumb_key) }}" alt="" loading="lazy"></a>
+      <div class="archive-info">
+        <strong>{{ reasons.get(upload.archive_reason, "Archived") }}</strong>
+        {% if upload.archive_reason == "duplicate" and kept.get(upload.keep_id) %}
+        <span class="archive-kept"><img src="{{ small_url(kept[upload.keep_id].thumb_key) }}" alt="" loading="lazy">Kept this sharper one</span>
+        {% endif %}
+        <small class="muted">{{ upload.when|age }}</small>
+        <form method="post" action="/archive/{{ upload.id }}/restore"><input type="hidden" name="next" value="{{ request.url.path }}{% if reason %}?reason={{ reason }}{% endif %}"><button class="button" type="submit">Restore</button></form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">Nothing archived{% if reason %} here{% endif %}. Older photos are checked in the background, a few hundred at a time.</p>{% endif %}
+</section>
+{% endblock %}

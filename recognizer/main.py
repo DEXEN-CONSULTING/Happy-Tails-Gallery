@@ -2,6 +2,7 @@ import io
 import os
 import threading
 import time
+from datetime import timedelta
 
 import boto3
 import cv2
@@ -29,6 +30,11 @@ FACE_MATCH = float(os.getenv("FACE_MATCH", "0.42"))
 PEOPLE_MODES = ("none", "gray", "blur", "tight")
 PEOPLE_MODE = os.getenv("PEOPLE_MODE", "none")
 FACE_SCORE = float(os.getenv("FACE_SCORE", "0.8"))
+BLUR_MAX = float(os.getenv("BLUR_MAX", "20"))
+DUPLICATE_MATCH = float(os.getenv("DUPLICATE_MATCH", "0.96"))
+DUPLICATE_MINUTES = float(os.getenv("DUPLICATE_MINUTES", "3"))
+TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
+TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 DOG_CLASS = 16
 PERSON_CLASS = 0
 NEUTRAL = (124, 116, 104)
@@ -167,6 +173,65 @@ def faces_in(image):
     return vectors
 
 
+def sharpness_of(image, boxes):
+    gray = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+    height, width = gray.shape
+    regions = [gray[int(top * height):int(bottom * height), int(left * width):int(right * width)] for left, top, right, bottom in boxes if (right - left) * (bottom - top) > 0.01] or [gray]
+    scores = []
+    for region in regions:
+        scale = min(1.0, 512 / max(region.shape))
+        resized = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
+        scores.append(float(cv2.Laplacian(resized, cv2.CV_64F).var()))
+    return max(scores)
+
+
+def tidy(engine):
+    with engine.begin() as connection:
+        rows = connection.execute(text("select u.id, u.web_key, coalesce(array_agg(f.box) filter (where cardinality(f.box) = 4), '{}') as boxes from uploads u left join faces f on f.upload_id = u.id where u.sharpness is null and u.status <> 'pending' group by u.id order by u.id desc limit :limit"), {"limit": TIDY_BATCH}).all()
+    for row in rows:
+        try:
+            image = load(row.web_key)
+            sharpness = sharpness_of(image, row.boxes)
+            with torch.no_grad():
+                look = model(**processor(images=[image], return_tensors="pt")).last_hidden_state[0, 0].numpy()
+            look = (look / np.linalg.norm(look)).astype(np.float32).tobytes()
+        except Exception as error:
+            print(f"tidy failed upload={row.id} {error}", flush=True)
+            sharpness, look = -1.0, None
+        with engine.begin() as connection:
+            connection.execute(text("update uploads set sharpness = :sharpness, look = :look where id = :id"), {"sharpness": sharpness, "look": look, "id": row.id})
+    with engine.begin() as connection:
+        batch = connection.execute(text("select id, sharpness, look, coalesce(camera_taken_at, created_at) as moment from uploads where sharpness >= 0 and tidied_at is null and archived_at is null and archive_reason = '' order by id limit :limit"), {"limit": TIDY_BATCH}).all()
+        if not batch:
+            return bool(rows)
+        protected = set(connection.execute(text("select upload_id from album_items where upload_id is not null union select p.upload_id from dog_photos p join dogs d on d.cover_photo_id = p.id where p.upload_id is not null union select id from uploads where archive_reason <> ''")).scalars())
+        blurry = [row.id for row in batch if row.sharpness < BLUR_MAX and row.id not in protected]
+        duplicates = {}
+        for row in batch:
+            if row.look is None or row.id in blurry or row.id in duplicates:
+                continue
+            near = connection.execute(text("select id, sharpness, look from uploads where id <> :id and look is not null and archived_at is null and sharpness >= :blur and coalesce(camera_taken_at, created_at) between :start and :end"), {"id": row.id, "blur": BLUR_MAX, "start": row.moment - timedelta(minutes=DUPLICATE_MINUTES), "end": row.moment + timedelta(minutes=DUPLICATE_MINUTES)}).all()
+            vector = np.frombuffer(row.look, dtype=np.float32)
+            group = [other for other in near if float(np.frombuffer(other.look, dtype=np.float32) @ vector) >= DUPLICATE_MATCH and other.id not in duplicates]
+            if not group:
+                continue
+            best = max([row, *group], key=lambda item: item.sharpness)
+            for item in [row, *group]:
+                if item.id != best.id and item.id not in protected:
+                    duplicates[item.id] = best.id
+        sharp = sorted(row.sharpness for row in batch)
+        print(f"tidy checked={len(batch)} blurry={len(blurry)} duplicates={len(duplicates)} sharpness_p10={sharp[len(sharp) // 10]:.0f} p50={sharp[len(sharp) // 2]:.0f} p90={sharp[len(sharp) * 9 // 10]:.0f} archive={'on' if TIDY_ARCHIVE else 'off'}", flush=True)
+        if not TIDY_ARCHIVE:
+            return bool(rows)
+        for upload_id in blurry:
+            connection.execute(text("update uploads set archived_at = now(), archive_reason = 'blurry' where id = :id"), {"id": upload_id})
+        for upload_id, keep_id in duplicates.items():
+            connection.execute(text("update uploads set archived_at = now(), archive_reason = 'duplicate', keep_id = :keep where id = :id"), {"id": upload_id, "keep": keep_id})
+        connection.execute(text("update dog_photos set archived_at = now() where archived_at is null and upload_id in (select id from uploads where archived_at is not null)"))
+        connection.execute(text("update uploads set tidied_at = now() where id = any(:ids)"), {"ids": [row.id for row in batch]})
+    return bool(rows) or len(batch) == TIDY_BATCH
+
+
 def find_people(engine):
     if face_finder is None:
         return False
@@ -270,7 +335,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'people_scanned_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'tidied_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
@@ -321,6 +386,7 @@ def run():
                 connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('people_mode', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": PEOPLE_MODES.index(PEOPLE_MODE)})
         more = clean_people(engine)
         more = find_people(engine) or more
+        more = tidy(engine) or more
         with engine.begin() as connection:
             refs = refs_from(connection)
             for face in connection.execute(text("select id, upload_id, vector, not_dogs, group_key from faces where dog_id is null and predicted_dog_id is null and upload_id is not null and (group_key > 0 or (group_key is null and cardinality(candidates) > 0))")).all():

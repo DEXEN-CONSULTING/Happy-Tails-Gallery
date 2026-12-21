@@ -75,7 +75,7 @@ class Dog(Base):
     present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
+    photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", primaryjoin="and_(Dog.id == Photo.dog_id, Photo.archived_at.is_(None))", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
     visits: Mapped[list["Visit"]] = relationship(cascade="all, delete-orphan", order_by=lambda: Visit.id.desc())
 
     @property
@@ -101,6 +101,7 @@ class Photo(Base):
     upload_id: Mapped[int | None] = mapped_column(ForeignKey("uploads.id", ondelete="SET NULL"), index=True)
     indexed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     people: Mapped[int | None] = mapped_column(SmallInteger)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     dog: Mapped[Dog] = relationship(back_populates="photos")
@@ -128,6 +129,10 @@ class Upload(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending", index=True)
     people: Mapped[int | None] = mapped_column(SmallInteger)
     people_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sharpness: Mapped[float | None] = mapped_column(Float)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    archive_reason: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    keep_id: Mapped[int | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")

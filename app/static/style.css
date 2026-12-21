@@ -771,3 +771,11 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .send-photos .button { justify-self: start; }
 .send-photos .actions { margin: 0; }
 .album-download { text-align: center; margin: 0 0 18px; }
+.archive-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.archive-list li { display: grid; gap: 8px; min-width: 0; }
+.archive-list > li > a img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: var(--line); }
+.archive-info { display: grid; gap: 4px; min-width: 0; }
+.archive-info form { margin: 4px 0 0; }
+.archive-info .button { min-height: 44px; padding: 0 14px; width: 100%; }
+.archive-kept { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+.archive-kept img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; }

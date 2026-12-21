@@ -29,6 +29,7 @@
     </form>
     {% with skip_label="Not a dog photo", skip_action="", skip_js=True, skip_question="Take this photo off " ~ dog.name ~ " and keep it in Other photos?" %}{% include "_skip.html" %}{% endwith %}
     {% endif %}
+    <form method="post" data-archive-form><button class="quiet" type="submit">Archive</button></form>
     {% if request.session.admin %}<form method="post" data-delete-form data-confirm="Delete this photo?"><button class="quiet danger-text" type="submit">Delete</button></form>{% endif %}
     {% endif %}
     <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>

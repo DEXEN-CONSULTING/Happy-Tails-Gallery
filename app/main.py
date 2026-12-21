@@ -42,6 +42,7 @@ SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
+ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
@@ -65,6 +66,10 @@ with engine.begin() as connection:
         connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS people SMALLINT"))
     connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE albums ADD COLUMN IF NOT EXISTS reveal_until DATE"))
+    connection.execute(text("ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE"))
+    for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE"):
+        connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on_at TIMESTAMP WITH TIME ZONE"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
@@ -261,7 +266,7 @@ def set_aside(upload: Upload, keep: bool, db: Session):
 
 
 def unnamed_groups(db: Session):
-    faces = db.scalars(select(Face).where(Face.dog_id.is_(None), Face.group_key > 0, Face.upload_id.is_not(None)).order_by(Face.group_key, Face.id)).all()
+    faces = db.scalars(select(Face).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key > 0, Upload.archived_at.is_(None)).order_by(Face.group_key, Face.id)).all()
     groups = {}
     for face in faces:
         groups.setdefault(face.group_key, {})[face.upload_id] = face.upload
@@ -655,17 +660,57 @@ def index(request: Request, group: str = "", show: str = "", error: str = "", db
     else:
         sections = [("", dogs)] if dogs else []
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
-    unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog"))
-    asking = db.scalar(select(func.count(Face.id)).where(Face.dog_id.is_(None), Face.group_key.is_(None), Face.upload_id.is_not(None), func.cardinality(Face.candidates) == 2))
+    unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog", Upload.archived_at.is_(None)))
+    asking = db.scalar(select(func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2))
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
-    others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept"))
+    others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept", Upload.archived_at.is_(None)))
     here = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(True)))
     return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "mixed": mixed_pairs(db)[:1] if request.session.get("admin") or request.session.get("staff") else [], "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
 
 
+def archive_upload(upload: Upload, reason: str, db: Session):
+    now = datetime.now(UTC)
+    upload.archived_at, upload.archive_reason = now, reason
+    db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=now))
+
+
+@app.get("/archive", dependencies=[Depends(require_staff)])
+def archive_page(request: Request, reason: str = "", db: Session = Depends(get_db)):
+    query = select(Upload).where(Upload.archived_at.is_not(None))
+    counts = dict(db.execute(select(Upload.archive_reason, func.count(Upload.id)).where(Upload.archived_at.is_not(None)).group_by(Upload.archive_reason)).all())
+    uploads = db.scalars((query.where(Upload.archive_reason == reason) if reason in ARCHIVE_REASONS else query).order_by(Upload.archived_at.desc(), Upload.id.desc()).limit(300)).all()
+    kept = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_({upload.keep_id for upload in uploads if upload.keep_id} or {-1})))}
+    return templates.TemplateResponse(request, "archive.html", {"uploads": uploads, "kept": kept, "counts": counts, "reason": reason if reason in ARCHIVE_REASONS else "", "reasons": ARCHIVE_REASONS, "total": sum(counts.values())})
+
+
+@app.post("/archive/{upload_id}/restore", dependencies=[Depends(require_staff)])
+def restore_upload(upload_id: int, next: str = Form("/archive"), db: Session = Depends(get_db)):
+    upload = db.get(Upload, upload_id)
+    if upload and upload.archived_at:
+        upload.archived_at, upload.archive_reason = None, "restored"
+        db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=None))
+        db.commit()
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/archive", status_code=303)
+
+
+@app.post("/photos/{photo_id}/archive", dependencies=[Depends(require_staff)])
+def archive_by_hand(photo_id: int, db: Session = Depends(get_db)):
+    photo = get_photo(photo_id, db)
+    upload = db.get(Upload, photo.upload_id) if photo.upload_id else None
+    if not upload:
+        upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
+        db.add(upload)
+        db.flush()
+        photo.upload_id = upload.id
+        db.flush()
+    archive_upload(upload, "by_hand", db)
+    db.commit()
+    return RedirectResponse(f"/dogs/{photo.dog_id}", status_code=303)
+
+
 @app.get("/other-photos", dependencies=[Depends(require_viewer)])
 def other_photos(request: Request, db: Session = Depends(get_db)):
-    uploads = db.scalars(select(Upload).where(Upload.status == "kept").order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
+    uploads = db.scalars(select(Upload).where(Upload.status == "kept", Upload.archived_at.is_(None)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
     return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True})
 
 
@@ -1120,7 +1165,7 @@ def inbox_process(next: str = Form("/unnamed")):
 @app.get("/unnamed", dependencies=[Depends(require_staff)])
 def unnamed_page(request: Request, db: Session = Depends(get_db)):
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
-    no_dog = db.scalars(select(Upload).where(Upload.status == "no_dog").order_by(Upload.id.desc())).all()
+    no_dog = db.scalars(select(Upload).where(Upload.status == "no_dog", Upload.archived_at.is_(None)).order_by(Upload.id.desc())).all()
     dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
     learning = db.execute(select(
         func.count(Face.id).filter(Face.dog_id.is_not(None)).label("examples"),
@@ -1457,7 +1502,7 @@ def card_dog(dog: Dog):
 
 @app.get("/sort", dependencies=[Depends(require_staff)])
 def sort_page(request: Request, db: Session = Depends(get_db)):
-    faces = db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.dog_id.is_(None), Face.group_key.is_(None), Face.upload_id.is_not(None), func.cardinality(Face.candidates) == 2).order_by(Face.id).limit(80)).all()
+    faces = db.scalars(select(Face).options(selectinload(Face.upload)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2).order_by(Face.id).limit(80)).all()
     dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_({dog_id for face in faces for dog_id in face.candidates})))}
     cards = [(face, card_dog(dogs[face.candidates[0]]), card_dog(dogs[face.candidates[1]])) for face in faces if all(dog_id in dogs for dog_id in face.candidates)]
     return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
