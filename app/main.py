@@ -42,6 +42,7 @@ SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
+LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
 ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
@@ -1558,3 +1559,26 @@ def sort_review(face_id: int, action: str = Form(...), db: Session = Depends(get
         db.commit()
     return RedirectResponse("/cleanup#review", status_code=303)
 
+
+
+@app.on_event("startup")
+def recheck_loose_matches():
+    with SessionLocal() as db:
+        if setting("recheck_loose_dec20", db):
+            return
+        faces = db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.id.in_(LOOSE_MATCHES), Face.confirmed.is_(False), Face.review.is_(False), Face.dog_id.is_not(None), Face.dog_id == Face.predicted_dog_id, Face.upload_id.is_not(None))).all()
+        for face in faces:
+            old = face.dog_id
+            ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
+            face.dog_id, face.predicted_dog_id, face.group_key = None, None, None
+            face.candidates = [dog_id for dog_id, _ in ranked[:2]] if len(ranked) >= 2 else []
+            if not face.candidates:
+                face.group_key = face.id
+            db.flush()
+            if not db.scalar(select(Face.id).where(Face.upload_id == face.upload_id, Face.dog_id == old)):
+                for photo in db.scalars(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == old)).all():
+                    db.execute(update(Dog).where(Dog.cover_photo_id == photo.id).values(cover_photo_id=None))
+                    db.delete(photo)
+        db.add(AppSetting(name="recheck_loose_dec20", value=datetime.now(UTC).isoformat()))
+        db.commit()
+        print(f"sent back to the swipe faces={len(faces)} of {len(LOOSE_MATCHES)}", flush=True)
