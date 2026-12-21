@@ -779,3 +779,29 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .archive-info .button { min-height: 44px; padding: 0 14px; width: 100%; }
 .archive-kept { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
 .archive-kept img { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; }
+
+.review { display: grid; gap: 14px; min-width: 0; }
+.review h1 { margin: 0; }
+.review p { margin: 0; }
+.review-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.review-photo { display: grid; place-items: center; background: var(--cream); border-radius: var(--radius); padding: 8px; min-width: 0; }
+.review-frame { position: relative; width: min(100%, calc(min(58vh, 620px) * var(--r))); aspect-ratio: var(--r); border-radius: var(--radius-sm); overflow: hidden; }
+.review-frame img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.review .unnamed-photos { margin: 0; }
+.review-label { font-size: 1rem; margin: 4px 0 0; }
+.review-best { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.review-best form { margin: 0; }
+.review-dog { width: 100%; min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); text-align: left; }
+.review-dog:hover { border-color: var(--lake); background: var(--lake-tint); }
+.review-dog:active { transform: scale(0.98); }
+.review-dog img, .review-dog-blank { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; flex: none; }
+.review-dog-blank { display: grid; place-items: center; background: var(--cream); color: var(--muted); }
+.review-dog-blank svg { width: 24px; height: 24px; }
+.review-dog span { display: grid; min-width: 0; }
+.review-dog strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-dog small { color: var(--muted); }
+.review-pick { min-width: 0; }
+.review-pick select { flex: 1; min-width: 0; min-height: 48px; }
+.review-new .stack { padding-top: 10px; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; border-top: 1px solid var(--line); padding-top: 10px; }
+.review-actions form { margin: 0; }

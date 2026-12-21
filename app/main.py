@@ -43,7 +43,7 @@ CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
-ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "by_hand": "Archived by hand"}
+ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
@@ -1179,8 +1179,53 @@ def unnamed_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "unnamed.html", {"groups": unnamed_groups(db), "no_dog": no_dog, "pending": pending, "dogs": dogs, "sections": section_names(db), "learning": learning, "settings": settings})
 
 
+@app.get("/unnamed/review", dependencies=[Depends(require_staff)])
+def review_unnamed(request: Request, at: int = 0, db: Session = Depends(get_db)):
+    groups = unnamed_groups(db)
+    no_dog = db.scalars(select(Upload).where(Upload.status == "no_dog", Upload.archived_at.is_(None)).order_by(Upload.id.desc())).all()
+    total = len(groups) + len(no_dog)
+    at = min(max(at, 0), max(total - 1, 0))
+    item = None
+    if at < len(groups):
+        group_key, uploads = groups[at]
+        faces = db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None)).order_by(Face.id)).all()
+        face = max(faces, key=lambda each: (each.box[2] - each.box[0]) * (each.box[3] - each.box[1]) if each.box and len(each.box) == 4 else 0.0)
+        others = db.scalars(select(Dog).join(Face, Face.dog_id == Dog.id).where(Face.upload_id == face.upload_id).distinct()).all()
+        scores = {}
+        for each in faces:
+            for dog_id, score in dog_scores(each, db).items():
+                scores[dog_id] = max(scores.get(dog_id, 0.0), score)
+        best = [dog_id for dog_id in sorted(scores, key=lambda dog_id: -scores[dog_id]) if dog_id not in {dog.id for dog in others}][:3]
+        found = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_(best or [-1])))}
+        item = {"kind": "group", "key": group_key, "upload": face.upload, "box": face.box, "uploads": [upload for upload in uploads.values() if upload.id != face.upload_id], "others": others, "best": [found[dog_id] for dog_id in best if dog_id in found]}
+    elif total:
+        upload = no_dog[at - len(groups)]
+        item = {"kind": "photo", "upload": upload, "box": None, "uploads": [], "others": [], "best": []}
+    return templates.TemplateResponse(request, "review.html", {"item": item, "at": at, "total": total, "groups": len(groups), "dogs": dog_choices(db), "sections": section_names(db), "next": f"/unnamed/review?at={at}"})
+
+
+@app.post("/unnamed/{group_key}/archive", dependencies=[Depends(require_staff)])
+def archive_group(group_key: int, next: str = Form("/unnamed"), db: Session = Depends(get_db)):
+    for face in db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None))).all():
+        if not face.upload or db.scalar(select(Photo.id).where(Photo.upload_id == face.upload_id)):
+            face.group_key = -1
+        elif not face.upload.archived_at:
+            archive_upload(face.upload, "hard", db)
+    db.commit()
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
+
+
+@app.post("/uploads/{upload_id}/archive", dependencies=[Depends(require_staff)])
+def archive_unsorted(upload_id: int, next: str = Form("/unnamed"), db: Session = Depends(get_db)):
+    upload = db.get(Upload, upload_id)
+    if upload and not upload.archived_at:
+        archive_upload(upload, "by_hand", db)
+        db.commit()
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
+
+
 @app.post("/unnamed/{group_key}/name", dependencies=[Depends(require_staff)])
-def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""), section: str = Form(""), db: Session = Depends(get_db)):
+def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""), section: str = Form(""), next: str = Form("/unnamed"), db: Session = Depends(get_db)):
     faces = db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None))).all()
     dog = db.get(Dog, int(dog_id)) if dog_id.isdigit() else None
     if not dog and new_name.strip():
@@ -1188,7 +1233,7 @@ def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""),
         db.add(dog)
         db.flush()
     if not dog or not faces:
-        return RedirectResponse("/unnamed", status_code=303)
+        return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
     for face in faces:
         face.dog_id = dog.id
         face.group_key = None
@@ -1196,11 +1241,11 @@ def name_group(group_key: int, dog_id: str = Form(""), new_name: str = Form(""),
         link_photo(face.upload, dog.id, db)
     db.commit()
     start_recognizer()
-    return RedirectResponse("/unnamed", status_code=303)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
 
 
 @app.post("/unnamed/{group_key}/skip", dependencies=[Depends(require_staff)])
-def skip_group(request: Request, group_key: int, keep: str = Form("yes"), db: Session = Depends(get_db)):
+def skip_group(request: Request, group_key: int, keep: str = Form("yes"), next: str = Form("/unnamed"), db: Session = Depends(get_db)):
     if keep != "yes" and not request.session.get("admin"):
         raise HTTPException(status_code=403)
     faces = db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None))).all()
@@ -1212,18 +1257,18 @@ def skip_group(request: Request, group_key: int, keep: str = Form("yes"), db: Se
         if not db.scalar(select(Face.id).where(Face.upload_id == upload.id, Face.dog_id.is_(None), Face.group_key > 0)):
             set_aside(upload, keep == "yes", db)
     db.commit()
-    return RedirectResponse("/unnamed", status_code=303)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
 
 
 @app.post("/uploads/{upload_id}/skip", dependencies=[Depends(require_staff)])
-def skip_upload(request: Request, upload_id: int, keep: str = Form("yes"), db: Session = Depends(get_db)):
+def skip_upload(request: Request, upload_id: int, keep: str = Form("yes"), next: str = Form("/unnamed"), db: Session = Depends(get_db)):
     if keep != "yes" and not request.session.get("admin"):
         raise HTTPException(status_code=403)
     upload = db.get(Upload, upload_id)
     if upload:
         set_aside(upload, keep == "yes", db)
         db.commit()
-    return RedirectResponse("/unnamed", status_code=303)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
 
 
 @app.post("/photos/{photo_id}/skip", dependencies=[Depends(require_staff)])
@@ -1251,13 +1296,13 @@ def skip_photo(request: Request, photo_id: int, keep: str = Form("yes"), db: Ses
 
 
 @app.post("/uploads/{upload_id}/assign", dependencies=[Depends(require_staff)])
-def assign_upload(upload_id: int, dog_id: str = Form(""), db: Session = Depends(get_db)):
+def assign_upload(upload_id: int, dog_id: str = Form(""), next: str = Form("/unnamed"), db: Session = Depends(get_db)):
     upload = db.get(Upload, upload_id)
     if upload and dog_id.isdigit() and db.get(Dog, int(dog_id)):
         link_photo(upload, int(dog_id), db)
         upload.status = "assigned"
         db.commit()
-    return RedirectResponse("/unnamed", status_code=303)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
 
 
 @app.get("/p/{token}")

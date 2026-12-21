@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Hard to tell · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/unnamed"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Unnamed dogs</a>
+{% if item %}
+{% set upload = item.upload %}
+<section class="review">
+  <header class="review-head">
+    <h1>{% if item.kind == "group" %}Who is this dog?{% else %}Is there a dog here?{% endif %}</h1>
+    <p class="muted small-text">{{ at + 1 }} of {{ total }}</p>
+  </header>
+  <p class="muted small-text">
+    {% if item.kind == "group" %}The app couldn't tell who this is.{% if item.uploads %} It found {{ item.uploads|length + 1 }} photos that look like the same dog, and your answer goes to all of them.{% endif %}{% else %}The app found people in this photo but no dog. Choose the dog if there is one.{% endif %}
+  </p>
+  <div class="review-photo">
+    <div class="review-frame" style="--r: {{ (upload.width / upload.height) | round(4) }}">
+      <img src="{{ photo_url(upload.web_key) }}" alt="Photo to review">
+      {% if item.box and item.box|length == 4 %}<span class="swipe-box" style="left: {{ (item.box[0] * 100)|round(2) }}%; top: {{ (item.box[1] * 100)|round(2) }}%; width: {{ ((item.box[2] - item.box[0]) * 100)|round(2) }}%; height: {{ ((item.box[3] - item.box[1]) * 100)|round(2) }}%"></span>{% endif %}
+    </div>
+  </div>
+  {% if item.others %}<p class="small-text">Also in this photo: {{ item.others|map(attribute="name")|join(", ") }}. This question is about the dog with the outline.</p>{% endif %}
+  {% if item.uploads %}
+  <ul class="unnamed-photos">
+    {% for other in item.uploads %}{% if loop.index <= 8 %}<li><img src="{{ small_url(other.thumb_key) }}" alt="" loading="lazy"></li>{% endif %}{% endfor %}
+  </ul>
+  {% endif %}
+
+  {% if item.kind == "group" %}
+  {% if item.best %}
+  <h2 class="review-label">Looks most like</h2>
+  <ul class="review-best">
+    {% for dog in item.best %}
+    <li>
+      <form method="post" action="/unnamed/{{ item.key }}/name">
+        <input type="hidden" name="dog_id" value="{{ dog.id }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <button class="review-dog" type="submit">
+          {% if dog.cover %}<img src="{{ small_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="review-dog-blank"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+          <span><strong>{{ dog.name }}</strong><small>It's {{ dog.name }}</small></span>
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/unnamed/{{ item.key }}/name" class="add-row review-pick">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label class="sr-only" for="review-dog">Another dog</label>
+    <select id="review-dog" name="dog_id" required data-dog-picker>
+      <option value="" disabled selected hidden>Another dog</option>
+      {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}{% if not dog.present %} (not here){% endif %}</option>{% endfor %}
+    </select>
+    <button class="button" type="submit">Save</button>
+  </form>
+  <details class="skip review-new">
+    <summary>It's a new dog</summary>
+    <form method="post" action="/unnamed/{{ item.key }}/name" class="stack">
+      <input type="hidden" name="next" value="{{ next }}">
+      <div class="two">
+        <label>Name<input name="new_name" autocomplete="off" required></label>
+        <label>Section
+          <select name="section">
+            <option value="">No section yet</option>
+            {% for section in sections %}<option value="{{ section }}">{{ section }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <button class="primary" type="submit">Create and save</button>
+    </form>
+  </details>
+  {% else %}
+  <form method="post" action="/uploads/{{ upload.id }}/assign" class="add-row review-pick">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label class="sr-only" for="review-dog">Dog in this photo</label>
+    <select id="review-dog" name="dog_id" required data-dog-picker>
+      <option value="" disabled selected hidden>Whose photo?</option>
+      {% for dog in dogs %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}{% if not dog.present %} (not here){% endif %}</option>{% endfor %}
+    </select>
+    <button class="button" type="submit">Save</button>
+  </form>
+  {% endif %}
+
+  <div class="review-actions">
+    <form method="post" action="{{ '/unnamed/' ~ item.key ~ '/skip' if item.kind == 'group' else '/uploads/' ~ upload.id ~ '/skip' }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <button class="quiet" type="submit" name="keep" value="yes">Keep in Other photos</button>
+    </form>
+    <form method="post" action="{{ '/unnamed/' ~ item.key ~ '/archive' if item.kind == 'group' else '/uploads/' ~ upload.id ~ '/archive' }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <button class="quiet" type="submit">Archive</button>
+    </form>
+    {% if at + 1 < total %}<a class="quiet" href="/unnamed/review?at={{ at + 1 }}">Skip for now</a>{% endif %}
+  </div>
+  <p class="muted small-text">Archived photos stay in <a class="link" href="/archive">Archived photos</a>, where you can bring them back.{% if item.kind == "group" and item.others %} Photos that already belong to another dog stay with that dog.{% endif %}</p>
+</section>
+{% else %}
+<div class="empty-state">
+  <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+  <p><strong>Every photo has its dog</strong></p>
+  <a class="button" href="/">All dogs</a>
+</div>
+{% endif %}
+{% endblock %}

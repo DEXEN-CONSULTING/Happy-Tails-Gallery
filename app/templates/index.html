@@ -7,9 +7,9 @@
 <a class="card notice" href="/cleanup/swipe?dogs={{ entry.dogs[0].id }}&dogs={{ entry.dogs[1].id }}"><strong>{{ entry.dogs[0].name }} and {{ entry.dogs[1].name }} get mixed up.</strong> Help me tell them apart with a quick swipe.</a>
 {% endfor %}
 {% if (pending or unnamed) and not request.session.guest %}
-<a class="card notice" href="/unnamed">
+<a class="card notice" href="{{ '/unnamed/review' if unnamed and not pending else '/unnamed' }}">
   {% if pending %}<strong>{{ pending }} photo{{ "" if pending == 1 else "s" }} being sorted.</strong>{% endif %}
-  {% if unnamed %}<strong>{{ unnamed }} waiting for a name.</strong> Tap to name them.{% endif %}
+  {% if unnamed %}<strong>{{ unnamed }} waiting for a name.</strong> Tap to go through them one by one.{% endif %}
 </a>
 {% endif %}
 <nav class="view-picker" aria-label="How to show the dogs">

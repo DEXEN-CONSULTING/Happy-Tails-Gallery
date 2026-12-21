@@ -216,6 +216,10 @@ def tidy(engine):
         with engine.begin() as connection:
             connection.execute(text("update uploads set sharpness = :sharpness, look = coalesce(:look, look) where id = :id"), {"sharpness": sharpness, "look": look, "id": row.id})
     with engine.begin() as connection:
+        if TIDY_ARCHIVE:
+            empty = connection.execute(text("update uploads set archived_at = now(), archive_reason = 'no_dog' where status = 'no_dog' and archived_at is null and archive_reason = '' and people = 0 and id not in (select upload_id from album_items where upload_id is not null)")).rowcount
+            if empty:
+                print(f"archived photos with no dog or person count={empty}", flush=True)
         batch = connection.execute(text("select id, sharpness, look, coalesce(camera_taken_at, created_at) as moment from uploads where sharpness >= 0 and tidied_at is null and archived_at is null and archive_reason = '' order by id limit :limit"), {"limit": TIDY_BATCH}).all()
         if not batch:
             return bool(rows)
