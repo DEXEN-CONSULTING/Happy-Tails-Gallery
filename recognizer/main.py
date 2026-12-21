@@ -35,6 +35,7 @@ DUPLICATE_MATCH = float(os.getenv("DUPLICATE_MATCH", "0.96"))
 DUPLICATE_MINUTES = float(os.getenv("DUPLICATE_MINUTES", "3"))
 TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
 TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
+SHARPNESS_VERSION = 2
 DOG_CLASS = 16
 PERSON_CLASS = 0
 NEUTRAL = (124, 116, 104)
@@ -179,6 +180,8 @@ def sharpness_of(image, boxes):
     regions = [gray[int(top * height):int(bottom * height), int(left * width):int(right * width)] for left, top, right, bottom in boxes if (right - left) * (bottom - top) > 0.01] or [gray]
     scores = []
     for region in regions:
+        low, high = np.percentile(region, (1, 99))
+        region = np.clip((region.astype(np.float32) - low) * (255.0 / max(high - low, 1.0)), 0, 255).astype(np.uint8)
         scale = min(1.0, 512 / max(region.shape))
         resized = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
         scores.append(float(cv2.Laplacian(resized, cv2.CV_64F).var()))
@@ -187,19 +190,25 @@ def sharpness_of(image, boxes):
 
 def tidy(engine):
     with engine.begin() as connection:
-        rows = connection.execute(text("select u.id, u.web_key, coalesce(array_agg(f.box) filter (where cardinality(f.box) = 4), '{}') as boxes from uploads u left join faces f on f.upload_id = u.id where u.sharpness is null and u.status <> 'pending' group by u.id order by u.id desc limit :limit"), {"limit": TIDY_BATCH}).all()
+        version = connection.execute(text("select value from recognizer_settings where name = 'sharpness_version'")).scalar()
+        if version != SHARPNESS_VERSION:
+            connection.execute(text("update uploads set sharpness = null where tidied_at is null"))
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('sharpness_version', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": SHARPNESS_VERSION})
+        rows = connection.execute(text("select u.id, u.web_key, u.look is not null as has_look, coalesce(array_agg(f.box) filter (where cardinality(f.box) = 4), '{}') as boxes from uploads u left join faces f on f.upload_id = u.id where u.sharpness is null and u.status <> 'pending' group by u.id order by u.id desc limit :limit"), {"limit": TIDY_BATCH}).all()
     for row in rows:
+        look = None
         try:
             image = load(row.web_key)
             sharpness = sharpness_of(image, row.boxes)
-            with torch.no_grad():
-                look = model(**processor(images=[image], return_tensors="pt")).last_hidden_state[0, 0].numpy()
-            look = (look / np.linalg.norm(look)).astype(np.float32).tobytes()
+            if not row.has_look:
+                with torch.no_grad():
+                    look = model(**processor(images=[image], return_tensors="pt")).last_hidden_state[0, 0].numpy()
+                look = (look / np.linalg.norm(look)).astype(np.float32).tobytes()
         except Exception as error:
             print(f"tidy failed upload={row.id} {error}", flush=True)
-            sharpness, look = -1.0, None
+            sharpness = -1.0
         with engine.begin() as connection:
-            connection.execute(text("update uploads set sharpness = :sharpness, look = :look where id = :id"), {"sharpness": sharpness, "look": look, "id": row.id})
+            connection.execute(text("update uploads set sharpness = :sharpness, look = coalesce(:look, look) where id = :id"), {"sharpness": sharpness, "look": look, "id": row.id})
     with engine.begin() as connection:
         batch = connection.execute(text("select id, sharpness, look, coalesce(camera_taken_at, created_at) as moment from uploads where sharpness >= 0 and tidied_at is null and archived_at is null and archive_reason = '' order by id limit :limit"), {"limit": TIDY_BATCH}).all()
         if not batch:
@@ -317,13 +326,20 @@ def calibrate(connection):
     others = np.sort(np.where(ids[None, :] == labels[:, None], -1.0, per_dog), axis=1)
     impostor, impostor_second = others[:, -1], others[:, -2]
     best = (-1, MATCH, MARGIN)
-    for match in np.arange(0.60, 0.905, 0.01):
-        for margin in (0.0, 0.02, 0.04, 0.06, 0.08):
+    fewest = (len(rows) * 3, 0, 0.95, 0.1)
+    for match in np.arange(0.60, 0.955, 0.01):
+        for margin in (0.0, 0.02, 0.04, 0.06, 0.08, 0.1):
             accepted = (top >= match) & (top - second >= margin)
             stranger = (impostor >= match) & (impostor - impostor_second >= margin)
             good = int((accepted & right).sum())
-            if (accepted & ~right).sum() + stranger.sum() <= MAX_WRONG * 2 * len(rows) and good >= best[0]:
+            wrong = int((accepted & ~right).sum() + stranger.sum())
+            if wrong <= MAX_WRONG * 2 * len(rows) and good >= best[0]:
                 best = (good, round(float(match), 2), margin)
+            if (wrong, -good) < (fewest[0], -fewest[1]):
+                fewest = (wrong, good, round(float(match), 2), margin)
+    if best[0] < 0:
+        print(f"calibration found no limit under {MAX_WRONG:.0%} wrong; using the safest one, {fewest[0]} wrong of {len(rows)}", flush=True)
+        best = fewest[1:]
     group = round(float(np.clip(np.quantile(impostor, 0.99) + 0.02, 0.65, 0.9)), 2)
     for name, value in (("match", best[1]), ("margin", best[2]), ("group", group)):
         connection.execute(text("insert into recognizer_settings (name, value, updated_at) values (:name, :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"name": name, "value": value})
