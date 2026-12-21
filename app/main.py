@@ -43,6 +43,7 @@ CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
+PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
 ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
@@ -1335,6 +1336,45 @@ def add_to_album(album: Album, upload_id: int | None, photo_id: int | None, pers
     if any(item.upload_id == upload_id and item.photo_id == photo_id for item in album.items):
         return
     album.items.append(AlbumItem(upload_id=upload_id, photo_id=photo_id, position=max((item.position for item in album.items), default=0) + 1, added_by=person))
+
+
+@app.get("/photos", dependencies=[Depends(require_viewer)])
+def all_photos(request: Request, page: int = 1, db: Session = Depends(get_db)):
+    page = max(page, 1)
+    moment = func.coalesce(Upload.taken_at, Upload.created_at)
+    total = db.scalar(select(func.count(Upload.id)).where(Upload.archived_at.is_(None)))
+    uploads = db.scalars(select(Upload).where(Upload.archived_at.is_(None)).order_by(moment.desc(), Upload.id.desc()).offset((page - 1) * PHOTOS_PER_PAGE).limit(PHOTOS_PER_PAGE)).all()
+    loose = db.scalars(select(Photo).where(Photo.upload_id.is_(None), Photo.archived_at.is_(None)).order_by(func.coalesce(Photo.taken_at, Photo.created_at).desc())).all() if page == 1 else []
+    photos = sorted([*uploads, *loose], key=lambda photo: photo.when, reverse=True)
+    return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "total": total + (len(loose) if page == 1 else 0), "page": page, "more": page * PHOTOS_PER_PAGE < total})
+
+
+@app.get("/albums/choices", dependencies=[Depends(require_staff)])
+def album_choices(request: Request, db: Session = Depends(get_db)):
+    query = select(Album).order_by(Album.created_at.desc())
+    albums = db.scalars(query if request.session.get("admin") else query.where(Album.created_by == request.session.get("person", ""))).all()
+    return JSONResponse([{"id": album.id, "name": album.name} for album in albums])
+
+
+@app.post("/albums/collect", dependencies=[Depends(require_staff)])
+def collect_photo(request: Request, ref: str = Form(...), album_id: str = Form(""), new_name: str = Form(""), db: Session = Depends(get_db)):
+    kind, _, number = ref.partition(":")
+    image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() else None
+    if not image:
+        raise HTTPException(status_code=404)
+    person = request.session.get("person", "")
+    if album_id.isdigit():
+        album = get_album(request, int(album_id), db, manage=True)
+    elif new_name.strip():
+        album = Album(name=new_name.strip()[:160], share_token=secrets.token_urlsafe(16), created_by=person)
+        db.add(album)
+    else:
+        raise HTTPException(status_code=400)
+    upload_id = image.upload_id if kind == "photo" else image.id
+    count = len(album.items)
+    add_to_album(album, upload_id, None if upload_id else image.id, person)
+    db.commit()
+    return JSONResponse({"id": album.id, "name": album.name, "added": len(album.items) > count})
 
 
 @app.get("/albums", dependencies=[Depends(require_viewer)])

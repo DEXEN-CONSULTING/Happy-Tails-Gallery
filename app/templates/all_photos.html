@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}All photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>All photos</h1>
+<p class="muted">Every photo at Happy Tails, newest first. {{ total }} photo{{ "" if total == 1 else "s" }}.</p>
+<section class="card">
+  {% include "_gallery.html" %}
+</section>
+{% if page > 1 or more %}
+<nav class="pager" aria-label="More photos">
+  {% if page > 1 %}<a class="button" href="/photos?page={{ page - 1 }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Newer photos</a>{% endif %}
+  {% if more %}<a class="button" href="/photos?page={{ page + 1 }}">Older photos<svg class="icon flip" aria-hidden="true"><use href="#i-back"/></svg></a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

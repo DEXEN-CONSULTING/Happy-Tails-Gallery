@@ -1,8 +1,9 @@
+{% set collect = (request.session.admin or request.session.staff) and not request.url.path.startswith("/p/") %}
 {% if dog.photos %}
 <ul class="photo-grid">
   {% for photo in dog.photos %}
   <li>
-    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-age="{{ photo.when|age }}"{% if ((request.session.admin or request.session.staff) and not public) or mine %} data-id="{{ photo.id }}"{% endif %}>
+    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-age="{{ photo.when|age }}"{% if collect %} data-ref="{{ 'photo' if photo.dog_id is defined else 'upload' }}:{{ photo.id }}"{% endif %}{% if ((request.session.admin or request.session.staff) and not public) or mine %} data-id="{{ photo.id }}"{% endif %}>
       <img src="{{ photo_url(photo.thumb_key) }}" alt="Photo of {{ dog.name }}" loading="lazy" width="{{ photo.width }}" height="{{ photo.height }}">
     </button>
     <span class="photo-age">{{ photo.when|age }}</span>
@@ -15,6 +16,7 @@
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
+    {% if collect %}<button type="button" class="quiet" data-collect-open>Add to album</button>{% endif %}
     {% if mine %}<form method="post" data-not-me-form><button class="quiet" type="submit">Not me</button></form>{% endif %}
     {% if (request.session.admin or request.session.staff) and not public %}
     <form method="post" data-cover-form><button class="quiet" type="submit">Use as main photo</button></form>
@@ -35,7 +37,26 @@
     <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
     <button type="button" class="round close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
+  <p class="viewer-note" data-collect-note aria-live="polite" hidden></p>
 </dialog>
+{% if collect %}
+<dialog class="pick-dog" data-collect>
+  <form method="post" action="/albums/collect" class="stack" data-collect-form>
+    <h2>Add to an album</h2>
+    <input type="hidden" name="ref">
+    <label>Album
+      <select name="album_id" data-collect-album>
+        <option value="new">A new album</option>
+      </select>
+    </label>
+    <label data-collect-new>Name of the new album<input name="new_name" autocomplete="off" maxlength="160"></label>
+    <div class="pick-dog-actions">
+      <button class="quiet" type="button" data-collect-cancel>Cancel</button>
+      <button class="primary" type="submit">Add</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% else %}
 <div class="empty-state">
   <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>

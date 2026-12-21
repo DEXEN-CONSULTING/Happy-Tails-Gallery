@@ -56,6 +56,8 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const skip = viewer.querySelector("[data-skip-form]");
   const notMe = viewer.querySelector("[data-not-me-form]");
   const archive = viewer.querySelector("[data-archive-form]");
+  const note = viewer.querySelector("[data-collect-note]");
+  const collect = document.querySelector("[data-collect]");
   let current = 0;
   const show = (index) => {
     current = (index + photos.length) % photos.length;
@@ -69,11 +71,47 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (notMe) notMe.action = `/me/photos/${photo.id}/not-me`;
     if (archive) archive.action = `/photos/${photo.id}/archive`;
     if (skip) { skip.action = `/photos/${photo.id}/skip`; skip.closest("details").open = false; }
+    if (note) note.hidden = true;
   };
   photos.forEach((button, index) => button.addEventListener("click", () => { show(index); viewer.showModal(); }));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
   viewer.querySelector("[data-next]").addEventListener("click", () => show(current + 1));
   viewer.querySelector("[data-close]").addEventListener("click", () => viewer.close());
+  if (collect) {
+    const form = collect.querySelector("[data-collect-form]");
+    const albums = form.querySelector("[data-collect-album]");
+    const fresh = form.querySelector("[data-collect-new]");
+    const name = fresh.querySelector("input");
+    const refresh = () => { fresh.hidden = albums.value !== "new"; name.required = albums.value === "new"; };
+    let last = "";
+    albums.addEventListener("change", refresh);
+    viewer.querySelector("[data-collect-open]").addEventListener("click", async () => {
+      form.elements.ref.value = photos[current].dataset.ref;
+      const response = await fetch("/albums/choices").catch(() => null);
+      const list = response && response.ok ? await response.json() : [];
+      albums.replaceChildren(...list.map((album) => new Option(album.name, album.id)), new Option("A new album", "new"));
+      albums.value = list.some((album) => String(album.id) === last) ? last : list.length ? String(list[0].id) : "new";
+      name.value = "";
+      refresh();
+      collect.showModal();
+    });
+    collect.querySelector("[data-collect-cancel]").addEventListener("click", () => collect.close());
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const body = new FormData(form);
+      if (albums.value === "new") body.set("album_id", "");
+      const response = await fetch(form.action, { method: "POST", body }).catch(() => null);
+      collect.close();
+      note.hidden = false;
+      if (!response || !response.ok) { note.textContent = "The photo could not be added. Try again."; return; }
+      const album = await response.json();
+      const link = document.createElement("a");
+      link.href = `/albums/${album.id}`;
+      link.textContent = album.name;
+      note.replaceChildren(album.added ? "Added to " : "Already in ", link);
+      last = String(album.id);
+    });
+  }
   document.addEventListener("keydown", (event) => {
     if (!viewer.open) return;
     if (event.key === "ArrowLeft") show(current - 1);
