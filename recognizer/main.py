@@ -20,6 +20,8 @@ MATCH = float(os.getenv("MATCH_THRESHOLD", "0.72"))
 MARGIN = float(os.getenv("MATCH_MARGIN", "0.03"))
 GROUP = float(os.getenv("GROUP_THRESHOLD", "0.75"))
 CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
+SECOND_CONFIDENCE = float(os.getenv("SECOND_LOOK_CONFIDENCE", "0.2"))
+GROUP_MAX = float(os.getenv("GROUP_MAX", "0.8"))
 CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
@@ -43,6 +45,7 @@ NEUTRAL = (124, 116, 104)
 
 torch.set_num_threads(int(os.getenv("THREADS", "2")))
 detector = YOLO("yolov8n.pt")
+second_detector = YOLO("yolov8m.pt")
 segmenter = YOLO("yolov8n-seg.pt")
 try:
     face_finder = cv2.FaceDetectorYN.create("/srv/yunet.onnx", "", (320, 320), FACE_SCORE, 0.3, 5000)
@@ -68,6 +71,8 @@ app = FastAPI(title="Happy Tails recognizer")
 def boxes_in(key: str):
     image = Image.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=key)["Body"].read())).convert("RGB")
     result = detector.predict(image, classes=[DOG_CLASS], conf=CONFIDENCE, verbose=False)[0]
+    if not len(result.boxes):
+        result = second_detector.predict(image, classes=[DOG_CLASS], conf=SECOND_CONFIDENCE, verbose=False)[0]
     return image, sorted(result.boxes.xyxy.tolist(), key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
 
 
@@ -341,7 +346,7 @@ def calibrate(connection):
     if best[0] < 0:
         print(f"calibration found no limit under {MAX_WRONG:.0%} wrong; using the safest one, {fewest[0]} wrong of {len(rows)}", flush=True)
         best = fewest[1:]
-    group = round(float(np.clip(np.quantile(impostor, 0.99) + 0.02, 0.65, 0.9)), 2)
+    group = round(float(np.clip(np.quantile(impostor, 0.99) + 0.02, 0.65, GROUP_MAX)), 2)
     for name, value in (("match", best[1]), ("margin", best[2]), ("group", group)):
         connection.execute(text("insert into recognizer_settings (name, value, updated_at) values (:name, :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"name": name, "value": value})
     print(f"calibrated examples={len(rows)} dogs={len(ids)} match={best[1]} margin={best[2]} group={group} sorted_right={best[0]}", flush=True)
@@ -379,6 +384,32 @@ def diagnose(connection, match, margin):
     print(f"diagnose likely_new_dogs={sorted(new_dogs, reverse=True)[:10]} no_dog_photos={no_dog[0]} no_dog_with_people={no_dog[1]} no_dog_blurry={no_dog[2]}", flush=True)
 
 
+def regroup(connection):
+    group = connection.execute(text("select value from recognizer_settings where name = 'group'")).scalar() or GROUP
+    faces = connection.execute(text("select id, group_key, vector from faces where dog_id is null and group_key > 0 and upload_id is not null order by id")).all()
+    if len(faces) < 2:
+        return
+    matrix = np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in faces])
+    sims = matrix @ matrix.T
+    keys = [None] * len(faces)
+    for start in range(len(faces)):
+        if keys[start] is not None:
+            continue
+        keys[start] = faces[start].id
+        stack = [start]
+        while stack:
+            index = stack.pop()
+            for other in np.nonzero(sims[index] >= group)[0].tolist():
+                if keys[other] is None:
+                    keys[other] = faces[start].id
+                    stack.append(other)
+    changed = [(face.id, key) for face, key in zip(faces, keys) if face.group_key != key]
+    for face_id, key in changed:
+        connection.execute(text("update faces set group_key = :key where id = :id"), {"key": key, "id": face_id})
+    if changed:
+        print(f"regrouped unnamed faces={len(faces)} groups={len(set(keys))} moved={len(changed)} limit={group}", flush=True)
+
+
 def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     more = False
@@ -387,6 +418,10 @@ def run():
             if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'tidied_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
+            if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():
+                reset = connection.execute(text("update uploads set status = 'pending' where status = 'no_dog' and archived_at is null and not exists (select 1 from faces f where f.upload_id = uploads.id)")).rowcount
+                connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('second_look', 1, now())"))
+                print(f"second look queued uploads={reset}", flush=True)
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
             match, margin, group = settings.get("match", MATCH), settings.get("margin", MARGIN), settings.get("group", GROUP)
             photos = connection.execute(text("select id, dog_id, web_key from dog_photos where indexed = false and upload_id is null order by id")).all()
@@ -447,6 +482,7 @@ def run():
                 else:
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
             calibrate(connection)
+            regroup(connection)
             global diagnosed
             if not diagnosed:
                 diagnosed = True
