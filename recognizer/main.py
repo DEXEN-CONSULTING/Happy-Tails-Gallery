@@ -36,6 +36,7 @@ DUPLICATE_MINUTES = float(os.getenv("DUPLICATE_MINUTES", "3"))
 TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
 TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 SHARPNESS_VERSION = 2
+diagnosed = False
 DOG_CLASS = 16
 PERSON_CLASS = 0
 NEUTRAL = (124, 116, 104)
@@ -346,6 +347,38 @@ def calibrate(connection):
     print(f"calibrated examples={len(rows)} dogs={len(ids)} match={best[1]} margin={best[2]} group={group} sorted_right={best[0]}", flush=True)
 
 
+def diagnose(connection, match, margin):
+    rows = connection.execute(text("select f.id, f.upload_id, f.vector, f.box, f.group_key, f.not_dogs, u.people, (select count(*) from faces o where o.upload_id = f.upload_id and o.dog_id is not null) as named from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key > 0 and u.archived_at is null")).all()
+    refs = connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review")).all()
+    no_dog = connection.execute(text("select count(*), count(*) filter (where people > 0), count(*) filter (where sharpness < 60) from uploads where status = 'no_dog' and archived_at is null")).one()
+    if not refs:
+        return
+    labels = np.array([ref.dog_id for ref in refs])
+    matrix = np.stack([np.frombuffer(ref.vector, dtype=np.float32) for ref in refs])
+    bins = {"would_match": 0, "near_two": 0, "70_80": 0, "60_70": 0, "under_60": 0}
+    tiny = small = multi = people = 0
+    groups = {}
+    for row in rows:
+        scores = matrix @ np.frombuffer(row.vector, dtype=np.float32)
+        best = {}
+        for dog_id, score in zip(labels.tolist(), scores.tolist()):
+            if dog_id not in (row.not_dogs or []):
+                best[dog_id] = max(best.get(dog_id, -1.0), score)
+        ranked = sorted(best.values(), reverse=True) + [-1.0, -1.0]
+        top, second = ranked[0], ranked[1]
+        bins["would_match" if top >= match and top - second >= margin else "near_two" if top >= match - SWIPE_BAND else "70_80" if top >= 0.7 else "60_70" if top >= 0.6 else "under_60"] += 1
+        area = (row.box[2] - row.box[0]) * (row.box[3] - row.box[1]) if row.box and len(row.box) == 4 else None
+        tiny += area is not None and area < 0.03
+        small += area is not None and 0.03 <= area < 0.1
+        multi += row.named > 0
+        people += (row.people or 0) > 0
+        groups.setdefault(row.group_key, []).append(top)
+    sizes = sorted((len(tops) for tops in groups.values()), reverse=True)
+    new_dogs = [(len(tops), round(float(np.median(tops)), 2)) for tops in groups.values() if len(tops) >= 4 and np.median(tops) < 0.75]
+    print(f"diagnose unnamed_faces={len(rows)} groups={len(groups)} singles={sum(size == 1 for size in sizes)} biggest={sizes[:8]} best_score={bins} tiny_dog={tiny} small_dog={small} photo_has_named_dog={multi} with_people={people} match={match} margin={margin}", flush=True)
+    print(f"diagnose likely_new_dogs={sorted(new_dogs, reverse=True)[:10]} no_dog_photos={no_dog[0]} no_dog_with_people={no_dog[1]} no_dog_blurry={no_dog[2]}", flush=True)
+
+
 def run():
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
     more = False
@@ -414,6 +447,10 @@ def run():
                 else:
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
             calibrate(connection)
+            global diagnosed
+            if not diagnosed:
+                diagnosed = True
+                diagnose(connection, match, margin)
         with engine.begin() as connection:
             missing = connection.execute(text("select u.id, u.web_key, array_agg(f.id order by f.id) as faces from uploads u join faces f on f.upload_id = u.id where f.box is null group by u.id order by u.id desc limit :limit"), {"limit": BOX_BATCH}).all()
         for upload in missing:
