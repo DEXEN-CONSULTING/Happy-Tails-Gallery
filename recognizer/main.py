@@ -337,6 +337,7 @@ def calibrate(connection):
     impostor, impostor_second = others[:, -1], others[:, -2]
     best = (-1, MATCH, MARGIN)
     fewest = (len(rows) * 3, 0, 0.95, 0.1)
+    curve = {rate: (-1, 0.0, 0.0, 0) for rate in (0.01, 0.03, 0.05, 0.1)}
     for match in np.arange(0.60, 0.955, 0.01):
         for margin in (0.0, 0.02, 0.04, 0.06, 0.08, 0.1):
             accepted = (top >= match) & (top - second >= margin)
@@ -347,6 +348,10 @@ def calibrate(connection):
                 best = (good, round(float(match), 2), margin)
             if (wrong, -good) < (fewest[0], -fewest[1]):
                 fewest = (wrong, good, round(float(match), 2), margin)
+            for rate in curve:
+                if wrong <= rate * 2 * len(rows) and good >= curve[rate][0]:
+                    curve[rate] = (good, round(float(match), 2), margin, wrong)
+    print("calibration options " + " ".join(f"wrong{rate:.0%}:match={value[1]},margin={value[2]},right={value[0]},wrong={value[3]}" for rate, value in curve.items()), flush=True)
     if best[0] < 0:
         print(f"calibration found no limit under {MAX_WRONG:.0%} wrong; using the safest one, {fewest[0]} wrong of {len(rows)}", flush=True)
         best = fewest[1:]
