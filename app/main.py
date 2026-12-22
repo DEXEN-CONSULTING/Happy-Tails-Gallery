@@ -282,7 +282,17 @@ def get_section(section_id: int, db: Session):
 
 def start_recognizer():
     if RECOGNIZER_URL:
-        threading.Thread(target=lambda: urllib.request.urlopen(urllib.request.Request(f"{RECOGNIZER_URL}/process", method="POST"), timeout=180).read(), daemon=True).start()
+        threading.Thread(target=call_recognizer, daemon=True).start()
+
+
+def call_recognizer():
+    for attempt in range(1, 11):
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"{RECOGNIZER_URL}/process", method="POST"), timeout=180).read()
+            return
+        except Exception as error:
+            print(f"recognizer call failed attempt={attempt} {error}", flush=True)
+            threading.Event().wait(min(30, 5 * attempt))
 
 
 def remove_photo(photo: Photo, db: Session):
@@ -1636,9 +1646,9 @@ def upload_log(request: Request, batch: str = "", db: Session = Depends(get_db))
 
 
 @app.post("/inbox/process", dependencies=[Depends(require_staff)])
-def inbox_process(request: Request, next: str = Form("/unnamed"), batch: str = Form(""), sent: int = Form(0), failed: int = Form(0), db: Session = Depends(get_db)):
+def inbox_process(request: Request, next: str = Form("/unnamed"), batch: str = Form(""), sent: int = Form(0), failed: int = Form(0), lost: str = Form(""), db: Session = Depends(get_db)):
     if batch:
-        note_upload(db, upload_batch(request, batch), None, "", "finished", f"browser sent {sent}, {failed} could not be sent", actor(request))
+        note_upload(db, upload_batch(request, batch), None, "", "finished", f"browser sent {sent}, {failed} could not be sent" + (f" after retrying: {lost[:1500]}" if lost else ""), actor(request))
         db.commit()
     start_recognizer()
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)

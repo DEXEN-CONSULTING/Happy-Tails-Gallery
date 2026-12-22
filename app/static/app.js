@@ -30,6 +30,7 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
     const inbox = form.action.endsWith("/inbox");
     progress.hidden = false;
     let failed = 0, skipped = 0, done = 0;
+    const lost = [];
     const warn = (event) => { event.preventDefault(); event.returnValue = ""; };
     const stopped = () => {
       if (!inbox || done >= files.length) return;
@@ -59,8 +60,14 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
       body.append("batch", batch);
       body.append("index", index + 1);
       body.append("total", files.length);
-      const response = await fetch(form.action, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
-      if (!response || !response.ok) failed += 1;
+      let response = null;
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        response = await fetch(form.action, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
+        if (response && (response.ok || response.status < 500)) break;
+        progress.textContent = `Uploading ${index + 1} of ${files.length}… the server is busy, trying again (${attempt} of 5). Keep this page open.`;
+        if (attempt < 6) await new Promise((resolve) => setTimeout(resolve, attempt * 4000));
+      }
+      if (!response || !response.ok) { failed += 1; lost.push(file.name); }
       else if (inbox) skipped += (await response.json().catch(() => ({}))).duplicates || 0;
       done += 1;
     }
@@ -68,14 +75,15 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
     window.removeEventListener("pagehide", stopped);
     lock?.release();
     const added = files.length - failed - skipped;
-    progress.textContent = `${added} uploaded${skipped ? `, ${skipped} already in the gallery and skipped` : ""}${failed ? `, ${failed} could not be uploaded` : ""}.`;
+    progress.textContent = `${added} uploaded${skipped ? `, ${skipped} already in the gallery and skipped` : ""}${failed ? `, ${failed} could not be uploaded: ${lost.join(", ")}. Choose them again` : ""}.`;
     if (form.dataset.after) {
       const finish = new FormData();
       finish.append("batch", batch);
       finish.append("sent", files.length - failed);
       finish.append("failed", failed);
+      finish.append("lost", lost.join(", "));
       await fetch(form.dataset.after, { method: "POST", body: finish }).catch(() => null);
-      setTimeout(() => location.assign("/unnamed"), failed || skipped ? 4000 : 600);
+      if (!failed) setTimeout(() => location.assign("/unnamed"), skipped ? 4000 : 600);
       return;
     }
     setTimeout(() => location.replace(location.pathname), failed ? 2500 : 600);
