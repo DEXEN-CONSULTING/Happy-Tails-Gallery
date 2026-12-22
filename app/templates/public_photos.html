@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Happy Tails photos{% endblock %}
+{% block content %}
+<h1>Happy Tails</h1>
+<p class="muted">Photos of our guests, shared by Happy Tails.</p>
+<section class="card">
+  {% include "_gallery.html" %}
+</section>
+{% endblock %}

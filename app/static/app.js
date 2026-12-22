@@ -61,6 +61,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const menu = viewer.querySelector("[data-viewer-menu]");
   const toggle = viewer.querySelector("[data-viewer-menu-toggle]");
   const panel = viewer.querySelector("[data-viewer-menu-panel]");
+  const flags = [...viewer.querySelectorAll("[data-flag]")];
   const warm = new Map();
   const strip = document.createElement("div");
   strip.className = "viewer-strip";
@@ -110,7 +111,8 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (viewer.open) frames[current]?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
     else requestAnimationFrame(() => frames[current]?.scrollIntoView({ block: "nearest", inline: "center" }));
     download.href = photo.download;
-    age.textContent = photo.age;
+    if (age) age.textContent = photo.age || "";
+    flags.forEach((button) => { button.textContent = photo[button.dataset.flag] ? button.dataset.on : button.dataset.off; });
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
     if (reassign) reassign.action = `/photos/${photo.id}/reassign`;
@@ -127,6 +129,20 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   viewer.addEventListener("close", () => { document.documentElement.classList.remove("viewer-open"); setMenu(false); });
   viewer.addEventListener("touchmove", (event) => { if (event.touches.length === 1 && !event.target.closest(".dog-picker-panel, .viewer-strip")) event.preventDefault(); }, { passive: false });
   toggle?.addEventListener("click", () => setMenu(panel.hidden));
+  flags.forEach((button) => button.addEventListener("click", async () => {
+    const source = photos[current];
+    const name = button.dataset.flag;
+    const value = source.dataset[name] ? "" : "1";
+    const body = new FormData();
+    body.append("ref", source.dataset.ref);
+    body.append("name", name);
+    body.append("value", value);
+    const response = await fetch("/flags", { method: "POST", body }).catch(() => null);
+    if (!response || !response.ok) return;
+    source.dataset[name] = value;
+    source.querySelector(`.flag-${name}`)?.toggleAttribute("hidden", !value);
+    button.textContent = value ? button.dataset.on : button.dataset.off;
+  }));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
   viewer.querySelector("[data-next]").addEventListener("click", () => show(current + 1));
   viewer.querySelector("[data-close]").addEventListener("click", () => viewer.close());

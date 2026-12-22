@@ -76,6 +76,9 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE albums ADD COLUMN IF NOT EXISTS reveal_until DATE"))
     connection.execute(text("ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE"))
+    for table in ("uploads", "dog_photos"):
+        for column in ("liked", "public"):
+            connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT false"))
     for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
@@ -131,6 +134,18 @@ def photo_age(moment: datetime):
 
 
 templates.env.filters["age"] = photo_age
+
+
+def by_day(photos):
+    today = datetime.now(LOCAL_TZ).date()
+    days = {}
+    for photo in photos:
+        day = photo.when.astimezone(LOCAL_TZ).date()
+        days.setdefault(day, []).append(photo)
+    return [("Today" if day == today else "Yesterday" if (today - day).days == 1 else day.strftime("%A, %b %-d" if day.year == today.year else "%A, %b %-d, %Y"), items) for day, items in sorted(days.items(), reverse=True)]
+
+
+templates.env.filters["by_day"] = by_day
 
 
 @app.on_event("startup")
@@ -229,6 +244,8 @@ def start_recognizer():
 
 
 def remove_photo(photo: Photo, db: Session):
+    if photo.liked or photo.public:
+        return
     keys = [photo.original_key, photo.web_key, photo.thumb_key]
     upload_id = photo.upload_id
     db.execute(update(Face).where(Face.photo_id == photo.id).values(photo_id=None))
@@ -268,7 +285,7 @@ def link_photo(upload: Upload, dog_id: int, db: Session):
 def set_aside(upload: Upload, keep: bool, db: Session):
     if db.scalar(select(Photo.id).where(Photo.upload_id == upload.id)):
         return
-    if keep:
+    if keep or upload.liked or upload.public:
         upload.status = "kept"
         return
     storage.delete([upload.original_key, upload.web_key, upload.thumb_key])
@@ -682,6 +699,8 @@ def index(request: Request, group: str = "", show: str = "", error: str = "", db
 
 
 def archive_upload(upload: Upload, reason: str, db: Session):
+    if upload.liked or upload.public:
+        return
     now = datetime.now(UTC)
     upload.archived_at, upload.archive_reason = now, reason
     db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=now))
@@ -709,6 +728,8 @@ def restore_upload(upload_id: int, next: str = Form("/archive"), db: Session = D
 @app.post("/photos/{photo_id}/archive", dependencies=[Depends(require_staff)])
 def archive_by_hand(photo_id: int, db: Session = Depends(get_db)):
     photo = get_photo(photo_id, db)
+    if photo.liked or photo.public:
+        return RedirectResponse(f"/dogs/{photo.dog_id}", status_code=303)
     upload = db.get(Upload, photo.upload_id) if photo.upload_id else None
     if not upload:
         upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
@@ -1455,6 +1476,47 @@ def all_photos(request: Request, page: int = 1, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "total": total + (len(loose) if page == 1 else 0), "page": page, "more": page * PHOTOS_PER_PAGE < total})
 
 
+@app.post("/flags", dependencies=[Depends(require_staff)])
+def set_flag(ref: str = Form(...), name: str = Form(...), value: str = Form(...), db: Session = Depends(get_db)):
+    kind, _, number = ref.partition(":")
+    image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() and name in ("liked", "public") else None
+    if not image:
+        raise HTTPException(status_code=404)
+    upload_id = image.upload_id if kind == "photo" else image.id
+    if upload_id:
+        db.execute(update(Upload).where(Upload.id == upload_id).values({name: value == "1"}))
+        db.execute(update(Photo).where(Photo.upload_id == upload_id).values({name: value == "1"}))
+    else:
+        setattr(image, name, value == "1")
+    db.commit()
+    return JSONResponse({"ok": True, name: value == "1"})
+
+
+def public_images(db: Session):
+    moment = func.coalesce(Upload.taken_at, Upload.created_at)
+    uploads = db.scalars(select(Upload).where(Upload.public.is_(True), Upload.archived_at.is_(None)).order_by(moment.desc(), Upload.id.desc())).all()
+    loose = db.scalars(select(Photo).options(selectinload(Photo.dog)).where(Photo.public.is_(True), Photo.upload_id.is_(None), Photo.archived_at.is_(None))).all()
+    names = {}
+    for upload_id, name in db.execute(select(Photo.upload_id, Dog.name).join(Dog, Dog.id == Photo.dog_id).where(Photo.upload_id.in_([upload.id for upload in uploads] or [-1])).order_by(Dog.name)):
+        names.setdefault(upload_id, []).append(name)
+    for upload in uploads:
+        upload.names = ", ".join(names.get(upload.id, []))
+    for photo in loose:
+        photo.names = photo.dog.name
+    return sorted([*uploads, *loose], key=lambda image: image.when, reverse=True)
+
+
+@app.get("/public")
+def public_page(request: Request, db: Session = Depends(get_db)):
+    return templates.TemplateResponse(request, "public_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=public_images(db)), "public": True})
+
+
+@app.get("/public.json")
+def public_feed(db: Session = Depends(get_db)):
+    images = public_images(db)
+    return JSONResponse({"photos": [{"ref": f"{'photo' if isinstance(image, Photo) else 'upload'}:{image.id}", "dogs": image.names, "day": image.when.astimezone(LOCAL_TZ).date().isoformat(), "web_url": storage.url(image.web_key), "thumb_url": storage.url(image.thumb_key), "width": image.width, "height": image.height} for image in images]}, headers={"Access-Control-Allow-Origin": "*"})
+
+
 @app.get("/albums/choices", dependencies=[Depends(require_staff)])
 def album_choices(request: Request, db: Session = Depends(get_db)):
     query = select(Album).order_by(Album.created_at.desc())
@@ -1605,7 +1667,7 @@ def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db:
     dogs = {}
     for photo in db.scalars(select(Photo).where(Photo.upload_id.in_([upload.id for upload in uploads] or [-1]), Photo.archived_at.is_(None))):
         dogs.setdefault(photo.upload_id, []).append(photo.dog_id)
-    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
 
 
 @app.post("/api/decisions", dependencies=[Depends(require_studio)])

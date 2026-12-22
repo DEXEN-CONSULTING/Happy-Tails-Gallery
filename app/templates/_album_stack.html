@@ -9,7 +9,7 @@
   {% set height = tall[item.id * 7 % 5] if image.height > image.width else heights[item.id * 7 % 5] %}
   <li class="stack-item" style="--h: {{ height }}vh; --r: {{ (image.width / image.height) | round(4) }}; --t: {{ tilts[item.id * 3 % 7] }}deg">
     <div class="stack-photo">
-      <button type="button" class="stack-open" data-full="{{ photo_url(image.web_key) }}" data-preview="{{ photo_url(image.thumb_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
+      <button type="button" class="stack-open" data-full="{{ photo_url(image.web_key) }}" data-preview="{{ photo_url(image.thumb_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" aria-label="See photo {{ loop.index }} big">
         <img src="{{ photo_url(image.web_key) }}" width="{{ image.width }}" height="{{ image.height }}" alt="Photo {{ loop.index }} of {{ album.name }}" decoding="async"{% if loop.index > 2 %} loading="lazy"{% endif %}>
       </button>
       {% if manage %}
@@ -27,7 +27,6 @@
 </footer>
 <dialog class="viewer">
   <img alt="">
-  <p class="viewer-age" data-age-label></p>
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>

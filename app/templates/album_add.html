@@ -23,7 +23,7 @@
       <label class="pick-photo{% if done %} is-added{% endif %}">
         <input type="checkbox" name="{{ 'photos' if kind == 'photo' else 'uploads' }}" value="{{ image.id }}"{% if done %} checked disabled{% endif %}>
         <img src="{{ small_url(image.thumb_key) }}" alt="" loading="lazy">
-        <span class="pick-photo-age">{% if done %}In the album{% else %}{{ image.when|age }}{% endif %}</span>
+        <span class="pick-photo-age">{% if done %}In the album{% endif %}</span>
       </label>
     </li>
     {% endfor %}

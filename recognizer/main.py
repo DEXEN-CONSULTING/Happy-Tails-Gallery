@@ -242,13 +242,13 @@ def tidy(engine):
         if kept:
             print(f"moved photos with people and no dog to Other photos count={kept}", flush=True)
         if TIDY_ARCHIVE:
-            empty = connection.execute(text("update uploads set archived_at = now(), archive_reason = 'no_dog' where status = 'no_dog' and archived_at is null and archive_reason = '' and people = 0 and id not in (select upload_id from album_items where upload_id is not null)")).rowcount
+            empty = connection.execute(text("update uploads set archived_at = now(), archive_reason = 'no_dog' where status = 'no_dog' and archived_at is null and archive_reason = '' and people = 0 and not liked and not public and id not in (select upload_id from album_items where upload_id is not null)")).rowcount
             if empty:
                 print(f"archived photos with no dog or person count={empty}", flush=True)
         batch = connection.execute(text("select id, sharpness, look, coalesce(camera_taken_at, created_at) as moment from uploads where sharpness >= 0 and tidied_at is null and archived_at is null and archive_reason = '' order by id limit :limit"), {"limit": TIDY_BATCH}).all()
         if not batch:
             return bool(rows)
-        protected = set(connection.execute(text("select upload_id from album_items where upload_id is not null union select p.upload_id from dog_photos p join dogs d on d.cover_photo_id = p.id where p.upload_id is not null union select id from uploads where archive_reason <> ''")).scalars())
+        protected = set(connection.execute(text("select upload_id from album_items where upload_id is not null union select p.upload_id from dog_photos p join dogs d on d.cover_photo_id = p.id where p.upload_id is not null union select id from uploads where archive_reason <> '' or liked or public")).scalars())
         blurry = [row.id for row in batch if row.sharpness < BLUR_MAX and row.id not in protected]
         duplicates = {}
         for row in batch:
@@ -580,7 +580,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'appeal'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'public'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():

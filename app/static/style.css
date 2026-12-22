@@ -847,3 +847,11 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .left-out img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; }
 .left-out small { overflow-wrap: anywhere; }
 .left-out form { margin: 0; }
+
+.photo-day { margin: 18px 0 8px; font-size: 1rem; color: var(--muted); }
+.photo-day:first-child { margin-top: 0; }
+.photo { position: relative; }
+.photo-flags { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; pointer-events: none; }
+.photo-flags svg { width: 22px; height: 22px; padding: 3px; border-radius: 50%; background: rgba(18, 26, 22, 0.7); fill: none; stroke: #fff; stroke-width: 2; }
+.photo-flags svg[hidden] { display: none; }
+.photo-flags .flag-liked { fill: var(--sun); stroke: var(--sun); }

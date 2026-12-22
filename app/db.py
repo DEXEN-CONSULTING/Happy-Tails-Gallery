@@ -102,6 +102,8 @@ class Photo(Base):
     indexed: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     people: Mapped[int | None] = mapped_column(SmallInteger)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    liked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     dog: Mapped[Dog] = relationship(back_populates="photos")
@@ -135,6 +137,8 @@ class Upload(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     archive_reason: Mapped[str] = mapped_column(String(20), default="", server_default="")
     keep_id: Mapped[int | None] = mapped_column()
+    liked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")
