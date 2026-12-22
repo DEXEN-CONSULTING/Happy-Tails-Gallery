@@ -35,7 +35,7 @@
   </div>
   <p class="muted small-text swipe-hint">When a photo has more than one dog, the outline shows which one this card is about. Swipe down if both dogs are in it.</p>
   <p class="swipe-progress muted small-text" aria-live="polite" data-progress>{{ cards|length }} photos to go</p>
-  <p class="swipe-undo"><button class="quiet" type="button" data-undo hidden aria-label="Undo the last answer"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Undo</button></p>
+  <p class="swipe-undo"><button class="quiet danger-text" type="button" data-choice="delete">Delete photo</button><button class="quiet" type="button" data-undo hidden aria-label="Undo the last answer"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Undo</button></p>
   <div class="swipe-buttons">
     <button class="button" type="button" data-choice="left" aria-label="It's {{ pair[0].name }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ pair[0].name }}</button>
     <span class="swipe-middle"><button class="quiet" type="button" data-choice="up">Another dog</button><button class="quiet" type="button" data-choice="down">Both</button></span>

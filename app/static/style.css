@@ -863,3 +863,10 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .notice-panel a { display: grid; gap: 2px; align-items: start; padding: 10px 12px; min-height: 56px; }
 .notice-panel small { font-weight: 400; color: var(--muted); }
 .notice-empty { margin: 8px 12px; }
+
+.pick-top { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.pick-top-dog { display: grid; justify-items: center; gap: 6px; padding: 8px 4px; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+.pick-top-dog img { width: 56px; height: 56px; border-radius: 50%; object-fit: cover; background: var(--sand); }
+.pick-top-dog:hover { border-color: var(--gold-deep); }
+.pick-dog-more { display: grid; gap: 8px; }
+.swipe-undo { gap: 8px; }

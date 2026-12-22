@@ -49,9 +49,9 @@ MANY_DOGS = int(os.environ.get("MANY_DOGS", "3"))
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
-EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand", "background": "Not a main dog in the photo"}
+EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand", "background": "Not a main dog in the photo", "skipped": "Skipped in the swipe"}
 MAMBA_MAUI = {"mamba": 16, "maui": 40, "mamba_others": [2642, 2653, 2693, 2743], "maui_others": [3037], "maui_groups": [2371, 2372, 2373, 2376, 2377], "maui_copies": [3080, 3083, 3096, 3099]}
-ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
+ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand", "bad": "Deleted from the swipe"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
@@ -1159,6 +1159,24 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
     face = card_face(photo, db)
     now = datetime.now(UTC)
     token = remember_step(photo.upload_id, db)
+    if choice in ("skip", "delete"):
+        if choice == "delete" and (photo.liked or photo.public):
+            return JSONResponse({"error": "protected"}, status_code=409)
+        if not photo.upload_id or not token:
+            return JSONResponse({"error": "old"}, status_code=409)
+        upload = db.get(Upload, photo.upload_id)
+        if choice == "delete":
+            archive_upload(upload, "bad", db)
+        else:
+            for each in db.scalars(select(Face).where(Face.upload_id == upload.id, Face.dog_id == photo.dog_id)):
+                each.dog_id, each.predicted_dog_id, each.group_key, each.excluded, each.checked_at = None, None, -3, "skipped", now
+            db.flush()
+            db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
+            db.execute(update(Dog).where(Dog.cover_photo_id == photo.id).values(cover_photo_id=None))
+            db.delete(photo)
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        return JSONResponse({"ok": True, "undo": token})
     if choice.isdigit() and db.get(Dog, int(choice)):
         if face:
             move_face(face, int(choice), db)
@@ -1920,7 +1938,7 @@ def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
 
 
-UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review", "checked_at", "candidates", "not_dogs")
+UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review", "checked_at", "candidates", "not_dogs", "excluded")
 UNDO_STEPS: dict[str, dict] = {}
 
 
@@ -1931,12 +1949,24 @@ def remember_step(upload_id: int | None, db: Session):
     UNDO_STEPS[token] = {
         "upload": upload_id,
         "status": db.get(Upload, upload_id).status,
+        "archived_at": db.get(Upload, upload_id).archived_at,
+        "archive_reason": db.get(Upload, upload_id).archive_reason,
         "faces": {face.id: {name: (list(value) if isinstance(value, list) else value) for name in UNDO_FIELDS for value in [getattr(face, name)]} for face in db.scalars(select(Face).where(Face.upload_id == upload_id))},
         "dogs": set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == upload_id))),
     }
     for old in list(UNDO_STEPS)[:-200]:
         UNDO_STEPS.pop(old)
     return token
+
+
+@app.get("/faces/{face_id}/top", dependencies=[Depends(require_staff)])
+def face_top(face_id: int, skip: list[int] = Query([]), db: Session = Depends(get_db)):
+    face = db.get(Face, face_id)
+    if not face:
+        return JSONResponse({"dogs": []})
+    ranked = sorted(((dog_id, score) for dog_id, score in dog_scores(face, db).items() if dog_id not in skip), key=lambda item: -item[1])[:5]
+    dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_([dog_id for dog_id, _ in ranked] or [-1])))}
+    return JSONResponse({"dogs": [card_dog(dogs[dog_id]) for dog_id, _ in ranked if dog_id in dogs]})
 
 
 @app.post("/undo", dependencies=[Depends(require_staff)])
@@ -1960,6 +1990,8 @@ def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
         if db.get(Dog, dog_id):
             link_photo(upload, dog_id, db)
     upload.status = step["status"]
+    upload.archived_at, upload.archive_reason = step["archived_at"], step["archive_reason"]
+    db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=step["archived_at"]))
     db.commit()
     MIXED_CACHE.update(key=None)
     return JSONResponse({"ok": True})
@@ -1971,6 +2003,14 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
     if not face or face.dog_id is not None or len(face.candidates) != 2:
         return JSONResponse({"done": True})
     token = remember_step(face.upload_id, db)
+    if choice in ("skip", "delete"):
+        if choice == "delete" and (face.upload.liked or face.upload.public):
+            return JSONResponse({"error": "protected"}, status_code=409)
+        if choice == "delete":
+            archive_upload(face.upload, "bad", db)
+        face.candidates, face.group_key, face.excluded, face.checked_at = [], -3, "skipped", datetime.now(UTC)
+        db.commit()
+        return JSONResponse({"done": True, "undo": token})
     if choice.isdigit() and int(choice) not in face.candidates and db.get(Dog, int(choice)):
         face.dog_id, face.candidates, face.group_key, face.checked_at, face.confirmed, face.review = int(choice), [], None, datetime.now(UTC), True, False
         link_photo(face.upload, face.dog_id, db)

@@ -414,7 +414,7 @@ document.querySelectorAll("form[data-pick-photos]").forEach((form) => {
   refresh();
 });
 
-const askDog = (root, card) => new Promise((resolve) => {
+const askDog = (root, card, skip) => new Promise((resolve) => {
   const dialog = root.querySelector("[data-pick-dog]");
   if (!dialog) {
     resolve({ unsure: true });
@@ -434,7 +434,34 @@ const askDog = (root, card) => new Promise((resolve) => {
   };
   const picked = () => { if (select.value) done({ dog: select.value }); };
   select.addEventListener("change", picked);
-  dialog.querySelector('[data-pick="unsure"]').onclick = () => done({ unsure: true });
+  const top = dialog.querySelector("[data-pick-top]");
+  const topNote = dialog.querySelector("[data-pick-top-note]");
+  top.replaceChildren();
+  topNote.hidden = true;
+  if (card.dataset.face) {
+    const query = new URLSearchParams(skip.filter(Boolean).map((id) => ["skip", id]));
+    fetch(`/faces/${card.dataset.face}/top?${query}`).then((response) => (response.ok ? response.json() : { dogs: [] })).then(({ dogs }) => {
+      if (answered) return;
+      topNote.hidden = !dogs.length;
+      top.replaceChildren(...dogs.map((dog) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "pick-top-dog";
+        const face = document.createElement("img");
+        face.src = dog.thumb || document.querySelector("link[rel=icon]")?.href || "";
+        face.alt = "";
+        const name = document.createElement("span");
+        name.textContent = dog.name;
+        button.append(face, name);
+        button.addEventListener("click", () => done({ dog: String(dog.id) }));
+        return button;
+      }));
+    }).catch(() => {});
+  }
+  const unsure = dialog.querySelector('[data-pick="unsure"]');
+  if (unsure) unsure.onclick = () => done({ unsure: true });
+  dialog.querySelector('[data-pick="skip"]').onclick = () => done({ skip: true });
+  dialog.querySelector('[data-pick="delete"]').onclick = () => done({ remove: true });
   dialog.querySelector('[data-pick="cancel"]').onclick = () => done({ cancel: true });
   dialog.addEventListener("close", () => done({ cancel: true }), { once: true });
   dialog.showModal();
@@ -544,11 +571,11 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
     empty.hidden = Boolean(top());
   };
   const top = swipeable(swipe, async (card, direction) => {
-    let choice = direction === "down" ? "both" : ids[direction];
+    let choice = direction === "down" ? "both" : direction === "delete" ? "delete" : ids[direction];
     if (direction === "up") {
-      const answer = await askDog(swipe, card);
+      const answer = await askDog(swipe, card, [ids.left, ids.right]);
       if (answer.cancel) return true;
-      choice = answer.dog || "neither";
+      choice = answer.skip ? "skip" : answer.remove ? "delete" : answer.dog || "neither";
     }
     const body = new FormData();
     body.append("photo_id", card.dataset.photo);
@@ -557,7 +584,7 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
     body.append("dogs", ids.right);
     const response = await fetch("/cleanup/swipe", { method: "POST", body }).catch(() => null);
     if (!response || !response.ok) {
-      progress.textContent = "That one didn't save. Please try again.";
+      progress.textContent = response?.status === 409 ? "This photo has a Like or is public, so it stays." : "That one didn't save. Please try again.";
       return true;
     }
     const result = await response.json().catch(() => ({}));
@@ -595,17 +622,17 @@ document.querySelectorAll("[data-sort]").forEach((sort) => {
     });
   };
   const top = swipeable(sort, async (card, direction) => {
-    let choice = card.dataset[`${direction}Id`];
+    let choice = direction === "delete" ? "delete" : card.dataset[`${direction}Id`];
     if (direction === "up") {
-      const answer = await askDog(sort, card);
+      const answer = await askDog(sort, card, [card.dataset.leftId, card.dataset.rightId]);
       if (answer.cancel) return true;
-      choice = answer.dog || "neither";
+      choice = answer.skip ? "skip" : answer.remove ? "delete" : answer.dog || "neither";
     }
     const body = new FormData();
     body.append("choice", choice);
     const response = await fetch(`/sort/${card.dataset.face}`, { method: "POST", body }).catch(() => null);
     if (!response || !response.ok) {
-      progress.textContent = "That one didn't save. Please try again.";
+      progress.textContent = response?.status === 409 ? "This photo has a Like or is public, so it stays." : "That one didn't save. Please try again.";
       return true;
     }
     const result = await response.json();

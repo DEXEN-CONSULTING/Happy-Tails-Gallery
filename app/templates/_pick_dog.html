@@ -1,13 +1,19 @@
 <dialog class="pick-dog" data-pick-dog>
   <h2>Which dog is it, then?</h2>
-  <label class="sr-only" for="pick-dog-select">Dog</label>
-  <select id="pick-dog-select" data-dog-picker data-pick-select>
-    <option value="" disabled selected hidden>Choose the dog</option>
-    {% for dog in everyone %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}{% if not dog.present %} (not here){% endif %}</option>{% endfor %}
-  </select>
-  <a class="button" data-pick-new href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Create new dog</a>
+  <p class="muted small-text" data-pick-top-note>The dogs it looks most like:</p>
+  <div class="pick-top" data-pick-top></div>
+  <div class="pick-dog-more">
+    <label class="sr-only" for="pick-dog-select">Find another dog</label>
+    <select id="pick-dog-select" data-dog-picker data-pick-select>
+      <option value="" disabled selected hidden>Find another dog</option>
+      {% for dog in everyone %}<option value="{{ dog.id }}" data-thumb="{{ small_url(dog.cover.thumb_key) if dog.cover else '' }}">{{ dog.name }}{% if not dog.present %} (not here){% endif %}</option>{% endfor %}
+    </select>
+    <a class="button" data-pick-new href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a new dog</a>
+  </div>
   <div class="pick-dog-actions">
-    <button class="quiet" type="button" data-pick="unsure">{{ unsure_label }}</button>
+    <button class="quiet" type="button" data-pick="skip">None of these, skip this photo</button>
+    <button class="quiet danger-text" type="button" data-pick="delete">Delete photo</button>
+    {% if unsure_label %}<button class="quiet" type="button" data-pick="unsure">{{ unsure_label }}</button>{% endif %}
     <button class="quiet" type="button" data-pick="cancel">Cancel</button>
   </div>
 </dialog>
