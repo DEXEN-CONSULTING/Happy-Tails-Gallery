@@ -2078,12 +2078,18 @@ def toby_cover_photo():
         print(f"toby face14 moved upload={upload.id}", flush=True)
 
 
+def find_stevie(db: Session):
+    found = db.scalars(select(Dog).where(Dog.name.ilike("%stev%") | Dog.name.ilike("%stiv%") | Dog.name.ilike("%stef%"))).all()
+    print(f"stevie lookup dogs={[(dog.id, dog.name) for dog in found]} all={sorted(db.scalars(select(Dog.name)).all())}", flush=True)
+    return found[0] if len(found) == 1 else None
+
+
 @app.on_event("startup")
 def audit_stevie_maui():
     with SessionLocal() as db:
         if setting("audit_stevie_maui", db):
             return
-        stevie = db.scalar(select(Dog).where(Dog.name.ilike("stevie%")))
+        stevie = find_stevie(db)
         maui = db.get(Dog, MAMBA_MAUI["maui"])
         if not stevie or not maui:
             print("stevie maui audit skipped", flush=True)
@@ -2122,7 +2128,7 @@ def audit_biscuit_stevie():
             print(f"rudy19 now face={face_id} dog={db.get(Dog, face.dog_id).name if face and face.dog_id else None} photo={photo} upload={face.upload_id if face else None}", flush=True)
         if setting("audit_biscuit_stevie", db):
             return
-        stevie = db.scalar(select(Dog).where(Dog.name.ilike("stevie%")))
+        stevie = find_stevie(db)
         biscuit = db.scalar(select(Dog).where(Dog.name.ilike("biscuit%")))
         if not stevie or not biscuit:
             print("biscuit stevie audit skipped", flush=True)
