@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import os
 from datetime import date, datetime
 
@@ -72,6 +73,8 @@ class Dog(Base):
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
     share_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     cover_photo_id: Mapped[int | None]
+    cover_key: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    cover_crop: Mapped[str] = mapped_column(String(80), default="", server_default="")
     present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -80,7 +83,10 @@ class Dog(Base):
 
     @property
     def cover(self):
-        return next((photo for photo in self.photos if photo.id == self.cover_photo_id), self.photos[-1] if self.photos else None)
+        photo = next((photo for photo in self.photos if photo.id == self.cover_photo_id), self.photos[-1] if self.photos else None)
+        if photo and self.cover_key and photo.id == self.cover_photo_id and self.cover_crop.startswith(f"{photo.id},"):
+            return SimpleNamespace(id=photo.id, thumb_key=self.cover_key, web_key=photo.web_key, original_key=photo.original_key, filename=photo.filename, width=720, height=720)
+        return photo
 
 
 class Photo(Base):
@@ -166,6 +172,7 @@ class Face(Base):
     excluded: Mapped[str] = mapped_column(String(20), default="", server_default="")
     reference: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    skip_reference: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     box: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
     vector: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

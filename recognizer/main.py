@@ -464,7 +464,7 @@ def refs_from(connection):
 
 
 def pick_references(connection):
-    rows = connection.execute(text("select id, dog_id, vector, pinned from faces where dog_id is not null and confirmed and not review and excluded = '' order by dog_id, pinned desc, id")).all()
+    rows = connection.execute(text("select id, dog_id, vector, pinned from faces where dog_id is not null and confirmed and not review and excluded = '' and not skip_reference order by dog_id, pinned desc, id")).all()
     chosen = []
     for dog_id in sorted({row.dog_id for row in rows}):
         group = [row for row in rows if row.dog_id == dog_id]
@@ -638,7 +638,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'pinned'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'skip_reference'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():

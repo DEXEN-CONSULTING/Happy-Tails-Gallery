@@ -76,7 +76,9 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE albums ADD COLUMN IF NOT EXISTS reveal_until DATE"))
     connection.execute(text("ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE"))
-    for column in ("reference", "pinned"):
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS cover_key VARCHAR(300) NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS cover_crop VARCHAR(80) NOT NULL DEFAULT ''"))
+    for column in ("reference", "pinned", "skip_reference"):
         connection.execute(text(f"ALTER TABLE faces ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT false"))
     for table in ("uploads", "dog_photos"):
         for column in ("liked", "public"):
@@ -898,7 +900,8 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     others = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id != dog_id).order_by(Dog.present.desc(), Dog.name)).all()
     marks = db.execute(select(Face.upload_id, Face.photo_id, Face.reference, Face.pinned).where(Face.dog_id == dog.id, Face.reference.is_(True) | Face.pinned.is_(True))).all()
     references = {("upload", row.upload_id) if row.upload_id else ("photo", row.photo_id): "pinned" if row.pinned else "auto" for row in marks}
-    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == ""))})
+    reference_photos = [photo for photo in dog.photos if references.get(("upload", photo.upload_id) if photo.upload_id else ("photo", photo.id))]
+    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "reference_photos": reference_photos, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == ""))})
 
 
 @app.post("/photos/{photo_id}/reference", dependencies=[Depends(require_staff)])
@@ -912,6 +915,7 @@ def toggle_reference(photo_id: int, value: str = Form(...), db: Session = Depend
     for face in faces[:1]:
         face.pinned = value == "1"
         face.reference = value == "1"
+        face.skip_reference = value != "1"
         face.confirmed, face.review, face.excluded, face.checked_at = True, False, "", datetime.now(UTC)
     db.commit()
     start_recognizer()
@@ -1039,9 +1043,41 @@ def upload_photos(request: Request, dog_id: int, files: list[UploadFile], db: Se
 @app.post("/photos/{photo_id}/cover", dependencies=[Depends(require_staff)])
 def set_cover(photo_id: int, db: Session = Depends(get_db)):
     photo = get_photo(photo_id, db)
-    photo.dog.cover_photo_id = photo.id
+    return RedirectResponse(f"/dogs/{photo.dog_id}/cover?photo={photo.id}", status_code=303)
+
+
+@app.get("/dogs/{dog_id}/cover", dependencies=[Depends(require_staff)])
+def cover_editor(request: Request, dog_id: int, photo: int | None = None, db: Session = Depends(get_db)):
+    dog = get_dog(dog_id, db)
+    chosen = db.get(Photo, photo) if photo else db.get(Photo, dog.cover_photo_id) if dog.cover_photo_id else None
+    if not chosen or chosen.dog_id != dog.id:
+        chosen = dog.photos[-1] if dog.photos else None
+    if not chosen:
+        return RedirectResponse(f"/dogs/{dog.id}", status_code=303)
+    crop = [float(value) for value in dog.cover_crop.split(",")[1:]] if dog.cover_crop.startswith(f"{chosen.id},") else []
+    return templates.TemplateResponse(request, "cover.html", {"dog": dog, "photo": chosen, "crop": crop})
+
+
+@app.post("/dogs/{dog_id}/cover", dependencies=[Depends(require_staff)])
+def save_cover(dog_id: int, photo_id: int = Form(...), left: float = Form(0.0), top: float = Form(0.0), size: float = Form(1.0), db: Session = Depends(get_db)):
+    dog = get_dog(dog_id, db)
+    photo = get_photo(photo_id, db)
+    if photo.dog_id != dog.id:
+        raise HTTPException(status_code=400)
+    image = Image.open(io.BytesIO(storage.get(photo.web_key))).convert("RGB")
+    side = min(image.width, image.height) * min(max(size, 0.05), 1.0)
+    x = min(max(left * image.width, 0.0), image.width - side)
+    y = min(max(top * image.height, 0.0), image.height - side)
+    square = image.crop((round(x), round(y), round(x + side), round(y + side))).resize((720, 720), Image.LANCZOS)
+    buffer = io.BytesIO()
+    square.save(buffer, "JPEG", quality=88, optimize=True, progressive=True)
+    key = f"covers/{dog.id}/{uuid4().hex}.jpg"
+    storage.put(key, buffer.getvalue(), "image/jpeg")
+    if dog.cover_key:
+        storage.delete([dog.cover_key])
+    dog.cover_photo_id, dog.cover_key, dog.cover_crop = photo.id, key, f"{photo.id},{x / image.width:.4f},{y / image.height:.4f},{side / min(image.width, image.height):.4f}"
     db.commit()
-    return RedirectResponse(f"/dogs/{photo.dog_id}", status_code=303)
+    return RedirectResponse(f"/dogs/{dog.id}", status_code=303)
 
 
 @app.post("/photos/{photo_id}/delete", dependencies=[Depends(require_admin)])

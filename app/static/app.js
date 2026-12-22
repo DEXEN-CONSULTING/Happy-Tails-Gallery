@@ -893,3 +893,74 @@ document.querySelectorAll("[data-select-bar]").forEach((bar) => {
   toast.querySelector("[data-select-done]").addEventListener("click", () => location.reload());
   refresh();
 });
+
+document.querySelectorAll("[data-cover-editor]").forEach((editor) => {
+  const frame = editor.querySelector("[data-cover-frame]");
+  const image = editor.querySelector("[data-cover-image]");
+  const slider = editor.querySelector("[data-cover-zoom]");
+  const form = editor.querySelector("form");
+  const width = Number(editor.dataset.width);
+  const height = Number(editor.dataset.height);
+  const short = Math.min(width, height);
+  let zoom = editor.dataset.size ? 1 / Number(editor.dataset.size) : 1;
+  let left = editor.dataset.left ? Number(editor.dataset.left) : (width - short) / 2 / width;
+  let top = editor.dataset.top ? Number(editor.dataset.top) : (height - short) / 2 / height;
+  const clamp = () => {
+    const side = short / zoom;
+    left = Math.min(Math.max(left, 0), (width - side) / width);
+    top = Math.min(Math.max(top, 0), (height - side) / height);
+  };
+  const draw = () => {
+    clamp();
+    const scale = frame.clientWidth / (short / zoom);
+    image.style.width = `${width * scale}px`;
+    image.style.height = `${height * scale}px`;
+    image.style.transform = `translate(${-left * width * scale}px, ${-top * height * scale}px)`;
+    slider.value = zoom;
+    form.elements.left.value = left.toFixed(4);
+    form.elements.top.value = top.toFixed(4);
+    form.elements.size.value = (1 / zoom).toFixed(4);
+  };
+  const zoomTo = (next) => {
+    const before = short / zoom;
+    zoom = Math.min(Math.max(next, 1), 5);
+    const after = short / zoom;
+    left += (before - after) / 2 / width;
+    top += (before - after) / 2 / height;
+    draw();
+  };
+  const pointers = new Map();
+  let spread = 0;
+  frame.addEventListener("pointerdown", (event) => { frame.setPointerCapture(event.pointerId); pointers.set(event.pointerId, { x: event.clientX, y: event.clientY }); });
+  frame.addEventListener("pointermove", (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    const last = pointers.get(event.pointerId);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const now = Math.hypot(a.x - b.x, a.y - b.y);
+      if (spread) zoomTo(zoom * (now / spread));
+      spread = now;
+      return;
+    }
+    const scale = frame.clientWidth / (short / zoom);
+    left -= (event.clientX - last.x) / scale / width;
+    top -= (event.clientY - last.y) / scale / height;
+    draw();
+  });
+  ["pointerup", "pointercancel"].forEach((name) => frame.addEventListener(name, (event) => { pointers.delete(event.pointerId); spread = 0; }));
+  frame.addEventListener("wheel", (event) => { event.preventDefault(); zoomTo(zoom * (event.deltaY < 0 ? 1.08 : 1 / 1.08)); }, { passive: false });
+  slider.addEventListener("input", () => zoomTo(Number(slider.value)));
+  addEventListener("resize", draw);
+  if (image.complete) draw(); else image.addEventListener("load", draw);
+  draw();
+});
+
+document.querySelectorAll("[data-reference-remove]").forEach((button) => button.addEventListener("click", async () => {
+  const body = new FormData();
+  body.append("value", "");
+  button.disabled = true;
+  const response = await fetch(`/photos/${button.dataset.referenceRemove}/reference`, { method: "POST", body }).catch(() => null);
+  if (response && response.ok) button.closest("li").remove();
+  else button.disabled = false;
+}));

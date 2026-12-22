@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Main photo · {{ dog.name }} · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/dogs/{{ dog.id }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ dog.name }}</a>
+<h1>Main photo</h1>
+<p class="muted">Drag the photo to center {{ dog.name }}, and pinch or use the slider to zoom.</p>
+<section class="card cover-editor" data-cover-editor data-width="{{ photo.width }}" data-height="{{ photo.height }}"{% if crop %} data-left="{{ crop[0] }}" data-top="{{ crop[1] }}" data-size="{{ crop[2] }}"{% endif %}>
+  <div class="cover-frame" data-cover-frame>
+    <img src="{{ photo_url(photo.web_key) }}" alt="Main photo of {{ dog.name }}" draggable="false" data-cover-image>
+  </div>
+  <label class="cover-zoom">Zoom
+    <input type="range" min="1" max="5" step="0.01" value="1" data-cover-zoom>
+  </label>
+  <form method="post" action="/dogs/{{ dog.id }}/cover" class="cover-actions">
+    <input type="hidden" name="photo_id" value="{{ photo.id }}">
+    <input type="hidden" name="left" value="0">
+    <input type="hidden" name="top" value="0">
+    <input type="hidden" name="size" value="1">
+    <a class="button" href="/dogs/{{ dog.id }}">Cancel</a>
+    <button class="primary" type="submit">Save main photo</button>
+  </form>
+</section>
+{% endblock %}
