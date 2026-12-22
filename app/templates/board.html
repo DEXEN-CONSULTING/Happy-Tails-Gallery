@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Board · Happy Tails{% endblock %}
-{% macro dates(card) %}{% if card.arrival or card.departure %}<span class="kc-dates" aria-hidden="true">{% if card.departure %}<span>{{ card.departure|board_date }}</span>{% endif %}{% if card.arrival %}<span>{{ card.arrival|board_date }}</span>{% endif %}</span>{% endif %}{% endmacro %}
+{% macro dates(card) %}{% if card.arrival or card.departure %}<span class="kc-dates" title="Stay: {{ stay_range(card.arrival, card.departure) }}"><span>{{ stay_range(card.arrival, card.departure) }}</span></span>{% endif %}{% endmacro %}
 {% macro kennel_card(card, compact=False) %}
 <li class="kc kc-{{ card.status or 'off' }}{% if compact %} kc-compact{% endif %}" data-name="{{ card.name|lower }}">
   <button type="button" class="kc-open" data-card-open="card-{{ card.dog_id }}" aria-label="{{ card.name }}{% if card.status %}, {{ statuses[card.status] }}{% else %}, doesn't eat this meal{% endif %}">

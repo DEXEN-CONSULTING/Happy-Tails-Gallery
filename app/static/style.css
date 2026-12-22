@@ -1000,8 +1000,8 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .kc-slip .kc-med { color: #9b2232; }
 .kc-slip-off { color: #6a6d66; }
 .kc-body { position: relative; flex: 1; display: flex; align-items: center; gap: 12px; min-height: 118px; padding: 22px 12px 14px 36px; background: #fff; border: 1px solid #d9d9d4; border-radius: 6px; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 3px 10px rgba(0, 0, 0, 0.12); transition: background-color 0.2s ease, box-shadow 0.2s ease; }
-.kc-dates { position: absolute; left: 6px; top: 12px; bottom: 12px; display: flex; flex-direction: column-reverse; justify-content: space-around; width: 22px; border-right: 1px solid #e1e1dc; }
-.kc-dates span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 0.66rem; color: #4b4e48; white-space: nowrap; }
+.kc-dates { position: absolute; left: 6px; top: 8px; bottom: 8px; display: flex; align-items: center; justify-content: center; width: 22px; overflow: hidden; border-right: 1px solid #e1e1dc; }
+.kc-dates span { writing-mode: vertical-rl; transform: rotate(180deg); max-height: 100%; overflow: hidden; font-size: 0.6rem; font-weight: 600; letter-spacing: 0.01em; line-height: 1; color: #4b4e48; white-space: nowrap; }
 .kc-photo { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; flex: none; filter: grayscale(1) contrast(1.05); border: 2px solid #eee; }
 .kc-photo-empty { display: grid; place-items: center; background: #efefeb; color: #9a9d95; }
 .kc-text { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding-right: 40px; }

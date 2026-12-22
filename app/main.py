@@ -160,7 +160,18 @@ def by_day(photos):
 
 
 templates.env.filters["by_day"] = by_day
+def stay_range(arrival, departure):
+    start, end = [date.fromisoformat(value) if isinstance(value, str) else value for value in (arrival, departure)]
+    label = lambda day: day.strftime("%b %-d")
+    if start and end and start == end:
+        return label(start)
+    if start and end:
+        return f"{label(start)} – {end.day if (start.year, start.month) == (end.year, end.month) else label(end)}"
+    return f"{label(start)} –" if start else f"– {label(end)}" if end else ""
+
+
 templates.env.filters["board_date"] = lambda value: (date.fromisoformat(value) if isinstance(value, str) else value).strftime("%a %b %-d")
+templates.env.globals["stay_range"] = stay_range
 templates.env.filters["board_time"] = lambda value: datetime.fromisoformat(value).astimezone(LOCAL_TZ).strftime("%-I:%M %p")
 templates.env.filters["day_label"] = lambda photo: by_day([photo])[0][0]
 
