@@ -56,6 +56,8 @@ DUPLICATE_MINUTES = float(os.getenv("DUPLICATE_MINUTES", "3"))
 TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
 TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 SECOND_DOG = float(os.getenv("SECOND_DOG", "0.75"))
+EDGE_DOG = float(os.getenv("EDGE_DOG", "0.08"))
+TINY_DOG = float(os.getenv("TINY_DOG", "0.012"))
 TIE_GAP = float(os.getenv("TIE_GAP", "0.05"))
 REFERENCE_MIN = int(os.getenv("REFERENCE_MIN", "4"))
 REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))
@@ -284,17 +286,28 @@ def tidy(engine):
     return bool(rows) or len(batch) == TIDY_BATCH
 
 
+def upload_step(connection, upload_id):
+    upload = connection.execute(text("select status, archived_at, archive_reason, liked, public from uploads where id = :id"), {"id": upload_id}).mappings().first()
+    saved = connection.execute(text("select id, dog_id, predicted_dog_id, group_key, confirmed, review, checked_at, candidates, not_dogs, excluded, reference, pinned, skip_reference from faces where upload_id = :id"), {"id": upload_id}).mappings().all()
+    return json.loads(json.dumps({"upload": upload_id, **upload, "faces": {str(row["id"]): {name: value for name, value in row.items() if name != "id"} for row in saved}, "dogs": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": upload_id}).scalars().all())}, default=str))
+
+
 def background_faces(engine):
     with engine.begin() as connection:
         connection.execute(text("create table if not exists face_backgrounds (face_id integer primary key, area real, sharpness real, background boolean not null default false, checked_at timestamptz not null default now())"))
         if not connection.execute(text("select 1 from recognizer_settings where name = 'background_start'")).first():
             connection.execute(text("insert into face_backgrounds (face_id) select id from faces where dog_id is not null or confirmed or review on conflict do nothing"))
             connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('background_start', 1, now())"))
-        uploads = connection.execute(text("select u.id, u.web_key from uploads u where u.archived_at is null and u.status = 'done' and exists (select 1 from faces f where f.upload_id = u.id and cardinality(f.box) = 4 and not f.confirmed and not f.review and f.id not in (select face_id from face_backgrounds)) order by u.id desc limit :limit"), {"limit": BACKGROUND_BATCH}).all()
+        if not connection.execute(text("select 1 from recognizer_settings where name = 'background_v2'")).first():
+            again = connection.execute(text("update face_backgrounds b set area = null from faces f where f.id = b.face_id and not b.background and not f.confirmed and not f.review")).rowcount
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('background_v2', 1, now())"))
+            print(f"main dog check queued again faces={again}", flush=True)
+        uploads = connection.execute(text("select u.id, u.web_key from uploads u where u.archived_at is null and u.status = 'done' and exists (select 1 from faces f where f.upload_id = u.id and cardinality(f.box) = 4 and not f.confirmed and not f.review and f.id not in (select face_id from face_backgrounds where area is not null)) order by u.id desc limit :limit"), {"limit": BACKGROUND_BATCH}).all()
     found = {"swipe": 0, "waiting": 0, "sorted": 0}
+    steps, items = [], []
     for upload in uploads:
         with engine.begin() as connection:
-            faces = connection.execute(text("select id, dog_id, box, confirmed, review, group_key, candidates, (id in (select face_id from face_backgrounds)) as checked from faces where upload_id = :id order by id"), {"id": upload.id}).all()
+            faces = connection.execute(text("select id, dog_id, box, confirmed, review, group_key, candidates, (id in (select face_id from face_backgrounds where area is not null)) as checked from faces where upload_id = :id order by id"), {"id": upload.id}).all()
         try:
             gray = cv2.cvtColor(np.asarray(load(upload.web_key)), cv2.COLOR_RGB2GRAY)
         except Exception as error:
@@ -308,32 +321,41 @@ def background_faces(engine):
             left, top, right, bottom = face.box
             region = gray[max(int(top * height), 0):max(int(bottom * height), 1), max(int(left * width), 0):max(int(right * width), 1)]
             if region.size < 16:
-                measures[face.id] = ((right - left) * (bottom - top), 0.0, (left + right) / 2, (top + bottom) / 2)
+                measures[face.id] = ((right - left) * (bottom - top), 0.0, (left + right) / 2, (top + bottom) / 2, True)
                 continue
             low, high = np.percentile(region, (1, 99))
             region = np.clip((region.astype(np.float32) - low) * (255.0 / max(high - low, 1.0)), 0, 255).astype(np.uint8)
             scale = min(1.0, 256 / max(region.shape))
             region = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
-            measures[face.id] = ((right - left) * (bottom - top), float(cv2.Laplacian(region, cv2.CV_64F).var()), (left + right) / 2, (top + bottom) / 2)
+            measures[face.id] = ((right - left) * (bottom - top), float(cv2.Laplacian(region, cv2.CV_64F).var()), (left + right) / 2, (top + bottom) / 2, min(left, top) <= 0.01 or max(right, bottom) >= 0.99)
         largest = max((value[0] for value in measures.values()), default=0.0) or 1.0
         sharpest = max((value[1] for value in measures.values()), default=0.0) or 1.0
-        prominence = {face_id: (area / largest) ** 0.5 * (sharpness / sharpest) ** 0.5 * (1.0 - 0.5 * min(1.0, ((x - 0.5) ** 2 + (y - 0.5) ** 2) ** 0.5 / 0.7071)) for face_id, (area, sharpness, x, y) in measures.items()}
+        prominence = {face_id: (area / largest) ** 0.5 * (sharpness / sharpest) ** 0.5 * (1.0 - 0.5 * min(1.0, ((x - 0.5) ** 2 + (y - 0.5) ** 2) ** 0.5 / 0.7071)) * (0.6 if cut and area < 0.25 else 1.0) for face_id, (area, sharpness, x, y, cut) in measures.items()}
         ranked = sorted(prominence, key=lambda face_id: -prominence[face_id])
         close = [face_id for face_id in ranked if prominence[face_id] >= SECOND_DOG * prominence[ranked[0]]] if ranked else []
         main = set(close) if len(close) >= MANY_DOGS else set(close[:2])
         with engine.begin() as connection:
+            step = upload_step(connection, upload.id)
+            aside = 0
             for face in faces:
                 if face.checked or face.confirmed or face.review or face.id not in measures:
                     continue
                 area, sharpness = measures[face.id][:2]
-                background = len(measures) > 1 and face.id not in main
+                background = len(measures) > 1 and face.id not in main or measures[face.id][0] < TINY_DOG or measures[face.id][4] and measures[face.id][0] < EDGE_DOG
                 connection.execute(text("insert into face_backgrounds (face_id, area, sharpness, background) values (:id, :area, :sharpness, :background) on conflict (face_id) do update set area = excluded.area, sharpness = excluded.sharpness, background = excluded.background, checked_at = now()"), {"id": face.id, "area": area, "sharpness": sharpness, "background": background})
                 if not background:
                     continue
                 found["sorted" if face.dog_id else "swipe" if face.group_key is None and len(face.candidates or []) == 2 else "waiting"] += 1
+                aside += 1
                 connection.execute(text("update faces set excluded = 'background', group_key = -3, candidates = '{}', dog_id = null, predicted_dog_id = null where id = :id"), {"id": face.id})
                 if face.dog_id and not connection.execute(text("select 1 from faces where upload_id = :upload and dog_id = :dog and id <> :id"), {"upload": upload.id, "dog": face.dog_id, "id": face.id}).first():
-                    connection.execute(text("delete from dog_photos p where p.upload_id = :upload and p.dog_id = :dog and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": upload.id, "dog": face.dog_id})
+                    connection.execute(text("delete from dog_photos p where p.upload_id = :upload and p.dog_id = :dog and not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": upload.id, "dog": face.dog_id})
+            if aside:
+                steps.append(step)
+                items.append({"upload": upload.id, "before": step["dogs"], "after": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": upload.id}).scalars().all()), "note": "Dog in the background, not the main one: no longer asked about"})
+    if items:
+        with engine.begin() as connection:
+            connection.execute(text("insert into change_log (actor, source, kind, title, count, steps, items) values ('Main dog check', 'script', 'background', :title, :count, :steps, :items)"), {"title": f"Set aside background dogs in {len(items)} photo{'' if len(items) == 1 else 's'}", "count": len(items), "steps": json.dumps(steps), "items": json.dumps(items)})
     if any(found.values()):
         print(f"set aside dogs that are not the main dogs of the photo swipe={found['swipe']} waiting={found['waiting']} newly_sorted={found['sorted']} uploads_checked={len(uploads)}", flush=True)
     return len(uploads) == BACKGROUND_BATCH
@@ -403,9 +425,7 @@ def reference_audit(connection, match):
         if top == face.dog_id or gap <= 0 or face.confirmed and gap < TIE_GAP:
             continue
         if face.upload_id not in steps:
-            upload = connection.execute(text("select status, archived_at, archive_reason, liked, public from uploads where id = :id"), {"id": face.upload_id}).mappings().first()
-            saved = connection.execute(text("select id, dog_id, predicted_dog_id, group_key, confirmed, review, checked_at, candidates, not_dogs, excluded, reference, pinned, skip_reference from faces where upload_id = :id"), {"id": face.upload_id}).mappings().all()
-            steps[face.upload_id] = json.loads(json.dumps({"upload": face.upload_id, **upload, "faces": {str(row["id"]): {name: value for name, value in row.items() if name != "id"} for row in saved}, "dogs": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": face.upload_id}).scalars().all())}, default=str))
+            steps[face.upload_id] = upload_step(connection, face.upload_id)
         notes[face.upload_id] = f"{'Marked for review' if face.confirmed else 'Moved' if gap >= TIE_GAP and scores[top] >= match else 'Back to the swipe'}: looks more like {names.get(top, top)} (by {gap:.2f})"
         if face.confirmed:
             if gap >= TIE_GAP:
