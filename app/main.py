@@ -2192,3 +2192,77 @@ def toby_vs_elsa():
             photo = db.scalar(select(Photo.id).where(Photo.upload_id == row.upload_id, Photo.dog_id == elsa.id)) if row.upload_id else row.photo_id
             taken = (upload.camera_taken_at or upload.taken_at) if upload else None
             print(f"elsa face={row.id} photo={photo} confirmed={row.confirmed} excluded={row.excluded or '-'} to_p3435={vectors[row.id] @ anchor:.2f} to_toby={vectors[row.id] @ toby_centre:.2f} to_elsa_confirmed={vectors[row.id] @ elsa_centre:.2f} taken={taken}", flush=True)
+
+
+@app.on_event("startup")
+def classify_swipe_pairs():
+    with SessionLocal() as db:
+        if setting("swipe_pairs_dec22", db):
+            return
+        swiping = (Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2)
+        first, second = func.least(Face.candidates[1], Face.candidates[2]), func.greatest(Face.candidates[1], Face.candidates[2])
+        pairs = db.execute(select(first, second, func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(*swiping).group_by(first, second).having(func.count(Face.id) >= SWIPE_PAIR_MIN)).all()
+        rows = db.execute(select(Face.dog_id, Face.vector).where(Face.dog_id.is_not(None), Face.review.is_(False), Face.excluded == "")).all()
+        labels = np.array([row.dog_id for row in rows])
+        matrix = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+        names = dict(db.execute(select(Dog.id, Dog.name)).all())
+        record, summary = [], []
+        def score(face, dog_id):
+            return float((matrix[labels == dog_id] @ np.frombuffer(face.vector, dtype=np.float32)).max()) if (labels == dog_id).any() else 0.0
+        for a, b, count in pairs:
+            if a not in names or b not in names:
+                continue
+            swipes = db.scalars(select(Face).join(Upload, Upload.id == Face.upload_id).where(*swiping, first == a, second == b)).all()
+            by_photo = {}
+            for face in swipes:
+                by_photo.setdefault(face.upload_id, []).append(face)
+            both = single = left = 0
+            for upload_id, waiting in by_photo.items():
+                named = {dog_id for dog_id in db.scalars(select(Face.dog_id).where(Face.upload_id == upload_id, Face.dog_id.is_not(None)))}
+                choice = {}
+                if len(waiting) == 2:
+                    one, two = waiting
+                    straight = score(one, a) + score(two, b)
+                    crossed = score(one, b) + score(two, a)
+                    choice = {one.id: a, two.id: b} if straight >= crossed else {one.id: b, two.id: a}
+                elif len(waiting) == 1 and len(named & {a, b}) == 1:
+                    choice = {waiting[0].id: ({a, b} - named).pop()}
+                elif len(waiting) == 1:
+                    gap = score(waiting[0], a) - score(waiting[0], b)
+                    if abs(gap) >= 0.03:
+                        choice = {waiting[0].id: a if gap > 0 else b}
+                if not choice:
+                    left += len(waiting)
+                    continue
+                upload = db.get(Upload, upload_id)
+                for face in waiting:
+                    if face.id in choice:
+                        record.append([face.id, list(face.candidates)])
+                        face.dog_id = face.predicted_dog_id = choice[face.id]
+                        face.candidates = []
+                        link_photo(upload, choice[face.id], db)
+                if len(choice) == 2 or len(waiting) == 1 and named & {a, b}:
+                    both += 1
+                else:
+                    single += 1
+            summary.append(f"{names[a]}/{names[b]} faces={count} photos_both={both} photos_one={single} still_swipe={left}")
+        db.add(AppSetting(name="swipe_pairs_dec22", value=json.dumps(record)))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        print(f"swipe pairs sorted faces={len(record)} " + " | ".join(summary), flush=True)
+    start_recognizer()
+
+
+@app.on_event("startup")
+def toby_samples():
+    with SessionLocal() as db:
+        anchor = db.get(Face, 805)
+        if not anchor:
+            return
+        vector = np.frombuffer(anchor.vector, dtype=np.float32)
+        rows = db.execute(select(Face.id, Face.upload_id, Face.confirmed, Face.vector).where(Face.dog_id == RUDY_TO_TOBY["toby"])).all()
+        scored = sorted(((float(np.frombuffer(row.vector, dtype=np.float32) @ vector), row) for row in rows), key=lambda item: item[0])
+        for value, row in scored[:4] + scored[-4:]:
+            photo = db.scalar(select(Photo.id).where(Photo.upload_id == row.upload_id, Photo.dog_id == RUDY_TO_TOBY["toby"])) if row.upload_id else None
+            print(f"toby sample face={row.id} photo={photo} confirmed={row.confirmed} to_p3435={value:.2f}", flush=True)
+        print(f"toby to_p3435 above_0.6={sum(value >= 0.6 for value, _ in scored)} of {len(scored)}", flush=True)
