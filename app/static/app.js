@@ -896,7 +896,6 @@ document.querySelectorAll("[data-select-bar]").forEach((bar) => {
 document.querySelectorAll("[data-cover-editor]").forEach((editor) => {
   const frame = editor.querySelector("[data-cover-frame]");
   const image = editor.querySelector("[data-cover-image]");
-  const slider = editor.querySelector("[data-cover-zoom]");
   const form = editor.querySelector("form");
   const width = Number(editor.dataset.width);
   const height = Number(editor.dataset.height);
@@ -915,7 +914,6 @@ document.querySelectorAll("[data-cover-editor]").forEach((editor) => {
     image.style.width = `${width * scale}px`;
     image.style.height = `${height * scale}px`;
     image.style.transform = `translate(${-left * width * scale}px, ${-top * height * scale}px)`;
-    slider.value = zoom;
     form.elements.left.value = left.toFixed(4);
     form.elements.top.value = top.toFixed(4);
     form.elements.size.value = (1 / zoom).toFixed(4);
@@ -949,7 +947,6 @@ document.querySelectorAll("[data-cover-editor]").forEach((editor) => {
   });
   ["pointerup", "pointercancel"].forEach((name) => frame.addEventListener(name, (event) => { pointers.delete(event.pointerId); spread = 0; }));
   frame.addEventListener("wheel", (event) => { event.preventDefault(); zoomTo(zoom * (event.deltaY < 0 ? 1.08 : 1 / 1.08)); }, { passive: false });
-  slider.addEventListener("input", () => zoomTo(Number(slider.value)));
   addEventListener("resize", draw);
   if (image.complete) draw(); else image.addEventListener("load", draw);
   draw();

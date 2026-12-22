@@ -892,8 +892,6 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .cover-editor { display: grid; gap: 16px; justify-items: center; }
 .cover-frame { position: relative; width: min(100%, 420px); aspect-ratio: 1; overflow: hidden; border-radius: 50%; background: var(--sand); touch-action: none; cursor: grab; box-shadow: 0 0 0 4px var(--sun); }
 .cover-frame img { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; }
-.cover-zoom { display: grid; gap: 6px; width: min(100%, 420px); font-weight: 700; }
-.cover-zoom input { width: 100%; accent-color: var(--gold-deep); }
 .cover-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
 .profile-edit-cover { font-size: 0.9rem; }
 
