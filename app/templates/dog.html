@@ -46,15 +46,7 @@
   </form>
   {% endif %}
   <h2>Photos <span class="muted">({{ dog.photos|length }})</span></h2>
-  {% if (request.session.admin or request.session.staff) and references is defined %}
-  <div class="reference-box">
-    <h3 class="photo-day">Reference photos ({{ reference_count }})</h3>
-    <p class="muted small-text">{% if reference_count >= 4 %}The app checks new photos against these first.{% else %}{{ dog.name }} needs at least 4. Until then the app asks before adding a photo.{% endif %} Add one with Use as reference in a photo's ☰ menu.</p>
-    {% if reference_photos %}<ul class="reference-row">
-      {% for photo in reference_photos %}<li><img src="{{ small_url(photo.thumb_key) }}" alt="Reference photo of {{ dog.name }}" loading="lazy"><button type="button" class="reference-remove" data-reference-remove="{{ photo.id }}" aria-label="Stop using this photo as a reference" title="Stop using as reference"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></li>{% endfor %}
-    </ul>{% endif %}
-  </div>
-  {% endif %}
+  {% if (request.session.admin or request.session.staff) and references is defined and reference_count < 4 %}<p class="muted small-text">{{ dog.name }} has {{ reference_count }} of 4 reference photos. Until then the app asks before adding a photo. Add one with Use as reference in a photo's ☰ menu.</p>{% endif %}
   {% include "_gallery.html" %}
 </section>
 

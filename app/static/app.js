@@ -144,7 +144,6 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
       return;
     }
     source.dataset.reference = value;
-    source.querySelector(".flag-reference")?.toggleAttribute("hidden", !value);
     referenceToggle.textContent = value ? referenceToggle.dataset.on : referenceToggle.dataset.off;
     if (note) note.textContent = value ? "This is now a reference photo." : "This is no longer a reference photo.";
   });
@@ -961,6 +960,6 @@ document.querySelectorAll("[data-reference-remove]").forEach((button) => button.
   body.append("value", "");
   button.disabled = true;
   const response = await fetch(`/photos/${button.dataset.referenceRemove}/reference`, { method: "POST", body }).catch(() => null);
-  if (response && response.ok) button.closest("li").remove();
+  if (response && response.ok) location.reload();
   else button.disabled = false;
 }));

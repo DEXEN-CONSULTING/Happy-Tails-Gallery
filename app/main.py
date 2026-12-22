@@ -901,7 +901,8 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     marks = db.execute(select(Face.upload_id, Face.photo_id, Face.reference, Face.pinned).where(Face.dog_id == dog.id, Face.reference.is_(True) | Face.pinned.is_(True))).all()
     references = {("upload", row.upload_id) if row.upload_id else ("photo", row.photo_id): "pinned" if row.pinned else "auto" for row in marks}
     reference_photos = [photo for photo in dog.photos if references.get(("upload", photo.upload_id) if photo.upload_id else ("photo", photo.id))]
-    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "reference_photos": reference_photos, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == ""))})
+    photo_groups = ([("Reference photos", reference_photos)] if reference_photos else []) + by_day([photo for photo in dog.photos if photo not in reference_photos])
+    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "photo_groups": photo_groups, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == ""))})
 
 
 @app.post("/photos/{photo_id}/reference", dependencies=[Depends(require_staff)])
