@@ -409,6 +409,15 @@ def diagnose(connection, match, margin):
     no_dog = connection.execute(text("select count(*), count(*) filter (where people > 0), count(*) filter (where sharpness < 60) from uploads where status = 'no_dog' and archived_at is null")).one()
     asking = connection.execute(text("select count(*), count(distinct f.upload_id) from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null")).one()
     print(f"diagnose swipe_faces={asking[0]} swipe_photos={asking[1]}", flush=True)
+    names = dict(connection.execute(text("select id, name from dogs")).all())
+    pairs = connection.execute(text("select least(f.candidates[1], f.candidates[2]) as a, greatest(f.candidates[1], f.candidates[2]) as b, count(*) as n, count(*) filter (where (select count(*) from faces o where o.upload_id = f.upload_id) = 1) as alone from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null group by 1, 2 order by 3 desc limit 12")).all()
+    print("diagnose swipe_pairs " + "; ".join(f"{names.get(row.a, row.a)}/{names.get(row.b, row.b)}={row.n} (alone {row.alone})" for row in pairs), flush=True)
+    sizes = connection.execute(text("select dogs, count(*) from (select f.id, (select count(*) from faces o where o.upload_id = f.upload_id) as dogs from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null) x group by 1 order by 1")).all()
+    print("diagnose swipe_by_dogs_in_photo " + " ".join(f"{row[0]}dogs={row[1]}" for row in sizes), flush=True)
+    others = connection.execute(text("select (select count(*) from uploads where status = 'pending') as pending, (select count(*) from faces f join uploads u on u.id = f.upload_id where f.group_key = -2 and f.dog_id is null and u.archived_at is null) as pack_faces, (select count(distinct f.upload_id) from faces f join uploads u on u.id = f.upload_id where f.group_key = -2 and f.dog_id is null and u.archived_at is null) as pack_photos, (select count(*) from faces where review) as review, (select count(*) from uploads where archived_at is not null) as archived")).one()
+    print(f"diagnose pending_uploads={others.pending} pack_faces={others.pack_faces} pack_photos={others.pack_photos} admin_review={others.review} archived={others.archived}", flush=True)
+    known = connection.execute(text("select d.name, count(f.id) filter (where f.confirmed) as confirmed, count(f.id) as total from dogs d left join faces f on f.dog_id = d.id group by d.id order by 2 limit 10")).all()
+    print("diagnose fewest_confirmed " + "; ".join(f"{row.name}={row.confirmed}/{row.total}" for row in known), flush=True)
     if not refs:
         return
     labels = np.array([ref.dog_id for ref in refs])
