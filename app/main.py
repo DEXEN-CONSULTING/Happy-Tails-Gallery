@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -47,6 +47,7 @@ LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491,
 SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
 MANY_DOGS = int(os.environ.get("MANY_DOGS", "3"))
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
+STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
 EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand"}
 MAMBA_MAUI = {"mamba": 16, "maui": 40, "mamba_others": [2642, 2653, 2693, 2743], "maui_others": [3037], "maui_groups": [2371, 2372, 2373, 2376, 2377], "maui_copies": [3080, 3083, 3096, 3099]}
@@ -75,7 +76,7 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE albums ADD COLUMN IF NOT EXISTS reveal_until DATE"))
     connection.execute(text("ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE"))
-    for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE"):
+    for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
     connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS excluded VARCHAR(20) NOT NULL DEFAULT ''"))
@@ -1577,6 +1578,35 @@ def sync_check(request: Request, hashes: str = Form(""), db: Session = Depends(g
 def sync_report(request: Request, have: int = Form(0), failed: int = Form(0), db: Session = Depends(get_db)):
     device = sync_device(request, db)
     device.photos, device.failed, device.last_seen_at = have, failed, datetime.now(UTC)
+    db.commit()
+    return {"ok": True}
+
+
+def require_studio(request: Request):
+    if not STUDIO_TOKEN or not secrets.compare_digest(request.headers.get("authorization", ""), f"Bearer {STUDIO_TOKEN}"):
+        raise HTTPException(status_code=401)
+
+
+@app.get("/api/best-photos", dependencies=[Depends(require_studio)])
+def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db: Session = Depends(get_db)):
+    query = select(Upload).where(Upload.archived_at.is_(None), Upload.appeal.is_not(None), Upload.appeal >= 0)
+    if dog_id is not None:
+        query = query.where(Upload.id.in_(select(Photo.upload_id).where(Photo.dog_id == dog_id, Photo.archived_at.is_(None))))
+    if parse_date(since):
+        query = query.where(func.coalesce(Upload.taken_at, Upload.created_at) >= datetime.combine(parse_date(since), datetime.min.time(), LOCAL_TZ))
+    uploads = db.scalars(query.order_by(Upload.appeal.desc(), Upload.id.desc()).limit(min(max(limit, 1), 100))).all()
+    dogs = {}
+    for photo in db.scalars(select(Photo).where(Photo.upload_id.in_([upload.id for upload in uploads] or [-1]), Photo.archived_at.is_(None))):
+        dogs.setdefault(photo.upload_id, []).append(photo.dog_id)
+    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+
+
+@app.post("/api/decisions", dependencies=[Depends(require_studio)])
+def record_decision(upload_id: int = Form(...), decision: str = Form(...), source: str = Form("content_studio"), decided_by: str = Form(""), note: str = Form(""), db: Session = Depends(get_db)):
+    upload = db.get(Upload, upload_id)
+    if not upload or decision not in ("approve", "reject"):
+        raise HTTPException(status_code=400)
+    db.add(PhotoDecision(upload_id=upload.id, decision=decision, source=source.strip()[:40], decided_by=decided_by.strip()[:120], note=note.strip()[:2000], appeal=upload.appeal))
     db.commit()
     return {"ok": True}
 

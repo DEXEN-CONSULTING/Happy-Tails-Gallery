@@ -130,6 +130,8 @@ class Upload(Base):
     people: Mapped[int | None] = mapped_column(SmallInteger)
     people_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sharpness: Mapped[float | None] = mapped_column(Float)
+    appeal: Mapped[float | None] = mapped_column(Float)
+    clip_scores: Mapped[str | None] = mapped_column(Text)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     archive_reason: Mapped[str] = mapped_column(String(20), default="", server_default="")
     keep_id: Mapped[int | None] = mapped_column()
@@ -285,3 +287,16 @@ class DogMerge(Base):
     shared_uploads: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PhotoDecision(Base):
+    __tablename__ = "photo_decisions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    upload_id: Mapped[int] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"), index=True)
+    decision: Mapped[str] = mapped_column(String(10))
+    source: Mapped[str] = mapped_column(String(40), default="content_studio")
+    decided_by: Mapped[str] = mapped_column(String(120), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    appeal: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

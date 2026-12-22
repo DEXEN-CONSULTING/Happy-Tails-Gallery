@@ -12,7 +12,9 @@ from botocore.config import Config
 from fastapi import FastAPI
 from PIL import Image, ImageDraw, ImageFilter
 from sqlalchemy import create_engine, text
-from transformers import AutoImageProcessor, AutoModel
+import json
+
+from transformers import AutoImageProcessor, AutoModel, CLIPModel, CLIPProcessor
 from ultralytics import YOLO
 
 DATABASE_URL = os.getenv("DATABASE_URL", "").replace("postgres://", "postgresql+psycopg://", 1).replace("postgresql://", "postgresql+psycopg://", 1)
@@ -23,6 +25,17 @@ CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
 SECOND_CONFIDENCE = float(os.getenv("SECOND_LOOK_CONFIDENCE", "0.2"))
 GROUP_MAX = float(os.getenv("GROUP_MAX", "0.8"))
 MANY_DOGS = int(os.getenv("MANY_DOGS", "3"))
+CLIP_NAME = os.getenv("CLIP_MODEL", "openai/clip-vit-base-patch32")
+CLIP_BATCH = int(os.getenv("CLIP_BATCH", "200"))
+CLIP_PROMPTS = {
+    "sharp": ("a sharp, in focus photo of a dog", "a blurry, out of focus photo"),
+    "eyes": ("a dog looking at the camera with its eyes visible", "a dog looking away from the camera"),
+    "happy": ("a happy dog with its mouth open", "a sad or bored dog"),
+    "playing": ("a dog running or playing", "a dog lying still"),
+    "light": ("a bright, well lit photo", "a dark, underexposed photo"),
+    "framing": ("a close photo of a dog filling the frame", "a dog small in the distance"),
+}
+CLIP_WEIGHTS = {"sharp": 0.25, "eyes": 0.2, "happy": 0.2, "playing": 0.05, "light": 0.15, "framing": 0.15}
 CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
@@ -56,6 +69,12 @@ except cv2.error as error:
     face_finder = face_reader = None
 processor = AutoImageProcessor.from_pretrained("facebook/dinov2-small")
 model = AutoModel.from_pretrained("facebook/dinov2-small").eval()
+clip_processor = CLIPProcessor.from_pretrained(CLIP_NAME)
+clip_model = CLIPModel.from_pretrained(CLIP_NAME).eval()
+with torch.no_grad():
+    prompt_output = clip_model.get_text_features(**clip_processor(text=[prompt for pair in CLIP_PROMPTS.values() for prompt in pair], padding=True, return_tensors="pt"))
+prompt_matrix = getattr(prompt_output, "pooler_output", prompt_output).numpy()
+prompt_matrix = prompt_matrix / np.linalg.norm(prompt_matrix, axis=1, keepdims=True)
 bucket = os.getenv("S3_BUCKET", "")
 s3 = boto3.client(
     "s3",
@@ -253,6 +272,30 @@ def tidy(engine):
         connection.execute(text("update dog_photos set archived_at = now() where archived_at is null and upload_id in (select id from uploads where archived_at is not null)"))
         connection.execute(text("update uploads set tidied_at = now() where id = any(:ids)"), {"ids": [row.id for row in batch]})
     return bool(rows) or len(batch) == TIDY_BATCH
+
+
+def score_photos(engine):
+    with engine.begin() as connection:
+        rows = connection.execute(text("select id, web_key from uploads where clip is null and status <> 'pending' and archived_at is null order by id desc limit :limit"), {"limit": CLIP_BATCH}).all()
+    started = time.perf_counter()
+    for row in rows:
+        try:
+            with torch.no_grad():
+                output = clip_model.get_image_features(**clip_processor(images=[load(row.web_key)], return_tensors="pt"))
+            vector = getattr(output, "pooler_output", output)[0].numpy()
+            vector = (vector / np.linalg.norm(vector)).astype(np.float32)
+            logits = 100 * (prompt_matrix @ vector)
+            scores = {name: round(float(1 / (1 + np.exp(logits[index * 2 + 1] - logits[index * 2]))), 3) for index, name in enumerate(CLIP_PROMPTS)}
+            appeal = sum(CLIP_WEIGHTS[name] * scores[name] for name in scores)
+            values = {"clip": vector.tobytes(), "appeal": appeal, "scores": json.dumps(scores), "id": row.id}
+        except Exception as error:
+            print(f"clip failed upload={row.id} {error}", flush=True)
+            values = {"clip": b"", "appeal": -1.0, "scores": "{}", "id": row.id}
+        with engine.begin() as connection:
+            connection.execute(text("update uploads set clip = :clip, appeal = :appeal, clip_scores = :scores where id = :id"), values)
+    if rows:
+        print(f"clip scored photos={len(rows)} ms_each={(time.perf_counter() - started) * 1000 / len(rows):.0f}", flush=True)
+    return len(rows) == CLIP_BATCH
 
 
 def find_people(engine):
@@ -480,7 +523,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'excluded'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'appeal'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():
@@ -536,6 +579,7 @@ def run():
         more = clean_people(engine)
         more = find_people(engine) or more
         more = tidy(engine) or more
+        more = score_photos(engine) or more
         with engine.begin() as connection:
             calibrate(connection)
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
