@@ -1783,9 +1783,3 @@ def recheck_loose_matches():
         db.commit()
         print(f"sent back to the swipe faces={len(faces)} of {len(LOOSE_MATCHES)}", flush=True)
 
-
-@app.on_event("startup")
-def log_album_links():
-    with SessionLocal() as db:
-        for album in db.scalars(select(Album).where(Album.id.in_([5, 6]))):
-            print(f"album link id={album.id} name={album.name} link={PUBLIC_URL}/a/{album.share_token}", flush=True)
