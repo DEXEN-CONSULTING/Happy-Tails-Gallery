@@ -786,9 +786,15 @@ document.querySelectorAll("[data-select-bar]").forEach((bar) => {
   let pressed = null;
   let skipClick = false;
   let undoToken = null;
+  const star = bar.querySelector("[data-select-star]");
+  const starred = (photo) => { const mark = photo.closest("li").querySelector("[data-reference-remove]"); return Boolean(mark && !mark.hidden); };
   const refresh = () => {
     photos.forEach((photo) => photo.classList.toggle("is-picked", chosen.has(photo)));
     count.textContent = `${chosen.size} selected`;
+    if (star) {
+      const adding = [...chosen].filter((photo) => !starred(photo)).length;
+      star.hidden = !adding || photos.filter(starred).length + adding > 10;
+    }
     bar.hidden = !selecting;
     days.forEach((day) => { day.hidden = !selecting; });
     document.body.classList.toggle("is-selecting", selecting);
@@ -817,6 +823,11 @@ document.querySelectorAll("[data-select-bar]").forEach((bar) => {
     refresh();
   }));
   bar.querySelector("[data-select-cancel]").addEventListener("click", stop);
+  star?.addEventListener("click", () => {
+    const picked = [...chosen].filter((photo) => !starred(photo) && photo.dataset.id);
+    stop();
+    picked.forEach((photo) => setReference(photo, true));
+  });
   menuButton.addEventListener("click", () => { panel.hidden = !panel.hidden; menuButton.setAttribute("aria-expanded", String(!panel.hidden)); });
   const run = async (action, extra = {}) => {
     if (!chosen.size) return;

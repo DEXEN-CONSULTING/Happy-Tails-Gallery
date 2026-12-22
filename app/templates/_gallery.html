@@ -21,6 +21,7 @@
 <div class="select-bar" data-select-bar hidden>
   <button type="button" class="round" data-select-cancel aria-label="Stop selecting" title="Stop selecting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <strong data-select-count>0 selected</strong>
+  {% if references is defined %}<button type="button" class="round select-star" data-select-star aria-label="Use the selected photos as references" title="Use as reference"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg></button>{% endif %}
   <div class="viewer-menu">
     <button type="button" class="round" data-select-menu aria-expanded="false" aria-label="Actions for the selected photos" title="Actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
     <div class="viewer-menu-panel select-panel" data-select-panel hidden>
