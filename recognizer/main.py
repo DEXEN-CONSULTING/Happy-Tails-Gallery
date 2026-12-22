@@ -217,6 +217,9 @@ def tidy(engine):
         with engine.begin() as connection:
             connection.execute(text("update uploads set sharpness = :sharpness, look = coalesce(:look, look) where id = :id"), {"sharpness": sharpness, "look": look, "id": row.id})
     with engine.begin() as connection:
+        kept = connection.execute(text("update uploads set status = 'kept' where status = 'no_dog' and archived_at is null and people > 0")).rowcount
+        if kept:
+            print(f"moved photos with people and no dog to Other photos count={kept}", flush=True)
         if TIDY_ARCHIVE:
             empty = connection.execute(text("update uploads set archived_at = now(), archive_reason = 'no_dog' where status = 'no_dog' and archived_at is null and archive_reason = '' and people = 0 and id not in (select upload_id from album_items where upload_id is not null)")).rowcount
             if empty:

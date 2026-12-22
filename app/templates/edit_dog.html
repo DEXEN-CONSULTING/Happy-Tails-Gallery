@@ -43,7 +43,25 @@
     <button class="primary" type="submit">Save</button>
   </form>
 </section>
-{% if request.session.admin %}<form method="post" action="/dogs/{{ dog.id }}/delete" class="danger-zone" data-confirm="Remove {{ dog.name }} and all their photos? This can't be undone.">
+{% if request.session.admin %}
+<section class="card merge-dog">
+  <h2>Same dog as another profile?</h2>
+  <p class="muted small-text">Moves {{ dog.name }}'s photos, notes and check-ins to the other profile, and removes this one. You can undo it from the other dog's edit page.</p>
+  <form method="post" action="/dogs/{{ dog.id }}/merge" class="add-row" data-confirm="Join {{ dog.name }} into the dog you picked? {{ dog.name }}'s profile will be removed, and you can undo it later.">
+    <label class="sr-only" for="merge-into">Join into</label>
+    <select id="merge-into" name="into" required>
+      <option value="" disabled selected hidden>Join into…</option>
+      {% for other, count in others %}<option value="{{ other.id }}">{{ other.name }} · {{ count }} photo{{ "" if count == 1 else "s" }}{% if other.arrival %} · arrived {{ other.arrival.strftime("%b %-d") }}{% endif %}</option>{% endfor %}
+    </select>
+    <button class="button" type="submit">Join</button>
+  </form>
+  {% if merge %}
+  <form method="post" action="/dogs/{{ dog.id }}/merge/{{ merge.id }}/undo" data-confirm="Bring back the {{ merge.source_name }} profile with its photos?">
+    <button class="quiet" type="submit">Undo joining {{ merge.source_name }} into {{ dog.name }}</button>
+  </form>
+  {% endif %}
+</section>
+<form method="post" action="/dogs/{{ dog.id }}/delete" class="danger-zone" data-confirm="Remove {{ dog.name }} and all their photos? This can't be undone.">
   <button class="danger" type="submit">Remove {{ dog.name }}</button>
 </form>{% endif %}
 {% endblock %}

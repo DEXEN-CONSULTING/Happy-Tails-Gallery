@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 import re
 import secrets
@@ -25,7 +26,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, Face, Person, PersonPhoto, PersonRef, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -45,6 +46,7 @@ GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
 SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
 MANY_DOGS = int(os.environ.get("MANY_DOGS", "3"))
+SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
 ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
@@ -666,10 +668,13 @@ def index(request: Request, group: str = "", show: str = "", error: str = "", db
     pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
     unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog", Upload.archived_at.is_(None)))
     asking = db.scalar(select(func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2))
+    first, second = func.least(Face.candidates[1], Face.candidates[2]), func.greatest(Face.candidates[1], Face.candidates[2])
+    top = db.execute(select(first, second, func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2).group_by(first, second).order_by(func.count(Face.id).desc()).limit(1)).first()
+    swipe_pair = {"dogs": [db.get(Dog, top[0]), db.get(Dog, top[1])], "count": top[2]} if top and top[2] >= SWIPE_PAIR_MIN and db.get(Dog, top[0]) and db.get(Dog, top[1]) else None
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
     others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept", Upload.archived_at.is_(None)))
     here = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(True)))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "mixed": mixed_pairs(db)[:1] if request.session.get("admin") or request.session.get("staff") else [], "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "swipe_pair": swipe_pair if request.session.get("admin") or request.session.get("staff") else None, "mixed": mixed_pairs(db)[:1] if request.session.get("admin") or request.session.get("staff") else [], "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
 
 
 def archive_upload(upload: Upload, reason: str, db: Session):
@@ -875,7 +880,9 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
 
 @app.get("/dogs/{dog_id}/edit", dependencies=[Depends(require_staff)])
 def edit_dog(request: Request, dog_id: int, db: Session = Depends(get_db)):
-    return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": section_names(db), "sizes": SIZES})
+    others = db.execute(select(Dog, func.count(Photo.id)).outerjoin(Photo, (Photo.dog_id == Dog.id) & Photo.archived_at.is_(None)).where(Dog.id != dog_id).group_by(Dog.id).order_by(func.lower(Dog.name), Dog.id)).all()
+    merge = db.scalar(select(DogMerge).where(DogMerge.target_id == dog_id, DogMerge.undone_at.is_(None)).order_by(DogMerge.id.desc()))
+    return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": section_names(db), "sizes": SIZES, "others": others, "merge": merge})
 
 
 @app.post("/dogs/{dog_id}", dependencies=[Depends(require_staff)])
@@ -915,6 +922,67 @@ def delete_dog(dog_id: int, db: Session = Depends(get_db)):
     db.delete(dog)
     db.commit()
     return RedirectResponse("/", status_code=303)
+
+
+@app.post("/dogs/{dog_id}/merge", dependencies=[Depends(require_admin)])
+def merge_dog(dog_id: int, into: int = Form(...), db: Session = Depends(get_db)):
+    source, target = get_dog(dog_id, db), get_dog(into, db)
+    if source.id == target.id:
+        return RedirectResponse(f"/dogs/{dog_id}/edit", status_code=303)
+    columns = [column.name for column in Dog.__table__.columns]
+    snapshot = {name: (value.isoformat() if isinstance(value, (date, datetime)) else value) for name in columns for value in [getattr(source, name)]}
+    shared = set(db.scalars(select(Photo.upload_id).where(Photo.dog_id == source.id, Photo.upload_id.in_(select(Photo.upload_id).where(Photo.dog_id == target.id)))))
+    for photo in db.scalars(select(Photo).where(Photo.dog_id == source.id, Photo.upload_id.in_(shared or {-1}))).all():
+        kept = db.scalar(select(Photo.id).where(Photo.dog_id == target.id, Photo.upload_id == photo.upload_id))
+        db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=kept))
+        db.delete(photo)
+    db.flush()
+    photo_ids = list(db.scalars(select(Photo.id).where(Photo.dog_id == source.id)))
+    face_ids = list(db.scalars(select(Face.id).where(Face.dog_id == source.id)))
+    predicted_ids = list(db.scalars(select(Face.id).where(Face.predicted_dog_id == source.id)))
+    visit_ids = list(db.scalars(select(Visit.id).where(Visit.dog_id == source.id)))
+    db.execute(update(Photo).where(Photo.id.in_(photo_ids or [-1])).values(dog_id=target.id))
+    db.execute(update(Face).where(Face.id.in_(face_ids or [-1])).values(dog_id=target.id))
+    db.execute(update(Face).where(Face.id.in_(predicted_ids or [-1])).values(predicted_dog_id=target.id))
+    db.execute(update(Face).where(Face.candidates.any(source.id)).values(candidates=func.array_replace(Face.candidates, source.id, target.id)))
+    db.execute(update(Face).where(Face.not_dogs.any(source.id)).values(not_dogs=func.array_replace(Face.not_dogs, source.id, target.id)))
+    db.execute(update(Visit).where(Visit.id.in_(visit_ids or [-1])).values(dog_id=target.id))
+    for name in ("section", "size", "owner_name", "owner_phone", "owner_email", "notes", "arrival", "departure"):
+        if not getattr(target, name) and getattr(source, name):
+            setattr(target, name, getattr(source, name))
+    if not target.cover_photo_id and source.cover_photo_id in photo_ids:
+        target.cover_photo_id = source.cover_photo_id
+    db.add(DogMerge(source_id=source.id, target_id=target.id, source_name=source.name, snapshot=json.dumps(snapshot), photo_ids=photo_ids, face_ids=face_ids, predicted_ids=predicted_ids, visit_ids=visit_ids, shared_uploads=sorted(shared)))
+    db.execute(delete(Dog).where(Dog.id == source.id))
+    db.commit()
+    MIXED_CACHE.update(key=None)
+    return RedirectResponse(f"/dogs/{target.id}", status_code=303)
+
+
+@app.post("/dogs/{dog_id}/merge/{merge_id}/undo", dependencies=[Depends(require_admin)])
+def undo_merge(dog_id: int, merge_id: int, db: Session = Depends(get_db)):
+    merge = db.get(DogMerge, merge_id)
+    if not merge or merge.undone_at or merge.target_id != dog_id or db.get(Dog, merge.source_id):
+        return RedirectResponse(f"/dogs/{dog_id}/edit", status_code=303)
+    values = json.loads(merge.snapshot)
+    for name in ("arrival", "departure"):
+        values[name] = date.fromisoformat(values[name]) if values.get(name) else None
+    values["created_at"] = datetime.fromisoformat(values["created_at"]) if values.get("created_at") else None
+    db.add(Dog(**values))
+    db.flush()
+    db.execute(update(Photo).where(Photo.id.in_(merge.photo_ids or [-1])).values(dog_id=merge.source_id))
+    db.execute(update(Face).where(Face.id.in_(merge.face_ids or [-1])).values(dog_id=merge.source_id))
+    db.execute(update(Face).where(Face.id.in_(merge.predicted_ids or [-1])).values(predicted_dog_id=merge.source_id))
+    db.execute(update(Visit).where(Visit.id.in_(merge.visit_ids or [-1])).values(dog_id=merge.source_id))
+    for upload in db.scalars(select(Upload).where(Upload.id.in_(merge.shared_uploads or [-1]))):
+        link_photo(upload, merge.source_id, db)
+    target = db.get(Dog, dog_id)
+    if target and target.cover_photo_id in merge.photo_ids:
+        target.cover_photo_id = None
+    merge.undone_at = datetime.now(UTC)
+    db.commit()
+    MIXED_CACHE.update(key=None)
+    return RedirectResponse(f"/dogs/{merge.source_id}", status_code=303)
 
 
 @app.post("/dogs/{dog_id}/photos", dependencies=[Depends(require_staff)])
@@ -1702,8 +1770,12 @@ def card_dog(dog: Dog):
 
 
 @app.get("/sort", dependencies=[Depends(require_staff)])
-def sort_page(request: Request, db: Session = Depends(get_db)):
-    faces = db.scalars(select(Face).options(selectinload(Face.upload)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2).order_by(Face.id).limit(80)).all()
+def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
+    query = select(Face).options(selectinload(Face.upload)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2)
+    chosen = [int(value) for value in pair.split("-") if value.isdigit()][:2]
+    if len(chosen) == 2:
+        query = query.where(Face.candidates.any(chosen[0]), Face.candidates.any(chosen[1]))
+    faces = db.scalars(query.order_by(Face.id).limit(80)).all()
     dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_({dog_id for face in faces for dog_id in face.candidates})))}
     cards = [(face, card_dog(dogs[face.candidates[0]]), card_dog(dogs[face.candidates[1]])) for face in faces if all(dog_id in dogs for dog_id in face.candidates)]
     return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
@@ -1731,6 +1803,7 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
         face.review = conflict
         link_photo(face.upload, chosen, db)
         db.commit()
+        start_recognizer()
         return JSONResponse({"done": True, "conflict": conflict})
     face.not_dogs = sorted(set(face.not_dogs) | set(face.candidates))
     ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])

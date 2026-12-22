@@ -267,3 +267,20 @@ class SyncDevice(Base):
     failed: Mapped[int] = mapped_column(default=0)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DogMerge(Base):
+    __tablename__ = "dog_merges"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int]
+    target_id: Mapped[int] = mapped_column(index=True)
+    source_name: Mapped[str] = mapped_column(String(120))
+    snapshot: Mapped[str] = mapped_column(Text)
+    photo_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list)
+    face_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list)
+    predicted_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list)
+    visit_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list)
+    shared_uploads: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
