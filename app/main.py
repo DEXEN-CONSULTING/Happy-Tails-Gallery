@@ -2058,3 +2058,21 @@ def move_rudy_to_toby():
         MIXED_CACHE.update(key=None)
         print(f"rudy19 to toby faces_to_toby={len(record['to_toby'])} faces_to_unnamed={len(record['to_unnamed'])} photos_to_toby={len(record['photos_to_toby'])} photos_to_unnamed={len(record['photos_to_unnamed'])} left_with_rudy19={db.scalar(select(func.count(Photo.id)).where(Photo.dog_id == rudy.id))}", flush=True)
     start_recognizer()
+
+
+@app.on_event("startup")
+def toby_cover_photo():
+    with SessionLocal() as db:
+        if setting("toby_face14", db) or not setting("rudy19_to_toby", db):
+            return
+        face, toby = db.get(Face, 14), db.get(Dog, RUDY_TO_TOBY["toby"])
+        upload = db.get(Upload, face.upload_id) if face and face.upload_id else None
+        if not upload or not toby or face.dog_id:
+            print(f"toby face14 skipped dog={face.dog_id if face else None}", flush=True)
+            return
+        face.dog_id, face.confirmed, face.group_key, face.predicted_dog_id = toby.id, True, None, None
+        link_photo(upload, toby.id, db)
+        db.add(AppSetting(name="toby_face14", value=datetime.now(UTC).isoformat()))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        print(f"toby face14 moved upload={upload.id}", flush=True)
