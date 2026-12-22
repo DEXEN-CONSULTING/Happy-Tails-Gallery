@@ -78,6 +78,7 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS cover_key VARCHAR(300) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS cover_crop VARCHAR(80) NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE person_photos ADD COLUMN IF NOT EXISTS method VARCHAR(10) NOT NULL DEFAULT 'face'"))
     for column in ("reference", "pinned", "skip_reference"):
         connection.execute(text(f"ALTER TABLE faces ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT false"))
     for table in ("uploads", "dog_photos"):

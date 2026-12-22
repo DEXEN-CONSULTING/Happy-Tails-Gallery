@@ -267,6 +267,7 @@ class PersonPhoto(Base):
     upload_id: Mapped[int] = mapped_column(ForeignKey("uploads.id", ondelete="CASCADE"), index=True)
     score: Mapped[float] = mapped_column(Float, default=0)
     hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    method: Mapped[str] = mapped_column(String(10), default="face", server_default="face")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     upload: Mapped[Upload] = relationship()

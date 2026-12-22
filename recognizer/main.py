@@ -42,7 +42,11 @@ BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
 MAX_WRONG = float(os.getenv("MAX_WRONG_RATE", "0.01"))
 PERSON_CONFIDENCE = float(os.getenv("PERSON_CONFIDENCE", "0.35"))
 PEOPLE_BATCH = int(os.getenv("PEOPLE_BATCH", "300"))
-FACE_MATCH = float(os.getenv("FACE_MATCH", "0.42"))
+FACE_MATCH = float(os.getenv("FACE_MATCH", "0.37"))
+FACE_EXAMPLE = float(os.getenv("FACE_EXAMPLE", "0.5"))
+FACE_EXAMPLES_MAX = int(os.getenv("FACE_EXAMPLES_MAX", "10"))
+BODY_MATCH = float(os.getenv("BODY_MATCH", "0.75"))
+BODY_MARGIN = float(os.getenv("BODY_MARGIN", "0.05"))
 PEOPLE_MODES = ("none", "gray", "blur", "tight")
 PEOPLE_MODE = os.getenv("PEOPLE_MODE", "none")
 FACE_SCORE = float(os.getenv("FACE_SCORE", "0.8"))
@@ -393,6 +397,13 @@ def find_people(engine):
     if face_finder is None:
         return False
     with engine.begin() as connection:
+        connection.execute(text("create table if not exists person_face_examples (person_id integer not null, upload_id integer not null, vector bytea not null, score real not null, primary key (person_id, upload_id))"))
+        connection.execute(text("delete from person_face_examples where person_id not in (select id from people where faces_on and active)"))
+        if not connection.execute(text("select 1 from recognizer_settings where name = 'people_v2'")).first():
+            before = connection.execute(text("select p.name, count(pp.id) from people p join person_photos pp on pp.person_id = p.id and not pp.hidden group by p.name order by p.name")).all()
+            print(f"people before {', '.join(f'{name}={count}' for name, count in before) or 'none'}", flush=True)
+            connection.execute(text("update uploads set people_scanned_at = null where people > 0"))
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('people_v2', 1, now())"))
         pending = connection.execute(text("select id, image_key from person_refs where found is null order by id")).all()
     for ref in pending:
         try:
@@ -409,25 +420,82 @@ def find_people(engine):
         refs = connection.execute(text("select r.person_id, r.vector, r.ready_at from person_refs r join people p on p.id = r.person_id where p.faces_on and p.active and r.found")).all()
         if not refs:
             return False
-        uploads = connection.execute(text("select id, web_key from uploads where people > 0 and (people_scanned_at is null or people_scanned_at < :latest) order by id desc limit :limit"), {"latest": max(ref.ready_at for ref in refs), "limit": PEOPLE_BATCH}).all()
-    owners = np.array([ref.person_id for ref in refs])
-    matrix = np.stack([np.frombuffer(ref.vector, dtype=np.float32) for ref in refs])
-    matches = 0
+        examples = connection.execute(text("select e.person_id, e.vector from person_face_examples e")).all()
+        uploads = connection.execute(text("select id, web_key, coalesce(taken_at, created_at) as moment from uploads where people > 0 and (people_scanned_at is null or people_scanned_at < :latest) order by coalesce(taken_at, created_at) desc, id desc limit :limit"), {"latest": max(ref.ready_at for ref in refs), "limit": PEOPLE_BATCH}).all()
+        tagged = {(row.person_id, row.upload_id) for row in connection.execute(text("select person_id, upload_id from person_photos where upload_id = any(:ids)"), {"ids": [upload.id for upload in uploads]})}
+    owners = np.array([ref.person_id for ref in refs] + [example.person_id for example in examples])
+    matrix = np.stack([np.frombuffer(ref.vector, dtype=np.float32) for ref in refs] + [np.frombuffer(example.vector, dtype=np.float32) for example in examples])
+    scanned = []
     for upload in uploads:
         try:
-            found = faces_in(load(upload.web_key))
+            image = load(upload.web_key)
+            pixels = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+            face_finder.setInputSize((pixels.shape[1], pixels.shape[0]))
+            _, detected = face_finder.detect(pixels)
+            faces = []
+            for face in detected if detected is not None else []:
+                vector = face_reader.feature(face_reader.alignCrop(pixels, face)).flatten()
+                faces.append(((float(face[0] + face[2] / 2), float(face[1] + face[3] / 2)), vector / np.linalg.norm(vector)))
+            people = segmenter.predict(image, classes=[PERSON_CLASS], conf=PERSON_CONFIDENCE, verbose=False)[0].boxes.xyxy.tolist()
+            bodies = []
+            for left, top, right, bottom in people:
+                if (right - left) * (bottom - top) < 0.02 * image.width * image.height:
+                    continue
+                with torch.no_grad():
+                    body = model(**processor(images=[image.crop((int(left), int(top), int(right), int(bottom)))], return_tensors="pt")).last_hidden_state[0, 0].numpy()
+                bodies.append(((left, top, right, bottom), body / np.linalg.norm(body)))
         except Exception as error:
             print(f"people search failed upload={upload.id} {error}", flush=True)
-            found = []
-        with engine.begin() as connection:
-            for _, vector in found:
-                scores = matrix @ vector
-                best = int(scores.argmax())
-                if scores[best] >= FACE_MATCH:
-                    matches += connection.execute(text("insert into person_photos (person_id, upload_id, score, hidden, created_at) select :person_id, :upload_id, :score, false, now() where exists (select 1 from people where id = :person_id and faces_on) on conflict (person_id, upload_id) do nothing"), {"person_id": int(owners[best]), "upload_id": upload.id, "score": float(scores[best])}).rowcount
+            faces, bodies = [], []
+        matched = []
+        for (x, y), vector in faces:
+            scores = matrix @ vector
+            best = int(scores.argmax())
+            if scores[best] >= FACE_MATCH:
+                body = next((index for index, ((left, top, right, bottom), _) in enumerate(bodies) if left <= x <= right and top <= y <= bottom), None)
+                matched.append((int(owners[best]), float(scores[best]), vector, body))
+        scanned.append((upload, matched, bodies))
+    anchors = {}
+    for upload, matched, bodies in scanned:
+        for person_id, _, _, body in matched:
+            if body is not None:
+                anchors.setdefault(upload.moment.date(), []).append((person_id, upload.id, bodies[body][1]))
+    right = checked = 0
+    for day, items in anchors.items():
+        for person_id, upload_id, vector in items:
+            others = [(other, float(candidate @ vector)) for other, other_upload, candidate in items if other_upload != upload_id]
+            best = {}
+            for other, score in others:
+                best[other] = max(best.get(other, -1.0), score)
+            ranked = sorted(best.items(), key=lambda item: -item[1])
+            if ranked and ranked[0][1] >= BODY_MATCH and (len(ranked) < 2 or ranked[0][1] - ranked[1][1] >= BODY_MARGIN):
+                checked += 1
+                right += ranked[0][0] == person_id
+    found = {"face": 0, "body": 0}
+    with engine.begin() as connection:
+        for upload, matched, bodies in scanned:
+            used = set()
+            for person_id, score, vector, body in matched:
+                found["face"] += connection.execute(text("insert into person_photos (person_id, upload_id, score, hidden, method, created_at) select :person_id, :upload_id, :score, false, 'face', now() where exists (select 1 from people where id = :person_id and faces_on) on conflict (person_id, upload_id) do nothing"), {"person_id": person_id, "upload_id": upload.id, "score": score}).rowcount
+                used.add(body)
+                if score >= FACE_EXAMPLE:
+                    connection.execute(text("insert into person_face_examples (person_id, upload_id, vector, score) values (:person_id, :upload_id, :vector, :score) on conflict do nothing"), {"person_id": person_id, "upload_id": upload.id, "vector": vector.astype(np.float32).tobytes(), "score": score})
+            day = anchors.get(upload.moment.date(), [])
+            for index, (_, vector) in enumerate(bodies):
+                if index in used or not day:
+                    continue
+                best = {}
+                for person_id, upload_id, candidate in day:
+                    if upload_id != upload.id:
+                        best[person_id] = max(best.get(person_id, -1.0), float(candidate @ vector))
+                ranked = sorted(best.items(), key=lambda item: -item[1])
+                if ranked and ranked[0][1] >= BODY_MATCH and (len(ranked) < 2 or ranked[0][1] - ranked[1][1] >= BODY_MARGIN) and (ranked[0][0], upload.id) not in tagged:
+                    found["body"] += connection.execute(text("insert into person_photos (person_id, upload_id, score, hidden, method, created_at) select :person_id, :upload_id, :score, false, 'body', now() where exists (select 1 from people where id = :person_id and faces_on) on conflict (person_id, upload_id) do nothing"), {"person_id": ranked[0][0], "upload_id": upload.id, "score": ranked[0][1]}).rowcount
             connection.execute(text("update uploads set people_scanned_at = now() where id = :id"), {"id": upload.id})
-    if uploads or pending:
-        print(f"people search examples={len(pending)} uploads={len(uploads)} found={matches}", flush=True)
+        connection.execute(text("delete from person_face_examples e where (select count(*) from person_face_examples o where o.person_id = e.person_id and o.score > e.score) >= :keep"), {"keep": FACE_EXAMPLES_MAX})
+        if uploads:
+            totals = connection.execute(text("select p.name, count(pp.id) filter (where pp.method = 'face'), count(pp.id) filter (where pp.method = 'body') from people p join person_photos pp on pp.person_id = p.id and not pp.hidden group by p.name order by p.name")).all()
+            print(f"people search examples={len(pending)} uploads={len(uploads)} new_by_face={found['face']} new_by_clothes={found['body']} clothes_check_right={right} of {checked} now {', '.join(f'{name}: face={face} clothes={body}' for name, face, body in totals)}", flush=True)
     return len(uploads) == PEOPLE_BATCH
 
 
@@ -638,7 +706,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'skip_reference'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'person_photos' and column_name = 'method'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():
