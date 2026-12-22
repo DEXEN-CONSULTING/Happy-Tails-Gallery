@@ -321,6 +321,47 @@ def refs_from(connection):
     return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review"))]
 
 
+def pair_up(connection, refs):
+    rows = connection.execute(text("select f.id, f.upload_id, f.dog_id, f.candidates, f.box, f.vector from faces f where f.upload_id in (select upload_id from faces where upload_id is not null group by upload_id having count(*) = 2) and f.upload_id in (select upload_id from faces where dog_id is null and predicted_dog_id is null and cardinality(candidates) = 2) order by f.upload_id, f.id")).all()
+    photos = {}
+    for row in rows:
+        photos.setdefault(row.upload_id, []).append(row)
+    labels = np.array([ref[0] for ref in refs])
+    matrix = np.stack([ref[1] for ref in refs]) if refs else None
+    paired = 0
+    for upload_id, faces in photos.items():
+        if len(faces) != 2 or matrix is None:
+            continue
+        first, second = faces
+        if first.box and second.box and len(first.box) == 4 and len(second.box) == 4:
+            overlap = max(0.0, min(first.box[2], second.box[2]) - max(first.box[0], second.box[0])) * max(0.0, min(first.box[3], second.box[3]) - max(first.box[1], second.box[1]))
+            smaller = min((first.box[2] - first.box[0]) * (first.box[3] - first.box[1]), (second.box[2] - second.box[0]) * (second.box[3] - second.box[1]))
+            if smaller > 0 and overlap / smaller > 0.6:
+                continue
+        named = [face for face in faces if face.dog_id is not None]
+        if len(named) == 1:
+            other = next(face for face in faces if face.dog_id is None)
+            rest = [dog_id for dog_id in other.candidates if dog_id != named[0].dog_id]
+            if named[0].dog_id in other.candidates and len(rest) == 1:
+                choice = {other.id: rest[0]}
+            else:
+                continue
+        elif not named and set(first.candidates) == set(second.candidates):
+            a, b = first.candidates
+            score = {(face.id, dog_id): float((matrix[labels == dog_id] @ np.frombuffer(face.vector, dtype=np.float32)).max()) for face in faces for dog_id in (a, b)}
+            straight = score[(first.id, a)] + score[(second.id, b)]
+            crossed = score[(first.id, b)] + score[(second.id, a)]
+            choice = {first.id: a, second.id: b} if straight >= crossed else {first.id: b, second.id: a}
+        else:
+            continue
+        for face_id, dog_id in choice.items():
+            connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}' where id = :id"), {"dog_id": dog_id, "id": face_id})
+            link(connection, upload_id, dog_id)
+            paired += 1
+    if paired:
+        print(f"sorted dogs in two-dog photos where both choices were in the photo count={paired}", flush=True)
+
+
 def calibrate(connection):
     rows = connection.execute(text("select dog_id, vector from faces where dog_id is not null and confirmed")).all()
     labels = np.array([row.dog_id for row in rows])
@@ -500,6 +541,7 @@ def run():
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
             if pack:
                 print(f"set aside faces in photos with {MANY_DOGS} or more dogs count={pack}", flush=True)
+            pair_up(connection, refs)
             regroup(connection)
             global diagnosed
             if not diagnosed:
