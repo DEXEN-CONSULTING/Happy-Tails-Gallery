@@ -43,6 +43,21 @@
     <button class="primary" type="submit">Save</button>
   </form>
 </section>
+<section class="card">
+  <h2>Looks a lot like</h2>
+  <p class="muted small-text">The app never decides between look-alikes on its own. When a photo could be either dog, it asks you in the swipe.</p>
+  {% if look_alikes %}<ul class="plain-list">{% for pair_id, other in look_alikes %}
+    <li class="add-row"><a href="/dogs/{{ other.id }}">{{ other.name }}</a><form method="post" action="/dogs/{{ dog.id }}/look-alikes/{{ pair_id }}/remove"><button class="quiet" type="submit">Remove</button></form></li>
+  {% endfor %}</ul>{% endif %}
+  <form method="post" action="/dogs/{{ dog.id }}/look-alikes" class="add-row">
+    <label class="sr-only" for="look-alike">Add a look-alike</label>
+    <select id="look-alike" name="other" required>
+      <option value="" disabled selected hidden>Add a look-alike…</option>
+      {% for other, count in others %}<option value="{{ other.id }}">{{ other.name }}</option>{% endfor %}
+    </select>
+    <button class="button" type="submit">Add</button>
+  </form>
+</section>
 {% if request.session.admin %}
 <section class="card merge-dog">
   <h2>Same dog as another profile?</h2>

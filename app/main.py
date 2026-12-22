@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -931,7 +931,8 @@ def toggle_reference(request: Request, photo_id: int, value: str = Form(""), db:
 def edit_dog(request: Request, dog_id: int, db: Session = Depends(get_db)):
     others = db.execute(select(Dog, func.count(Photo.id)).outerjoin(Photo, (Photo.dog_id == Dog.id) & Photo.archived_at.is_(None)).where(Dog.id != dog_id).group_by(Dog.id).order_by(func.lower(Dog.name), Dog.id)).all()
     merge = db.scalar(select(DogMerge).where(DogMerge.target_id == dog_id, DogMerge.undone_at.is_(None)).order_by(DogMerge.id.desc()))
-    return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": section_names(db), "sizes": SIZES, "others": others, "merge": merge})
+    pairs = db.execute(select(LookAlike.id, Dog).join(Dog, Dog.id == (LookAlike.dog_a + LookAlike.dog_b - dog_id)).where((LookAlike.dog_a == dog_id) | (LookAlike.dog_b == dog_id)).order_by(Dog.name)).all()
+    return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": section_names(db), "sizes": SIZES, "others": others, "merge": merge, "look_alikes": pairs})
 
 
 @app.post("/dogs/{dog_id}", dependencies=[Depends(require_staff)])
@@ -2224,6 +2225,45 @@ def revert_change(request: Request, entry_id: int, db: Session = Depends(get_db)
     MIXED_CACHE.update(key=None)
     start_recognizer()
     return RedirectResponse("/history", status_code=303)
+
+
+@app.on_event("startup")
+def add_sascha_and_winnie():
+    with SessionLocal() as db:
+        if db.get(AppSetting, "sascha_winnie"):
+            return
+        stay = "Stay: Tue Dec 22, 7:00 AM to Wed Dec 23, 4:00 PM\nRun #5"
+        cards = [("Sascha", "Medium", f"Female, intact\nLab/Terrier cross\nBlack with white on the chest\n30 lbs\n20 months old\n{stay}\nLooks a lot like Winnie: Sascha is the smaller one, with white on the chest"), ("Winnie", "Large", f"Full name: Winifred\nFemale, spayed\nLab cross\nAll black\n60 lbs\n4 years old\n{stay}\nLooks a lot like Sascha: Winnie is the bigger one, all black")]
+        pair = []
+        for name, size, notes in cards:
+            dog = db.scalar(select(Dog).where(func.lower(Dog.name).in_([name.lower(), "sasha" if name == "Sascha" else "winifred"])))
+            if not dog:
+                dog = Dog(name=name, size=size, notes=notes, arrival=date(2026, 12, 22), departure=date(2026, 12, 23), present=True, share_token=secrets.token_urlsafe(16))
+                dog.visits.append(Visit(action="check_in", person="Arturo"))
+                db.add(dog)
+                db.flush()
+            pair.append(dog.id)
+        db.add(LookAlike(dog_a=min(pair), dog_b=max(pair), added_by="Arturo"))
+        db.add(AppSetting(name="sascha_winnie", value="done"))
+        db.commit()
+        print(f"added Sascha and Winnie dogs={pair} as look-alikes", flush=True)
+
+
+@app.post("/dogs/{dog_id}/look-alikes", dependencies=[Depends(require_staff)])
+def add_look_alike(request: Request, dog_id: int, other: int = Form(...), db: Session = Depends(get_db)):
+    get_dog(dog_id, db)
+    if other != dog_id and db.get(Dog, other) and not db.scalar(select(LookAlike.id).where(LookAlike.dog_a == min(dog_id, other), LookAlike.dog_b == max(dog_id, other))):
+        db.add(LookAlike(dog_a=min(dog_id, other), dog_b=max(dog_id, other), added_by=request.session.get("person", "")))
+        db.commit()
+        start_recognizer()
+    return RedirectResponse(f"/dogs/{dog_id}/edit", status_code=303)
+
+
+@app.post("/dogs/{dog_id}/look-alikes/{pair_id}/remove", dependencies=[Depends(require_staff)])
+def remove_look_alike(dog_id: int, pair_id: int, db: Session = Depends(get_db)):
+    db.execute(delete(LookAlike).where(LookAlike.id == pair_id, (LookAlike.dog_a == dog_id) | (LookAlike.dog_b == dog_id)))
+    db.commit()
+    return RedirectResponse(f"/dogs/{dog_id}/edit", status_code=303)
 
 
 @app.on_event("startup")

@@ -905,7 +905,7 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .reference-error { position: absolute; left: 4px; right: 4px; bottom: 4px; margin: 0; padding: 4px 6px; border-radius: 8px; background: rgba(18, 26, 22, 0.85); color: #fff; font-size: 0.75rem; }
 .select-star svg { width: 22px; height: 22px; fill: var(--sun); stroke: var(--sun); stroke-width: 1.5; }
 .select-star[hidden] { display: none; }
-.history { list-style: none; margin: 16px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: grid; gap: 10px; }
+.history.change-history { list-style: none; margin: 16px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); display: grid; gap: 10px; }
 .history-entry details { background: var(--surface); border-radius: var(--radius); padding: 12px 14px; position: relative; box-shadow: var(--shadow); }
 .history-entry summary { list-style: none; display: flex; gap: 10px; align-items: flex-start; cursor: pointer; min-height: 44px; }
 .history-entry summary::-webkit-details-marker { display: none; }

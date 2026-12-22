@@ -58,6 +58,8 @@ TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 SECOND_DOG = float(os.getenv("SECOND_DOG", "0.75"))
 EDGE_DOG = float(os.getenv("EDGE_DOG", "0.08"))
 TINY_DOG = float(os.getenv("TINY_DOG", "0.012"))
+LOOKALIKE_GAP = float(os.getenv("LOOKALIKE_GAP", "0.12"))
+LOOKALIKE_SIM = float(os.getenv("LOOKALIKE_SIM", "0.95"))
 TIE_GAP = float(os.getenv("TIE_GAP", "0.05"))
 REFERENCE_MIN = int(os.getenv("REFERENCE_MIN", "4"))
 REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))
@@ -65,6 +67,7 @@ REFERENCE_WEIGHT = float(os.getenv("REFERENCE_WEIGHT", "0.7"))
 BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
 diagnosed = False
+lookalikes_logged = False
 DOG_CLASS = 16
 PERSON_CLASS = 0
 NEUTRAL = (124, 116, 104)
@@ -583,7 +586,49 @@ def find_people(engine):
     return len(uploads) == PEOPLE_BATCH
 
 
-def best_dog(vector, refs, match, margin):
+def look_alikes(connection, refs):
+    pairs = {frozenset(row) for row in connection.execute(text("select dog_a, dog_b from look_alikes")).all()} if connection.execute(text("select to_regclass('look_alikes')")).scalar() else set()
+    dogs = sorted({dog_id for dog_id, _, _ in refs})
+    centres = {dog_id: np.mean([ref for owner, ref, _ in refs if owner == dog_id], axis=0) for dog_id in dogs if sum(owner == dog_id for owner, _, _ in refs) >= REFERENCE_MIN}
+    centres = {dog_id: centre / (np.linalg.norm(centre) or 1.0) for dog_id, centre in centres.items()}
+    close = sorted(((float(centres[a] @ centres[b]), a, b) for index, a in enumerate(sorted(centres)) for b in sorted(centres)[index + 1:]), reverse=True)
+    global lookalikes_logged
+    if not lookalikes_logged:
+        lookalikes_logged = True
+        names = dict(connection.execute(text("select id, name from dogs")).all())
+        print(f"look-alikes by hand={[(names.get(a), names.get(b)) for a, b in map(sorted, pairs)]} closest={[(names.get(a), names.get(b), round(sim, 3)) for sim, a, b in close[:8]]} auto_threshold={LOOKALIKE_SIM}", flush=True)
+    return pairs | {frozenset((a, b)) for sim, a, b in close if sim >= LOOKALIKE_SIM}
+
+
+def lookalike_recheck(connection, refs, twins, match):
+    connection.execute(text("create table if not exists lookalike_checks (face_id integer not null, pair varchar(40) not null, primary key (face_id, pair))"))
+    dogs = sorted({dog_id for pair in twins for dog_id in pair})
+    if not dogs:
+        return
+    faces = connection.execute(text("select f.id, f.upload_id, f.dog_id, f.vector from faces f join uploads u on u.id = f.upload_id where f.dog_id = any(:dogs) and not f.confirmed and not f.review and f.excluded = '' and u.archived_at is null"), {"dogs": dogs}).all()
+    names = dict(connection.execute(text("select id, name from dogs")).all())
+    steps, items = [], []
+    for face in faces:
+        for pair in twins:
+            key = "-".join(map(str, sorted(pair)))
+            if face.dog_id not in pair or connection.execute(text("select 1 from lookalike_checks where face_id = :id and pair = :pair"), {"id": face.id, "pair": key}).first():
+                continue
+            connection.execute(text("insert into lookalike_checks (face_id, pair) values (:id, :pair)"), {"id": face.id, "pair": key})
+            _, _, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), refs, match, 0.0, {pair})
+            if set(candidates) != set(pair):
+                continue
+            steps.append(upload_step(connection, face.upload_id))
+            connection.execute(text("update faces set dog_id = null, predicted_dog_id = null, group_key = null, candidates = :candidates where id = :id"), {"candidates": candidates, "id": face.id})
+            if not connection.execute(text("select 1 from faces where upload_id = :upload and dog_id = :dog"), {"upload": face.upload_id, "dog": face.dog_id}).first():
+                connection.execute(text("delete from dog_photos p where p.upload_id = :upload and p.dog_id = :dog and not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": face.upload_id, "dog": face.dog_id})
+            items.append({"upload": face.upload_id, "before": steps[-1]["dogs"], "after": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": face.upload_id}).scalars().all()), "note": f"Could be {' or '.join(names.get(dog_id, str(dog_id)) for dog_id in sorted(pair))}: look-alikes, so you decide in the swipe"})
+            break
+    if items:
+        connection.execute(text("insert into change_log (actor, source, kind, title, count, steps, items) values ('Look-alike check', 'script', 'look_alike', :title, :count, :steps, :items)"), {"title": f"Sent {len(items)} look-alike photo{'' if len(items) == 1 else 's'} to the swipe", "count": len(items), "steps": json.dumps(steps), "items": json.dumps(items)})
+        print(f"look-alike photos sent to the swipe count={len(items)}", flush=True)
+
+
+def best_dog(vector, refs, match, margin, twins=frozenset()):
     if not refs:
         return None, 0.0, []
     everything, anchors, counts = {}, {}, {}
@@ -597,6 +642,9 @@ def best_dog(vector, refs, match, margin):
     ranked = sorted(scores.items(), key=lambda item: -item[1])
     second = ranked[1][1] if len(ranked) > 1 else -1.0
     dog_id, score = ranked[0]
+    twin = max((other for other in scores if frozenset((dog_id, other)) in twins), key=scores.get, default=None)
+    if twin is not None and score - scores[twin] < LOOKALIKE_GAP and score >= match - SWIPE_BAND:
+        return None, score, [dog_id, twin]
     if score >= match and score - second >= max(margin, TIE_GAP) and counts.get(dog_id, 0) >= REFERENCE_MIN:
         return dog_id, score, []
     return None, score, [ranked[0][0], ranked[1][0]] if len(ranked) > 1 and score >= match - SWIPE_BAND else []
@@ -816,10 +864,11 @@ def run():
             vectors, boxes, people = dogs_in(upload.web_key)
             with engine.begin() as connection:
                 refs = refs_from(connection)
+                twins = look_alikes(connection, refs)
                 unnamed = [(row.group_key, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select group_key, vector from faces where dog_id is null and group_key > 0"))]
                 matched = []
                 for vector, box in zip(vectors, boxes):
-                    dog_id, score, candidates = best_dog(vector, refs, match, margin)
+                    dog_id, score, candidates = best_dog(vector, refs, match, margin, twins)
                     group_key = None
                     if dog_id is None and not candidates:
                         sims = [(key, float(ref @ vector)) for key, ref in unnamed]
@@ -857,9 +906,11 @@ def run():
             match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
             reference_audit(connection, match)
             refs = refs_from(connection)
+            twins = look_alikes(connection, refs)
+            lookalike_recheck(connection, refs, twins, match)
             pack = 0
             for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
-                dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
+                dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin, twins)
                 if dog_id is not None:
                     connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}', score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
                     link(connection, face.upload_id, dog_id)

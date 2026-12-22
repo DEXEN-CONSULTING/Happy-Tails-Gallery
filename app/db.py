@@ -303,6 +303,17 @@ class DogMerge(Base):
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class LookAlike(Base):
+    __tablename__ = "look_alikes"
+    __table_args__ = (UniqueConstraint("dog_a", "dog_b"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dog_a: Mapped[int] = mapped_column(ForeignKey("dogs.id", ondelete="CASCADE"), index=True)
+    dog_b: Mapped[int] = mapped_column(ForeignKey("dogs.id", ondelete="CASCADE"), index=True)
+    added_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ChangeSet(Base):
     __tablename__ = "change_log"
 

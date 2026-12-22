@@ -4,7 +4,7 @@
 <a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>History</h1>
 <p class="muted">Every change to which dog is in which photo, newest first. Open one to see the photos it touched.{% if admin %} Undo puts those photos back the way they were before it.{% endif %}</p>
-<ol class="history">
+<ol class="history change-history">
   {% for entry, items in shown %}
   <li class="history-entry{% if entry.reverted_at %} is-reverted{% endif %}">
     <details>
