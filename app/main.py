@@ -1806,9 +1806,10 @@ def mixed_pairs(db: Session):
         rival = ids[per_dog.argmax(axis=1)]
         near = (per_dog.max(axis=1) >= own - 0.02) & (counts[own_index] >= 2)
         alike, fixed = {}, {}
+        present = {(row.upload_id, row.dog_id) for row in rows if row.upload_id}
         for index, row in enumerate(rows):
             pair = tuple(sorted((int(row.dog_id), int(rival[index]))))
-            if near[index] and not row.confirmed:
+            if near[index] and not row.confirmed and (row.upload_id, int(rival[index])) not in present:
                 alike[pair] = alike.get(pair, 0) + 1
             if row.review:
                 fixed[pair] = fixed.get(pair, 0) + 1
@@ -2313,3 +2314,11 @@ def both_dogs_in_mixed_pairs():
         MIXED_CACHE.update(key=None)
         after = [f"{entry['dogs'][0].name}/{entry['dogs'][1].name} alike={entry['alike']}" for entry in mixed_pairs(db)]
         print(f"mixed pairs both faces_moved={len(record)} " + " | ".join(summary) + " after: " + " | ".join(after), flush=True)
+
+
+
+@app.on_event("startup")
+def mixed_pairs_after():
+    with SessionLocal() as db:
+        MIXED_CACHE.update(key=None)
+        print("mixed pairs now: " + " | ".join(f"{entry['dogs'][0].name}/{entry['dogs'][1].name} alike={entry['alike']}" for entry in mixed_pairs(db)), flush=True)
