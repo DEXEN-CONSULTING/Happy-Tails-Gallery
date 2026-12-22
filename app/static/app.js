@@ -62,6 +62,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const toggle = viewer.querySelector("[data-viewer-menu-toggle]");
   const panel = viewer.querySelector("[data-viewer-menu-panel]");
   const flags = [...viewer.querySelectorAll("[data-flag]")];
+  const referenceToggle = viewer.querySelector("[data-reference-toggle]");
   const warm = new Map();
   const strip = document.createElement("div");
   strip.className = "viewer-strip";
@@ -113,6 +114,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     download.href = photo.download;
     if (age) age.textContent = photo.age || "";
     flags.forEach((button) => { button.textContent = photo[button.dataset.flag] ? button.dataset.on : button.dataset.off; });
+    if (referenceToggle) referenceToggle.textContent = photo.reference ? referenceToggle.dataset.on : referenceToggle.dataset.off;
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
     if (reassign) reassign.action = `/photos/${photo.id}/reassign`;
@@ -129,6 +131,23 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   viewer.addEventListener("close", () => { document.documentElement.classList.remove("viewer-open"); setMenu(false); });
   viewer.addEventListener("touchmove", (event) => { if (event.touches.length === 1 && !event.target.closest(".dog-picker-panel, .viewer-strip")) event.preventDefault(); }, { passive: false });
   toggle?.addEventListener("click", () => setMenu(panel.hidden));
+  referenceToggle?.addEventListener("click", async () => {
+    const source = photos[current];
+    const value = source.dataset.reference ? "" : "1";
+    const body = new FormData();
+    body.append("value", value);
+    const response = await fetch(`/photos/${source.dataset.id}/reference`, { method: "POST", body }).catch(() => null);
+    if (note) note.hidden = false;
+    if (!response || !response.ok) {
+      const result = response ? await response.json().catch(() => ({})) : {};
+      if (note) note.textContent = result.error === "full" ? "This dog already has 10 reference photos. Take one off first." : result.error === "no_face" ? "The app hasn't found this dog's face in the photo yet." : "That didn't save. Please try again.";
+      return;
+    }
+    source.dataset.reference = value;
+    source.querySelector(".flag-reference")?.toggleAttribute("hidden", !value);
+    referenceToggle.textContent = value ? referenceToggle.dataset.on : referenceToggle.dataset.off;
+    if (note) note.textContent = value ? "This is now a reference photo." : "This is no longer a reference photo.";
+  });
   flags.forEach((button) => button.addEventListener("click", async () => {
     const source = photos[current];
     const name = button.dataset.flag;

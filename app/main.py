@@ -76,6 +76,8 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS people_scanned_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE albums ADD COLUMN IF NOT EXISTS reveal_until DATE"))
     connection.execute(text("ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP WITH TIME ZONE"))
+    for column in ("reference", "pinned"):
+        connection.execute(text(f"ALTER TABLE faces ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT false"))
     for table in ("uploads", "dog_photos"):
         for column in ("liked", "public"):
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT false"))
@@ -894,7 +896,26 @@ def create_dog(request: Request, name: str = Form(...), section: str = Form(""),
 def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     dog = get_dog(dog_id, db)
     others = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id != dog_id).order_by(Dog.present.desc(), Dog.name)).all()
-    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db)})
+    marks = db.execute(select(Face.upload_id, Face.photo_id, Face.reference, Face.pinned).where(Face.dog_id == dog.id, Face.reference.is_(True) | Face.pinned.is_(True))).all()
+    references = {("upload", row.upload_id) if row.upload_id else ("photo", row.photo_id): "pinned" if row.pinned else "auto" for row in marks}
+    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == ""))})
+
+
+@app.post("/photos/{photo_id}/reference", dependencies=[Depends(require_staff)])
+def toggle_reference(photo_id: int, value: str = Form(...), db: Session = Depends(get_db)):
+    photo = get_photo(photo_id, db)
+    faces = db.scalars(select(Face).where(Face.upload_id == photo.upload_id, Face.dog_id == photo.dog_id) if photo.upload_id else select(Face).where(Face.photo_id == photo.id)).all()
+    if not faces:
+        return JSONResponse({"error": "no_face"}, status_code=409)
+    if value == "1" and db.scalar(select(func.count(Face.id)).where(Face.dog_id == photo.dog_id, Face.pinned.is_(True))) >= REFERENCE_MAX:
+        return JSONResponse({"error": "full"}, status_code=409)
+    for face in faces[:1]:
+        face.pinned = value == "1"
+        face.reference = value == "1"
+        face.confirmed, face.review, face.excluded, face.checked_at = True, False, "", datetime.now(UTC)
+    db.commit()
+    start_recognizer()
+    return JSONResponse({"ok": True})
 
 
 @app.get("/dogs/{dog_id}/edit", dependencies=[Depends(require_staff)])
@@ -1938,6 +1959,7 @@ def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
 
 
+REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))
 UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review", "checked_at", "candidates", "not_dogs", "excluded")
 UNDO_STEPS: dict[str, dict] = {}
 

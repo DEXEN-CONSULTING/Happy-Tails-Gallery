@@ -53,6 +53,9 @@ TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
 TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 SECOND_DOG = float(os.getenv("SECOND_DOG", "0.75"))
 TIE_GAP = float(os.getenv("TIE_GAP", "0.05"))
+REFERENCE_MIN = int(os.getenv("REFERENCE_MIN", "4"))
+REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))
+REFERENCE_WEIGHT = float(os.getenv("REFERENCE_WEIGHT", "0.7"))
 BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
 diagnosed = False
@@ -431,13 +434,18 @@ def find_people(engine):
 def best_dog(vector, refs, match, margin):
     if not refs:
         return None, 0.0, []
-    scores = {}
-    for dog_id, ref in refs:
-        scores[dog_id] = max(scores.get(dog_id, -1.0), float(ref @ vector))
+    everything, anchors, counts = {}, {}, {}
+    for dog_id, ref, anchor in refs:
+        value = float(ref @ vector)
+        everything[dog_id] = max(everything.get(dog_id, -1.0), value)
+        if anchor:
+            anchors[dog_id] = max(anchors.get(dog_id, -1.0), value)
+            counts[dog_id] = counts.get(dog_id, 0) + 1
+    scores = {dog_id: REFERENCE_WEIGHT * anchors[dog_id] + (1 - REFERENCE_WEIGHT) * value if dog_id in anchors else value for dog_id, value in everything.items()}
     ranked = sorted(scores.items(), key=lambda item: -item[1])
     second = ranked[1][1] if len(ranked) > 1 else -1.0
     dog_id, score = ranked[0]
-    if score >= match and score - second >= max(margin, TIE_GAP):
+    if score >= match and score - second >= max(margin, TIE_GAP) and counts.get(dog_id, 0) >= REFERENCE_MIN:
         return dog_id, score, []
     return None, score, [ranked[0][0], ranked[1][0]] if len(ranked) > 1 and score >= match - SWIPE_BAND else []
 
@@ -452,7 +460,26 @@ def link(connection, upload_id: int, dog_id: int):
 
 
 def refs_from(connection):
-    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review and excluded = ''"))]
+    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32), row.reference) for row in connection.execute(text("select dog_id, vector, reference from faces where dog_id is not null and confirmed and not review and excluded = ''"))]
+
+
+def pick_references(connection):
+    rows = connection.execute(text("select id, dog_id, vector, pinned from faces where dog_id is not null and confirmed and not review and excluded = '' order by dog_id, pinned desc, id")).all()
+    chosen = []
+    for dog_id in sorted({row.dog_id for row in rows}):
+        group = [row for row in rows if row.dog_id == dog_id]
+        vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in group])
+        picked = [index for index, row in enumerate(group) if row.pinned][:REFERENCE_MAX]
+        if not picked:
+            centre = vectors.mean(axis=0)
+            picked = [int(np.argmax(vectors @ centre))]
+        while len(picked) < min(REFERENCE_MAX, len(group)):
+            nearest = (vectors @ vectors[picked].T).max(axis=1)
+            nearest[picked] = 2.0
+            picked.append(int(np.argmin(nearest)))
+        chosen.extend(group[index].id for index in picked)
+    connection.execute(text("update faces set reference = (id = any(:ids)) where reference <> (id = any(:ids))"), {"ids": chosen})
+    return len(chosen)
 
 
 def pair_up(connection, refs):
@@ -611,13 +638,14 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'public'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'pinned'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():
                 reset = connection.execute(text("update uploads set status = 'pending' where status = 'no_dog' and archived_at is null and not exists (select 1 from faces f where f.upload_id = uploads.id)")).rowcount
                 connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('second_look', 1, now())"))
                 print(f"second look queued uploads={reset}", flush=True)
+            pick_references(connection)
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
             match, margin, group = settings.get("match", MATCH), settings.get("margin", MARGIN), settings.get("group", GROUP)
             photos = connection.execute(text("select id, dog_id, web_key from dog_photos where indexed = false and upload_id is null order by id")).all()
@@ -672,6 +700,7 @@ def run():
         with engine.begin() as connection:
             calibrate(connection)
             recheck_ties(connection)
+            pick_references(connection)
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
             match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
             refs = refs_from(connection)

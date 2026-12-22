@@ -164,6 +164,8 @@ class Face(Base):
     candidates: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
     review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     excluded: Mapped[str] = mapped_column(String(20), default="", server_default="")
+    reference: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     box: Mapped[list[float] | None] = mapped_column(ARRAY(Float))
     vector: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

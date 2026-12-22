@@ -887,3 +887,4 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .select-toast { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 21; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 16px; background: var(--ink); color: #fff; box-shadow: var(--shadow); }
 .select-toast span { flex: 1; }
 .select-toast .quiet { color: var(--sun); font-weight: 700; }
+.photo-flags .flag-reference { fill: #fff; stroke: #fff; }

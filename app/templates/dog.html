@@ -45,6 +45,7 @@
   </form>
   {% endif %}
   <h2>Photos <span class="muted">({{ dog.photos|length }})</span></h2>
+  {% if (request.session.admin or request.session.staff) and references is defined %}<p class="muted small-text">{% if reference_count >= 4 %}{{ reference_count }} reference photos (marked with a star). The app checks new photos against these first.{% else %}{{ reference_count }} of 4 reference photos. Until {{ dog.name }} has 4, the app asks before adding a photo. Mark clear photos from different angles with Use as reference.{% endif %}</p>{% endif %}
   {% include "_gallery.html" %}
 </section>
 
