@@ -63,6 +63,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const panel = viewer.querySelector("[data-viewer-menu-panel]");
   const flags = [...viewer.querySelectorAll("[data-flag]")];
   const referenceToggle = viewer.querySelector("[data-reference-toggle]");
+  const mark = (button, on) => { button.querySelector("[data-label]").textContent = on ? button.dataset.on : button.dataset.off; button.setAttribute("aria-pressed", String(Boolean(on))); };
   const warm = new Map();
   const strip = document.createElement("div");
   strip.className = "viewer-strip";
@@ -113,8 +114,8 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     else requestAnimationFrame(() => frames[current]?.scrollIntoView({ block: "nearest", inline: "center" }));
     download.href = photo.download;
     if (age) age.textContent = photo.age || "";
-    flags.forEach((button) => { button.textContent = photo[button.dataset.flag] ? button.dataset.on : button.dataset.off; });
-    if (referenceToggle) referenceToggle.textContent = photo.reference ? referenceToggle.dataset.on : referenceToggle.dataset.off;
+    flags.forEach((button) => mark(button, photo[button.dataset.flag]));
+    if (referenceToggle) mark(referenceToggle, photo.reference);
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
     if (reassign) reassign.action = `/photos/${photo.id}/reassign`;
@@ -129,16 +130,16 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     viewer.showModal();
   }));
   viewer.addEventListener("close", () => { document.documentElement.classList.remove("viewer-open"); setMenu(false); });
-  viewer.addEventListener("touchmove", (event) => { if (event.touches.length === 1 && !event.target.closest(".dog-picker-panel, .viewer-strip")) event.preventDefault(); }, { passive: false });
+  viewer.addEventListener("touchmove", (event) => { if (event.touches.length === 1 && !event.target.closest(".dog-picker-panel, .viewer-strip, .sheet")) event.preventDefault(); }, { passive: false });
   toggle?.addEventListener("click", () => setMenu(panel.hidden));
   referenceToggle?.addEventListener("click", async () => {
     const source = photos[current];
     const on = !source.dataset.reference;
-    referenceToggle.textContent = on ? referenceToggle.dataset.on : referenceToggle.dataset.off;
+    mark(referenceToggle, on);
     if (note) { note.hidden = false; note.textContent = on ? "This is now a reference photo." : "This is no longer a reference photo."; }
     const saved = await setReference(source, on);
     if (!saved) {
-      referenceToggle.textContent = on ? referenceToggle.dataset.off : referenceToggle.dataset.on;
+      mark(referenceToggle, !on);
       if (note) note.textContent = "That didn't save. Please try again.";
     }
   });
@@ -154,7 +155,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (!response || !response.ok) return;
     source.dataset[name] = value;
     source.querySelector(`.flag-${name}`)?.toggleAttribute("hidden", !value);
-    button.textContent = value ? button.dataset.on : button.dataset.off;
+    mark(button, value);
   }));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
   viewer.querySelector("[data-next]").addEventListener("click", () => show(current + 1));
@@ -1017,4 +1018,52 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();
   const photo = star.closest("li")?.querySelector(".photo[data-id]");
   if (photo) setReference(photo, false);
+});
+
+document.querySelectorAll(".sheet").forEach((sheet) => {
+  const holder = sheet.closest("details");
+  const scrim = document.createElement("div");
+  const pages = [...sheet.querySelectorAll("[data-sheet-page]")];
+  const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let startY = null;
+  let moved = 0;
+  scrim.className = "sheet-scrim";
+  sheet.before(scrim);
+  const isOpen = () => (holder ? holder.open : !sheet.hidden);
+  const close = () => {
+    if (holder) holder.open = false;
+    else { sheet.hidden = true; sheet.parentElement.querySelector("[aria-expanded]")?.setAttribute("aria-expanded", "false"); }
+  };
+  const go = (name, back) => pages.forEach((page) => {
+    page.hidden = page.dataset.sheetPage !== name;
+    if (!page.hidden && motion) page.animate([{ transform: `translateX(${back ? -24 : 24}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 250, easing: "cubic-bezier(0.05, 0.7, 0.1, 1)" });
+  });
+  new MutationObserver(() => {
+    scrim.classList.toggle("is-open", isOpen());
+    if (isOpen()) { sheet.scrollTop = 0; if (motion) sheet.animate(holder && matchMedia("(min-width: 900px)").matches ? [{ transform: "translateY(-8px) scale(0.98)", opacity: 0 }, { transform: "none", opacity: 1 }] : [{ transform: "translateY(100%)" }, { transform: "none" }], { duration: holder && matchMedia("(min-width: 900px)").matches ? 200 : 300, easing: "cubic-bezier(0.05, 0.7, 0.1, 1)" }); }
+    else pages.forEach((page) => { page.hidden = page.dataset.sheetPage !== "main"; });
+  }).observe(holder || sheet, { attributes: true, attributeFilter: [holder ? "open" : "hidden"] });
+  scrim.addEventListener("click", (event) => { event.stopPropagation(); close(); });
+  sheet.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-sheet-go]");
+    if (!target) return;
+    event.stopPropagation();
+    go(target.dataset.sheetGo, target.dataset.sheetGo === "main");
+    sheet.scrollTop = 0;
+  });
+  sheet.addEventListener("keydown", (event) => { if (event.key === "Escape" && !holder) { event.stopPropagation(); close(); } });
+  sheet.addEventListener("touchstart", (event) => { startY = sheet.scrollTop <= 0 || event.target.closest(".sheet-handle") ? event.touches[0].clientY : null; moved = 0; }, { passive: true });
+  sheet.addEventListener("touchmove", (event) => {
+    if (startY === null || event.target.closest(".dog-picker-panel")) return;
+    moved = Math.max(0, event.touches[0].clientY - startY);
+    sheet.style.transition = "none";
+    sheet.style.transform = moved ? `translateY(${moved}px)` : "";
+  }, { passive: true });
+  sheet.addEventListener("touchend", () => {
+    if (startY === null) return;
+    startY = null;
+    sheet.style.transition = "";
+    sheet.style.transform = "";
+    if (moved > 90) close();
+  });
 });

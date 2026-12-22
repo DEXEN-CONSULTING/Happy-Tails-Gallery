@@ -24,27 +24,41 @@
   {% if references is defined %}<button type="button" class="round select-star" data-select-star aria-label="Use the selected photos as references" title="Use as reference"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg></button>{% endif %}
   <div class="viewer-menu">
     <button type="button" class="round" data-select-menu aria-expanded="false" aria-label="Actions for the selected photos" title="Actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
-    <div class="viewer-menu-panel select-panel" data-select-panel hidden>
-      {% if bulk_dogs %}
-      <label class="sr-only" for="bulk-move">Move to another dog</label>
-      <select id="bulk-move" data-dog-picker data-bulk-dog="move">
-        <option value="" disabled selected hidden>{{ "Move to another dog" if others is defined else "Tag a dog" }}</option>
-        {% for other in bulk_dogs %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">{{ other.name }}</option>{% endfor %}
-      </select>
-      {% if others is defined %}
-      <label class="sr-only" for="bulk-tag">Also tag another dog</label>
-      <select id="bulk-tag" data-dog-picker data-bulk-dog="tag">
-        <option value="" disabled selected hidden>Also tag another dog</option>
-        {% for other in bulk_dogs %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">{{ other.name }}</option>{% endfor %}
-      </select>
-      {% endif %}
-      {% endif %}
-      <button type="button" class="quiet" data-bulk="like">Like</button>
-      <button type="button" class="quiet" data-bulk="unlike">Remove Like</button>
-      <button type="button" class="quiet" data-bulk="public">Make public</button>
-      <button type="button" class="quiet" data-bulk="private">Make private</button>
-      <button type="button" class="quiet" data-bulk="album">Add to album</button>
-      <button type="button" class="quiet danger-text" data-bulk="delete">Delete</button>
+    <div class="viewer-menu-panel select-panel sheet" data-select-panel hidden>
+      <span class="sheet-handle" aria-hidden="true"></span>
+      <div class="sheet-page" data-sheet-page="main">
+        <div class="sheet-quick">
+          <button type="button" data-bulk="like"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>Like</span></button>
+          <button type="button" data-bulk="public"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Make public</span></button>
+          <button type="button" data-bulk="album"><svg class="icon" aria-hidden="true"><use href="#i-album"/></svg><span>Add to album</span></button>
+        </div>
+        {% if bulk_dogs %}
+        <div class="sheet-field">
+          <label class="sr-only" for="bulk-move">Move to another dog</label>
+          <select id="bulk-move" data-dog-picker data-bulk-dog="move">
+            <option value="" disabled selected hidden>{{ "Move to another dog" if others is defined else "Tag a dog" }}</option>
+            {% for other in bulk_dogs %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">{{ other.name }}</option>{% endfor %}
+          </select>
+        </div>
+        {% if others is defined %}
+        <div class="sheet-field">
+          <label class="sr-only" for="bulk-tag">Also tag another dog</label>
+          <select id="bulk-tag" data-dog-picker data-bulk-dog="tag">
+            <option value="" disabled selected hidden>Also tag another dog</option>
+            {% for other in bulk_dogs %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">{{ other.name }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        {% endif %}
+        <button type="button" class="sheet-row" data-sheet-go="undo-flags"><svg class="icon" aria-hidden="true"><use href="#i-sections"/></svg><span>Remove a Like or make private</span><svg class="icon sheet-chevron" aria-hidden="true"><use href="#i-next"/></svg></button>
+        <hr>
+        <button type="button" class="sheet-row danger-text" data-bulk="delete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Delete</span></button>
+      </div>
+      <div class="sheet-page" data-sheet-page="undo-flags" hidden>
+        <button type="button" class="sheet-back" data-sheet-go="main"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Remove a Like or make private</button>
+        <button type="button" class="sheet-row" data-bulk="unlike"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span>Remove Like</span></button>
+        <button type="button" class="sheet-row" data-bulk="private"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span>Make private</span></button>
+      </div>
     </div>
   </div>
 </div>
@@ -58,27 +72,39 @@
     {% if collect or mine or ((request.session.admin or request.session.staff) and not public) %}
     <div class="viewer-menu" data-viewer-menu>
       <button type="button" class="round" data-viewer-menu-toggle aria-expanded="false" aria-label="More options" title="More options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
-      <div class="viewer-menu-panel" data-viewer-menu-panel hidden>
-        {% if collect %}<button type="button" class="quiet" data-flag="liked" data-on="Unlike" data-off="Like">Like</button>
-        <button type="button" class="quiet" data-flag="public" data-on="Make private" data-off="Make public">Make public</button>
-        <button type="button" class="quiet" data-collect-open>Add to album</button>{% endif %}
-        {% if mine %}<form method="post" data-not-me-form><button class="quiet" type="submit">Not me</button></form>{% endif %}
-        {% if (request.session.admin or request.session.staff) and not public %}
-        <form method="post" data-cover-form><button class="quiet" type="submit">Use as main photo</button></form>
-        {% if references is defined %}<button type="button" class="quiet" data-reference-toggle data-on="Stop using as reference" data-off="Use as reference">Use as reference</button>{% endif %}
-        {% if others is defined %}
-        <form method="post" data-reassign-form class="reassign">
-          <label class="sr-only" for="reassign-target">This photo is really</label>
-          <select id="reassign-target" name="target" data-autosubmit-reassign data-dog-picker>
-            <option value="" disabled selected hidden>Wrong dog?</option>
-            {% for other in others %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">It's {{ other.name }}</option>{% endfor %}
-            <option value="unnamed">Someone else</option>
-          </select>
-        </form>
-        {% with skip_label="Not a dog photo", skip_action="", skip_js=True, skip_question="Take this photo off " ~ dog.name ~ " and keep it in Other photos?" %}{% include "_skip.html" %}{% endwith %}
-        {% endif %}
-        <form method="post" data-archive-form><button class="quiet" type="submit">Archive</button></form>
-        {% if request.session.admin %}<form method="post" data-delete-form data-confirm="Delete this photo?"><button class="quiet danger-text" type="submit">Delete</button></form>{% endif %}
+      <div class="viewer-menu-panel sheet" data-viewer-menu-panel hidden>
+        <span class="sheet-handle" aria-hidden="true"></span>
+        <div class="sheet-page" data-sheet-page="main">
+          {% if collect or references is defined %}
+          <div class="sheet-quick">
+            {% if collect %}<button type="button" data-flag="liked" data-on="Liked" data-off="Like" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span data-label>Like</span></button>
+            <button type="button" data-flag="public" data-on="Public" data-off="Make public" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span data-label>Make public</span></button>
+            <button type="button" data-collect-open><svg class="icon" aria-hidden="true"><use href="#i-album"/></svg><span>Add to album</span></button>{% endif %}
+            {% if references is defined and (request.session.admin or request.session.staff) and not public %}<button type="button" data-reference-toggle data-on="Reference" data-off="Use as reference" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg><span data-label>Use as reference</span></button>{% endif %}
+          </div>
+          {% endif %}
+          {% if mine %}<form method="post" data-not-me-form><button class="sheet-row" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>Not me</span></button></form>{% endif %}
+          {% if (request.session.admin or request.session.staff) and not public %}
+          {% if others is defined %}<button type="button" class="sheet-row" data-sheet-go="fix"><svg class="icon" aria-hidden="true"><use href="#i-fix"/></svg><span>Wrong dog or not a dog</span><svg class="icon sheet-chevron" aria-hidden="true"><use href="#i-next"/></svg></button>{% endif %}
+          <form method="post" data-cover-form><button class="sheet-row" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg><span>Use as main photo</span></button></form>
+          <form method="post" data-archive-form><button class="sheet-row" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg><span>Archive</span></button></form>
+          {% if request.session.admin %}<hr>
+          <form method="post" data-delete-form data-confirm="Delete this photo?"><button class="sheet-row danger-text" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Delete</span></button></form>{% endif %}
+          {% endif %}
+        </div>
+        {% if (request.session.admin or request.session.staff) and not public and others is defined %}
+        <div class="sheet-page" data-sheet-page="fix" hidden>
+          <button type="button" class="sheet-back" data-sheet-go="main"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Wrong dog or not a dog</button>
+          <form method="post" data-reassign-form class="reassign sheet-field">
+            <label class="sr-only" for="reassign-target">This photo is really</label>
+            <select id="reassign-target" name="target" data-autosubmit-reassign data-dog-picker>
+              <option value="" disabled selected hidden>It's another dog</option>
+              {% for other in others %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">It's {{ other.name }}</option>{% endfor %}
+              <option value="unnamed">Someone else</option>
+            </select>
+          </form>
+          {% with skip_label="Not a dog photo", skip_action="", skip_js=True, skip_question="Take this photo off " ~ dog.name ~ " and keep it in Other photos?" %}{% include "_skip.html" %}{% endwith %}
+        </div>
         {% endif %}
       </div>
     </div>
