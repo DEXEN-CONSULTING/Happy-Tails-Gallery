@@ -407,6 +407,8 @@ def diagnose(connection, match, margin):
     rows = connection.execute(text("select f.id, f.upload_id, f.vector, f.box, f.group_key, f.not_dogs, u.people, (select count(*) from faces o where o.upload_id = f.upload_id and o.dog_id is not null) as named from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key > 0 and u.archived_at is null")).all()
     refs = connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review")).all()
     no_dog = connection.execute(text("select count(*), count(*) filter (where people > 0), count(*) filter (where sharpness < 60) from uploads where status = 'no_dog' and archived_at is null")).one()
+    asking = connection.execute(text("select count(*), count(distinct f.upload_id) from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null")).one()
+    print(f"diagnose swipe_faces={asking[0]} swipe_photos={asking[1]}", flush=True)
     if not refs:
         return
     labels = np.array([ref.dog_id for ref in refs])
