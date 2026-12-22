@@ -1093,16 +1093,20 @@ def swipe_page(request: Request, dogs: list[int] = Query([]), db: Session = Depe
     vectors = np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in faces]) if faces else np.zeros((0, 1), dtype=np.float32)
     sims = vectors @ vectors.T
     np.fill_diagonal(sims, -1.0)
+    uploads = np.array([face.upload_id or -1 for face in faces])
     by_photo = {(face.upload_id, face.dog_id) if face.upload_id else ("photo", face.photo_id): index for index, face in enumerate(faces)}
+    seen = {dog.id: {face.upload_id for face in faces if face.dog_id == dog.id and face.upload_id} for dog in pair}
     cards = []
     for dog, other in (pair, pair[::-1]):
         for photo in dog.photos:
             index = by_photo.get((photo.upload_id, dog.id) if photo.upload_id else ("photo", photo.id))
             if index is not None and (faces[index].confirmed or faces[index].review):
                 continue
+            if photo.upload_id and photo.upload_id in seen[other.id]:
+                continue
             score = {}
             for each in pair:
-                mask = (labels == each.id) & (np.arange(len(faces)) != index) if index is not None else labels == each.id
+                mask = (labels == each.id) & (np.arange(len(faces)) != index) & ((uploads != uploads[index]) | (uploads == -1)) if index is not None else labels == each.id
                 score[each.id] = float(np.sort(sims[index, mask])[-3:].mean()) if index is not None and mask.any() else 0.0
             cards.append({"photo": photo, "dog": dog, "face": faces[index].id if index is not None else None, "box": faces[index].box if index is not None else None, "doubt": score[other.id] - score[dog.id] if index is not None else -9.0})
     cards.sort(key=lambda card: -card["doubt"])
@@ -1785,7 +1789,7 @@ def mixed_pairs(db: Session):
     key = tuple(db.execute(select(func.count(Face.id), func.max(Face.id), func.max(Face.checked_at)).where(Face.dog_id.is_not(None))).one())
     if MIXED_CACHE["key"] == key and datetime.now(UTC).timestamp() - MIXED_CACHE["at"] < 600:
         return MIXED_CACHE["pairs"]
-    rows = db.execute(select(Face.dog_id, Face.vector, Face.confirmed, Face.review, Face.predicted_dog_id).where(Face.dog_id.is_not(None), Face.excluded == "")).all()
+    rows = db.execute(select(Face.dog_id, Face.vector, Face.confirmed, Face.review, Face.predicted_dog_id, Face.upload_id).where(Face.dog_id.is_not(None), Face.excluded == "")).all()
     pairs = []
     labels = np.array([row.dog_id for row in rows])
     ids, counts = np.unique(labels, return_counts=True) if rows else (np.array([]), np.array([]))
@@ -1793,6 +1797,8 @@ def mixed_pairs(db: Session):
         vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
         sims = vectors @ vectors.T
         np.fill_diagonal(sims, -1.0)
+        uploads = np.array([row.upload_id or -1 for row in rows])
+        sims[(uploads[:, None] == uploads[None, :]) & (uploads[:, None] != -1)] = -1.0
         per_dog = np.stack([sims[:, labels == dog_id].max(axis=1) for dog_id in ids], axis=1)
         own_index = np.searchsorted(ids, labels)
         own = per_dog[np.arange(len(rows)), own_index]
@@ -2266,3 +2272,44 @@ def toby_samples():
             photo = db.scalar(select(Photo.id).where(Photo.upload_id == row.upload_id, Photo.dog_id == RUDY_TO_TOBY["toby"])) if row.upload_id else None
             print(f"toby sample face={row.id} photo={photo} confirmed={row.confirmed} to_p3435={value:.2f}", flush=True)
         print(f"toby to_p3435 above_0.6={sum(value >= 0.6 for value, _ in scored)} of {len(scored)}", flush=True)
+
+
+
+@app.on_event("startup")
+def both_dogs_in_mixed_pairs():
+    with SessionLocal() as db:
+        if setting("mixed_both_dec22", db):
+            return
+        MIXED_CACHE.update(key=None)
+        record, summary = [], []
+        for entry in mixed_pairs(db):
+            a, b = entry["dogs"][0].id, entry["dogs"][1].id
+            refs = {dog_id: np.stack([np.frombuffer(row, dtype=np.float32) for row in db.scalars(select(Face.vector).where(Face.dog_id == dog_id, Face.confirmed.is_(True), Face.excluded == ""))] or [np.zeros(1, dtype=np.float32)]) for dog_id in (a, b)}
+            faces = db.scalars(select(Face).where(Face.dog_id.in_([a, b]), Face.upload_id.is_not(None))).all()
+            by_upload = {}
+            for face in faces:
+                by_upload.setdefault(face.upload_id, []).append(face)
+            both = split = 0
+            for upload_id, group in by_upload.items():
+                labels = {face.dog_id for face in group}
+                if labels == {a, b}:
+                    both += 1
+                    continue
+                pending = [face for face in group if not face.confirmed and not face.review]
+                if len(group) == 2 and len(pending) == 2 and refs[a].shape[1] > 1 and refs[b].shape[1] > 1:
+                    one, two = pending
+                    def score(face, dog_id):
+                        return float((refs[dog_id] @ np.frombuffer(face.vector, dtype=np.float32)).max())
+                    choice = {one.id: a, two.id: b} if score(one, a) + score(two, b) >= score(one, b) + score(two, a) else {one.id: b, two.id: a}
+                    for face in pending:
+                        if face.dog_id != choice[face.id]:
+                            record.append([face.id, face.dog_id])
+                            move_face(face, choice[face.id], db)
+                            face.predicted_dog_id = choice[face.id]
+                    split += 1
+            summary.append(f"{entry['dogs'][0].name}/{entry['dogs'][1].name} alike={entry['alike']} photos_with_both_no_longer_asked={both} two_dog_photos_split={split}")
+        db.add(AppSetting(name="mixed_both_dec22", value=json.dumps(record)))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        after = [f"{entry['dogs'][0].name}/{entry['dogs'][1].name} alike={entry['alike']}" for entry in mixed_pairs(db)]
+        print(f"mixed pairs both faces_moved={len(record)} " + " | ".join(summary) + " after: " + " | ".join(after), flush=True)
