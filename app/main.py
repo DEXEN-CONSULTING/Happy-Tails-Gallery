@@ -1977,3 +1977,84 @@ def audit_examples():
         print(f"audit moved_to_maui={moved} sent_to_unnamed={unnamed} maui_group_faces_left_out={groups} twins_left_out={twins} strays_left_out={stray} examples={len(rows)}", flush=True)
     start_recognizer()
 
+
+
+RUDY_TO_TOBY = {"rudy": 19, "toby": 21}
+
+
+@app.on_event("startup")
+def move_rudy_to_toby():
+    with SessionLocal() as db:
+        if setting("rudy19_to_toby", db):
+            return
+        rudy, toby = db.get(Dog, RUDY_TO_TOBY["rudy"]), db.get(Dog, RUDY_TO_TOBY["toby"])
+        if not rudy or not toby or "rudy" not in rudy.name.lower() or "toby" not in toby.name.lower():
+            print("rudy to toby skipped", flush=True)
+            return
+        rows = db.execute(select(Face.dog_id, Face.vector).where(Face.dog_id.is_not(None), Face.dog_id != rudy.id, Face.review.is_(False), Face.excluded == "")).all()
+        labels = np.array([row.dog_id for row in rows])
+        vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+        dogs = np.unique(labels)
+        centroids = np.stack([vectors[labels == dog_id].mean(axis=0) for dog_id in dogs])
+        centroids = centroids / np.linalg.norm(centroids, axis=1, keepdims=True)
+        names = dict(db.execute(select(Dog.id, Dog.name)).all())
+        record = {"to_toby": [], "to_unnamed": [], "photos_to_toby": [], "photos_to_unnamed": []}
+        for photo in db.scalars(select(Photo).where(Photo.dog_id == rudy.id)).all():
+            faces = db.scalars(select(Face).where(Face.dog_id == rudy.id, (Face.photo_id == photo.id) | ((Face.upload_id == photo.upload_id) & Face.upload_id.is_not(None)))).all()
+            verdicts = []
+            for face in faces:
+                sims = centroids @ np.frombuffer(face.vector, dtype=np.float32)
+                order = np.argsort(-sims)[:3]
+                verdicts.append((face, int(dogs[order[0]]), ", ".join(f"{names.get(int(dogs[i]))} {sims[i]:.2f}" for i in order)))
+            tobys = [face for face, best, _ in verdicts if best == toby.id]
+            print(f"rudy19 photo={photo.id} faces={[(face.id, text) for face, _, text in verdicts]} url={storage.url(photo.web_key)}", flush=True)
+            if tobys or not faces:
+                for face in tobys:
+                    face.dog_id = toby.id
+                    face.not_dogs = sorted(set(face.not_dogs or []) | {rudy.id})
+                    record["to_toby"].append(face.id)
+                upload = db.get(Upload, photo.upload_id) if photo.upload_id else None
+                for face in [face for face, best, _ in verdicts if best != toby.id]:
+                    if not upload:
+                        upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
+                        db.add(upload)
+                        db.flush()
+                    face.dog_id, face.photo_id, face.upload_id, face.confirmed, face.predicted_dog_id = None, None, upload.id, False, None
+                    face.not_dogs = sorted(set(face.not_dogs or []) | {rudy.id})
+                    face.group_key = face.id
+                    record["to_unnamed"].append(face.id)
+                twin = db.scalar(select(Photo.id).where(Photo.dog_id == toby.id, (Photo.original_key == photo.original_key) | ((Photo.upload_id == photo.upload_id) & Photo.upload_id.is_not(None))))
+                if twin:
+                    db.execute(update(Face).where(Face.photo_id == photo.id).values(photo_id=twin))
+                    db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=twin))
+                    if rudy.cover_photo_id == photo.id:
+                        rudy.cover_photo_id = None
+                    db.flush()
+                    db.delete(photo)
+                else:
+                    photo.dog_id = toby.id
+                record["photos_to_toby"].append(photo.id)
+            else:
+                upload = db.get(Upload, photo.upload_id) if photo.upload_id else None
+                if not upload:
+                    upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
+                    db.add(upload)
+                    db.flush()
+                for face in faces:
+                    face.dog_id, face.photo_id, face.upload_id, face.confirmed, face.predicted_dog_id = None, None, upload.id, False, None
+                    face.not_dogs = sorted(set(face.not_dogs or []) | {rudy.id})
+                    face.group_key = face.id
+                    record["to_unnamed"].append(face.id)
+                if rudy.cover_photo_id == photo.id:
+                    rudy.cover_photo_id = None
+                db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
+                db.flush()
+                db.delete(photo)
+                record["photos_to_unnamed"].append(photo.id)
+        if rudy.cover_photo_id and not db.get(Photo, rudy.cover_photo_id):
+            rudy.cover_photo_id = None
+        db.add(AppSetting(name="rudy19_to_toby", value=json.dumps(record)))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        print(f"rudy19 to toby faces_to_toby={len(record['to_toby'])} faces_to_unnamed={len(record['to_unnamed'])} photos_to_toby={len(record['photos_to_toby'])} photos_to_unnamed={len(record['photos_to_unnamed'])} left_with_rudy19={db.scalar(select(func.count(Photo.id)).where(Photo.dog_id == rudy.id))}", flush=True)
+    start_recognizer()
