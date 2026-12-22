@@ -17,7 +17,7 @@
     {% for day in days %}
     <li class="door-tile{% if loop.first %} first{% endif %}{% if day.today %} today{% elif not day.open %} locked{% endif %}" data-day="{{ day.date.isoformat() }}">
       {% if day.open %}
-      <button type="button" class="door-photo" data-full="{{ photo_url(day.image.web_key) }}" data-download="{{ photo_url(day.image.original_key, day.image.filename) }}" data-age="{{ day.name or 'A friend from the pack' }} · taken {{ day.image.when.astimezone(tz).strftime('%a, %b %-d, %Y · %-I:%M %p') }}" aria-label="See {{ day.name or 'the photo' }} big">
+      <button type="button" class="door-photo" data-full="{{ photo_url(day.image.web_key) }}" data-preview="{{ photo_url(day.image.thumb_key) }}" data-download="{{ photo_url(day.image.original_key, day.image.filename) }}" data-age="{{ day.name or 'A friend from the pack' }} · taken {{ day.image.when.astimezone(tz).strftime('%a, %b %-d, %Y · %-I:%M %p') }}" aria-label="See {{ day.name or 'the photo' }} big">
         <img src="{{ small_url(day.image.thumb_key) }}" alt="{{ day.name or 'A friend from the pack' }}" loading="lazy">
         <span class="door-cap"><b>{{ day.name or "A friend from the pack" }}</b><small>{{ day.date.strftime("%b %-d") }} · {% if day.left == 1 %}1 sleep to go{% else %}{{ day.left }} sleeps to go{% endif %}</small></span>
       </button>
@@ -33,7 +33,7 @@
     <li class="door-tile big{% if not big.open %} locked{% endif %}" data-day="{{ big.date.isoformat() }}">
       {% if big.open %}
       <div class="door-collage">
-        {% for image in big.images %}<button type="button" class="door-photo-mini" data-full="{{ photo_url(image.web_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="Taken {{ image.when.astimezone(tz).strftime('%a, %b %-d, %Y') }}" aria-label="See photo {{ loop.index }} big"><img src="{{ small_url(image.thumb_key) }}" alt="" loading="lazy"></button>{% endfor %}
+        {% for image in big.images %}<button type="button" class="door-photo-mini" data-full="{{ photo_url(image.web_key) }}" data-preview="{{ photo_url(image.thumb_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="Taken {{ image.when.astimezone(tz).strftime('%a, %b %-d, %Y') }}" aria-label="See photo {{ loop.index }} big"><img src="{{ small_url(image.thumb_key) }}" alt="" loading="lazy"></button>{% endfor %}
         <i class="door-paw" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></i>
       </div>
       <span class="door-cap center"><b>{{ "Merry Christmas from the pack!" if big.christmas else "The whole pack" }}</b><small>Every photo from {{ album.name }}</small></span>

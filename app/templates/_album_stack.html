@@ -9,7 +9,7 @@
   {% set height = tall[item.id * 7 % 5] if image.height > image.width else heights[item.id * 7 % 5] %}
   <li class="stack-item" style="--h: {{ height }}vh; --r: {{ (image.width / image.height) | round(4) }}; --t: {{ tilts[item.id * 3 % 7] }}deg">
     <div class="stack-photo">
-      <button type="button" class="stack-open" data-full="{{ photo_url(image.web_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
+      <button type="button" class="stack-open" data-full="{{ photo_url(image.web_key) }}" data-preview="{{ photo_url(image.thumb_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
         <img src="{{ photo_url(image.web_key) }}" width="{{ image.width }}" height="{{ image.height }}" alt="Photo {{ loop.index }} of {{ album.name }}" decoding="async"{% if loop.index > 2 %} loading="lazy"{% endif %}>
       </button>
       {% if manage %}

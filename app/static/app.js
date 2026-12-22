@@ -58,11 +58,57 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const archive = viewer.querySelector("[data-archive-form]");
   const note = viewer.querySelector("[data-collect-note]");
   const collect = document.querySelector("[data-collect]");
+  const menu = viewer.querySelector("[data-viewer-menu]");
+  const toggle = viewer.querySelector("[data-viewer-menu-toggle]");
+  const panel = viewer.querySelector("[data-viewer-menu-panel]");
+  const warm = new Map();
+  const strip = document.createElement("div");
+  strip.className = "viewer-strip";
+  strip.setAttribute("aria-label", "All photos");
+  const frames = photos.map((button, index) => {
+    const frame = document.createElement("button");
+    frame.type = "button";
+    frame.className = "viewer-frame";
+    frame.setAttribute("aria-label", `Photo ${index + 1}`);
+    const thumb = document.createElement("img");
+    thumb.loading = "lazy";
+    thumb.alt = "";
+    thumb.src = button.querySelector("img")?.currentSrc || button.dataset.preview || button.dataset.full;
+    frame.append(thumb);
+    frame.addEventListener("click", () => show(index));
+    return frame;
+  });
+  strip.append(...frames);
+  if (photos.length > 1) viewer.querySelector(".viewer-bar").before(strip);
   let current = 0;
+  let sharpen = null;
+  const setMenu = (open) => {
+    if (!menu) return;
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+  };
   const show = (index) => {
     current = (index + photos.length) % photos.length;
     const photo = photos[current].dataset;
-    image.src = photo.full;
+    const wanted = current;
+    clearTimeout(sharpen);
+    image.src = warm.has(photo.full) ? photo.full : photo.preview || photo.full;
+    if (image.src !== photo.full && photo.preview) {
+      sharpen = setTimeout(() => {
+        const full = new Image();
+        full.onload = () => { warm.set(photo.full, true); if (current === wanted) image.src = photo.full; };
+        full.src = photo.full;
+      }, 250);
+    }
+    [1, -1, 2, -2, 3, -3].forEach((step) => {
+      const near = photos[(current + step + photos.length) % photos.length].dataset;
+      const url = near.preview || near.full;
+      if (!warm.has(url)) { const ahead = new Image(); ahead.src = url; warm.set(url, false); }
+    });
+    setMenu(false);
+    frames.forEach((frame, index) => frame.classList.toggle("is-current", index === current));
+    if (viewer.open) frames[current]?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    else requestAnimationFrame(() => frames[current]?.scrollIntoView({ block: "nearest", inline: "center" }));
     download.href = photo.download;
     age.textContent = photo.age;
     if (cover) cover.action = `/photos/${photo.id}/cover`;
@@ -73,7 +119,14 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (skip) { skip.action = `/photos/${photo.id}/skip`; skip.closest("details").open = false; }
     if (note) note.hidden = true;
   };
-  photos.forEach((button, index) => button.addEventListener("click", () => { show(index); viewer.showModal(); }));
+  photos.forEach((button, index) => button.addEventListener("click", () => {
+    show(index);
+    document.documentElement.classList.add("viewer-open");
+    viewer.showModal();
+  }));
+  viewer.addEventListener("close", () => { document.documentElement.classList.remove("viewer-open"); setMenu(false); });
+  viewer.addEventListener("touchmove", (event) => { if (event.touches.length === 1 && !event.target.closest(".dog-picker-panel, .viewer-strip")) event.preventDefault(); }, { passive: false });
+  toggle?.addEventListener("click", () => setMenu(panel.hidden));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
   viewer.querySelector("[data-next]").addEventListener("click", () => show(current + 1));
   viewer.querySelector("[data-close]").addEventListener("click", () => viewer.close());
@@ -120,6 +173,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   let startX = null;
   viewer.addEventListener("touchstart", (event) => { startX = event.touches[0].clientX; }, { passive: true });
   viewer.addEventListener("touchend", (event) => {
+    if (event.target.closest("[data-viewer-menu], .dog-picker-panel, .viewer-strip")) return;
     const distance = event.changedTouches[0].clientX - startX;
     if (Math.abs(distance) > 50) show(current + (distance < 0 ? 1 : -1));
   });

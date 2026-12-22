@@ -3,7 +3,7 @@
   {% for item in album.items %}
   {% set image = item.image %}
   <li>
-    <button type="button" class="photo" data-full="{{ photo_url(image.web_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
+    <button type="button" class="photo" data-full="{{ photo_url(image.web_key) }}" data-preview="{{ photo_url(image.thumb_key) }}" data-download="{{ photo_url(image.original_key, image.filename) }}" data-age="{{ image.when|age }}" aria-label="See photo {{ loop.index }} big">
       <img src="{{ small_url(image.thumb_key) }}" width="{{ image.width }}" height="{{ image.height }}" alt="Photo {{ loop.index }} of {{ album.name }}" loading="lazy">
     </button>
     <form method="post" action="/albums/{{ album.id }}/items/{{ item.id }}/remove" class="album-grid-remove">
