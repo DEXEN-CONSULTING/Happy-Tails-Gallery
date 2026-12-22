@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ dog.name }} · Happy Tails{% endblock %}
 {% block content %}
-{% if dog.present %}<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>{% else %}<a class="back" href="/away"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Not here</a>{% endif %}
+{% if dog.present %}<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>{% else %}<a class="back" href="/away"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Not here</a>{% endif %}
 <section class="profile">
   {% if dog.cover %}<img class="avatar" src="{{ small_url(dog.cover.thumb_key) }}" alt="">{% else %}<span class="avatar no-photo" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
   <div>
@@ -63,6 +63,7 @@
     {% endif %}
     {% if dog.visits %}<dt>History</dt><dd><ul class="history">{% for visit in dog.visits[:6] %}<li>{{ "Checked in" if visit.action == "check_in" else "Checked out" }} {{ visit.created_at|age }}{% if visit.person %} by {{ visit.person }}{% endif %}</li>{% endfor %}</ul></dd>{% endif %}
   </dl>
-  {% if not request.session.guest %}<a class="button" href="/dogs/{{ dog.id }}/edit"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit details</a>{% endif %}
+  {% if not request.session.guest %}<a class="button" href="/dogs/{{ dog.id }}/edit"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit details</a>
+  <a class="button" href="/dogs/{{ dog.id }}/feeding?next=/dogs/{{ dog.id }}"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg>Feeding sheet</a>{% endif %}
 </section>
 {% endblock %}

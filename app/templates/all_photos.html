@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}All photos · Happy Tails{% endblock %}
 {% block content %}
-<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>All photos</h1>
 <p class="muted">Every photo at Happy Tails, newest first. {{ total }} photo{{ "" if total == 1 else "s" }}.</p>
 <section class="card">

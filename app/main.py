@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import threading
 import zipfile
 import urllib.request
@@ -25,7 +26,10 @@ from sqlalchemy import delete, func, inspect, select, text, update
 from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
-from app import storage
+sys.path.append(str(Path(__file__).resolve().parent.parent / "mcp"))
+
+import board_core
+from app import board_seed, storage
 from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
@@ -90,6 +94,10 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS excluded VARCHAR(20) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_zone VARCHAR(80) NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS flags VARCHAR(80) NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feed_note TEXT NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS eats_last BOOLEAN NOT NULL DEFAULT false"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
     if "box" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
@@ -106,6 +114,7 @@ with engine.begin() as connection:
         connection.execute(text("UPDATE faces SET confirmed = true WHERE photo_id IS NOT NULL AND dog_id IS NOT NULL"))
         connection.execute(text("UPDATE faces SET predicted_dog_id = dog_id WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND score >= 0.72"))
         connection.execute(text("UPDATE faces SET confirmed = true WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND predicted_dog_id IS NULL"))
+board_seed.seed(engine)
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
@@ -151,6 +160,8 @@ def by_day(photos):
 
 
 templates.env.filters["by_day"] = by_day
+templates.env.filters["board_date"] = lambda value: (date.fromisoformat(value) if isinstance(value, str) else value).strftime("%a %b %-d")
+templates.env.filters["board_time"] = lambda value: datetime.fromisoformat(value).astimezone(LOCAL_TZ).strftime("%-I:%M %p")
 templates.env.filters["day_label"] = lambda photo: by_day([photo])[0][0]
 
 
@@ -671,7 +682,130 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
+def board_args(request: Request, day: str, meal: str):
+    try:
+        chosen = board_core.as_day(day, LOCAL_TZ)
+    except ValueError:
+        chosen = datetime.now(LOCAL_TZ).date()
+    return chosen, board_core.as_meal(meal, LOCAL_TZ)
+
+
+def board_back(day: date, meal: str, view: str = "", tab: str = ""):
+    today = datetime.now(LOCAL_TZ).date()
+    params = [] if day == today else [f"day={day.isoformat()}"]
+    if meal != board_core.current_meal(LOCAL_TZ) or params:
+        params.append(f"meal={meal}")
+    if view in ("zones", "columns"):
+        params.append(f"view={view}")
+    if tab == "tasks":
+        params.append("tab=tasks")
+    return "/" + ("?" + "&".join(params) if params else "")
+
+
+def actor(request: Request):
+    return request.session.get("person") or ("Admin" if request.session.get("admin") else "Crew")
+
+
 @app.get("/", dependencies=[Depends(require_viewer)])
+def board_page(request: Request, day: str = "", meal: str = "", view: str = "", tab: str = ""):
+    chosen, meal = board_args(request, day, meal)
+    view = view if view in ("zones", "columns") else request.session.get("board_view", "zones")
+    request.session["board_view"] = view
+    with engine.connect() as conn:
+        board = board_core.build_board(conn, chosen, meal)
+        task_columns = board_core.tasks(conn)
+        dogs = board_core.rows(conn, "SELECT id, name FROM dogs WHERE present ORDER BY lower(name)")
+    today = datetime.now(LOCAL_TZ).date()
+    return templates.TemplateResponse(request, "board.html", {
+        "board": board, "day": chosen, "meal": meal, "view": view, "tab": "tasks" if tab == "tasks" else "feed", "today": today,
+        "meals": board_core.MEALS, "statuses": board_core.STATUSES, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
+        "flag_colors": board_core.FLAG_COLORS, "zones": [lane["name"] for lane in board["zones"]],
+        "back": board_back(chosen, meal, view, tab), "prev_day": chosen - timedelta(days=1), "next_day": chosen + timedelta(days=1),
+    })
+
+
+@app.get("/board/state", dependencies=[Depends(require_viewer)])
+def board_state(request: Request, day: str = "", meal: str = ""):
+    chosen, meal = board_args(request, day, meal)
+    with engine.connect() as conn:
+        board = board_core.build_board(conn, chosen, meal)
+        task_columns = board_core.tasks(conn)
+    return {"version": board["version"] + hashlib.sha1(json.dumps(task_columns, sort_keys=True).encode()).hexdigest()[:8]}
+
+
+@app.post("/board/status", dependencies=[Depends(require_staff)])
+def board_status(request: Request, dog_id: int = Form(...), status: str = Form(...), day: str = Form(""), meal: str = Form(""), next: str = Form("/")):
+    chosen, meal = board_args(request, day, meal)
+    with engine.begin() as conn:
+        board_core.set_status(conn, chosen, meal, [dog_id], status, actor(request))
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
+
+
+@app.post("/board/note", dependencies=[Depends(require_staff)])
+def board_note(request: Request, dog_id: int = Form(...), note: str = Form(""), day: str = Form(""), meal: str = Form(""), next: str = Form("/")):
+    chosen, meal = board_args(request, day, meal)
+    with engine.begin() as conn:
+        board_core.set_card_note(conn, chosen, meal, dog_id, note, actor(request))
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
+
+
+@app.post("/board/restock", dependencies=[Depends(require_staff)])
+def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), meal: str = Form(""), next: str = Form("/")):
+    chosen, meal = board_args(request, day, meal)
+    with engine.begin() as conn:
+        board_core.set_restocked(conn, chosen, meal, [dog_id] if dog_id else None, actor(request))
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
+
+
+@app.post("/board/tasks", dependencies=[Depends(require_staff)])
+def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), next: str = Form("/?tab=tasks")):
+    with engine.begin() as conn:
+        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, "", due, color, actor(request))
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
+
+
+@app.post("/board/tasks/{task_id}", dependencies=[Depends(require_staff)])
+def board_move_task(task_id: int, column: str = Form(...), next: str = Form("/?tab=tasks")):
+    with engine.begin() as conn:
+        board_core.update_task(conn, task_id, column=column)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
+
+
+@app.post("/board/tasks/{task_id}/delete", dependencies=[Depends(require_staff)])
+def board_delete_task(task_id: int, next: str = Form("/?tab=tasks")):
+    with engine.begin() as conn:
+        board_core.delete_task(conn, task_id)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
+
+
+@app.get("/dogs/{dog_id}/feeding", dependencies=[Depends(require_staff)])
+def feeding_sheet(request: Request, dog_id: int, next: str = "/", db: Session = Depends(get_db)):
+    dog = get_dog(dog_id, db)
+    with engine.connect() as conn:
+        items = board_core.sheet(conn, dog_id)
+        zones = board_core.zone_names(conn)
+    return templates.TemplateResponse(request, "feeding.html", {"dog": dog, "items": items, "zones": zones, "meals": board_core.MEALS, "kinds": board_core.KINDS, "flag_colors": board_core.FLAG_COLORS, "flags": board_core.flag_list(dog.flags), "next": next if next.startswith("/") and not next.startswith("//") else "/"})
+
+
+@app.post("/dogs/{dog_id}/feeding", dependencies=[Depends(require_staff)])
+def save_feeding_sheet(
+    dog_id: int,
+    meal: list[str] = Form([]), kind: list[str] = Form([]), spot: list[str] = Form([]), amount: list[str] = Form([]), what: list[str] = Form([]), note: list[str] = Form([]), unsure: list[str] = Form([]),
+    zone: str = Form(""), flags: list[str] = Form([]), feed_note: str = Form(""), eats_last: str = Form(""), departure: str = Form(""), next: str = Form("/"),
+    db: Session = Depends(get_db),
+):
+    get_dog(dog_id, db)
+    rows = [dict(zip(("meal", "kind", "spot", "amount", "what", "note", "unsure"), values)) for values in zip(meal, kind, spot, amount, what, note, unsure)]
+    rows = [row for row in rows if row["amount"].strip() or row["what"].strip() or row["spot"].strip()]
+    with engine.begin() as conn:
+        board_core.set_sheet(conn, dog_id, rows, feed_note=feed_note, eats_last=bool(eats_last))
+        board_core.update_dog(conn, dog_id, zone=zone, flags=flags, departure=departure)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
+
+
+@app.get("/dogs", dependencies=[Depends(require_viewer)])
 def index(request: Request, group: str = "", show: str = "", error: str = "", db: Session = Depends(get_db)):
     group = group if group in GALLERY_GROUPS else request.session.get("group", "none")
     show = show if show in GALLERY_SHOWS else request.session.get("show", "here")
@@ -971,7 +1105,7 @@ def delete_dog(dog_id: int, db: Session = Depends(get_db)):
     db.execute(update(Face).where(Face.dog_id == dog_id).values(dog_id=None, group_key=-1))
     db.delete(dog)
     db.commit()
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/dogs", status_code=303)
 
 
 @app.post("/dogs/{dog_id}/merge", dependencies=[Depends(require_admin)])

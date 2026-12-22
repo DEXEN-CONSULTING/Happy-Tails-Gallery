@@ -1,0 +1,347 @@
+"""The feeding board and the task board, shared by the app and the MCP server.
+
+Both services import this one file (the app adds mcp/ to its path), so the board reads the same on the phone and through Claude.
+Every function takes a SQLAlchemy connection and works in plain SQL on the app's tables."""
+
+import hashlib
+import json
+import secrets
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import text
+
+MEALS = {"am": "Morning", "pm": "Evening"}
+STATUSES = {"pending": "To feed", "ready": "Ready to carry", "fed": "Fed"}
+COLUMNS = {"todo": "To do", "doing": "Doing", "done": "Done"}
+KINDS = {"food": "Food", "medicine": "Medicine", "extra": "Extra"}
+FLAG_COLORS = ["blue", "lavender", "pink", "orange", "green", "yellow"]
+NO_ZONE = "No spot yet"
+LEAVING_FLAG = "blue"
+PM_FROM_HOUR = 13
+
+
+def rows(conn, sql: str, **params):
+    return [dict(row._mapping) for row in conn.execute(text(sql), params)]
+
+
+def local_now(tz):
+    return datetime.now(tz)
+
+
+def current_meal(tz):
+    return "am" if local_now(tz).hour < PM_FROM_HOUR else "pm"
+
+
+def as_day(value, tz):
+    if isinstance(value, date):
+        return value
+    if not value or value == "today":
+        return local_now(tz).date()
+    if value == "tomorrow":
+        return local_now(tz).date() + timedelta(days=1)
+    if value == "yesterday":
+        return local_now(tz).date() - timedelta(days=1)
+    return date.fromisoformat(str(value))
+
+
+def as_meal(value, tz):
+    value = (value or "").strip().lower()
+    if value in ("am", "morning", "mañana", "manana"):
+        return "am"
+    if value in ("pm", "evening", "night", "tarde", "noche"):
+        return "pm"
+    return current_meal(tz)
+
+
+def flag_list(value: str):
+    return [flag for flag in (value or "").split(",") if flag in FLAG_COLORS]
+
+
+def find_dog(conn, ref):
+    if isinstance(ref, int) or str(ref).strip().isdigit():
+        found = rows(conn, "SELECT id, name FROM dogs WHERE id = :id", id=int(ref))
+        if found:
+            return found[0]["id"]
+        raise ValueError(f"No dog with id {ref}")
+    name = str(ref).strip().lower()
+    exact = rows(conn, "SELECT id, name, present FROM dogs WHERE lower(name) = :name ORDER BY present DESC, id", name=name)
+    loose = exact or rows(conn, "SELECT id, name, present FROM dogs WHERE lower(name) LIKE :start ORDER BY present DESC, id", start=f"{name}%")
+    here = [dog for dog in loose if dog["present"]] or loose
+    if len(here) > 1:
+        placed = [dog for dog in here if rows(conn, "SELECT 1 FROM dogs WHERE id = :id AND (board_zone != '' OR EXISTS (SELECT 1 FROM feed_items f WHERE f.dog_id = dogs.id))", id=dog["id"])]
+        here = placed if len(placed) == 1 else here
+    if len(here) == 1:
+        return here[0]["id"]
+    if not here:
+        raise ValueError(f"No dog called {ref}. Use list_dogs, or add_dog to add it.")
+    raise ValueError(f"More than one dog matches {ref}: " + ", ".join(f"{dog['name']} (id {dog['id']})" for dog in here) + ". Pass the id.")
+
+
+def zone_names(conn):
+    return [row["name"] for row in rows(conn, "SELECT name FROM board_zones ORDER BY position, id")]
+
+
+def ensure_zone(conn, name: str):
+    name = name.strip()
+    if name and name != NO_ZONE and name not in zone_names(conn):
+        position = rows(conn, "SELECT coalesce(max(position), 0) AS top FROM board_zones")[0]["top"] + 1
+        conn.execute(text("INSERT INTO board_zones (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
+    return name
+
+
+def set_zones(conn, names: list[str]):
+    known = zone_names(conn)
+    for position, name in enumerate([name.strip() for name in names if name.strip()], start=1):
+        if name in known:
+            conn.execute(text("UPDATE board_zones SET position = :position WHERE name = :name"), {"name": name, "position": position})
+        else:
+            conn.execute(text("INSERT INTO board_zones (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
+    return zone_names(conn)
+
+
+def rename_zone(conn, old: str, new: str):
+    new = new.strip()
+    if not new:
+        raise ValueError("The new name is empty")
+    if new in zone_names(conn):
+        raise ValueError(f"There is already a zone called {new}")
+    conn.execute(text("UPDATE board_zones SET name = :new WHERE name = :old"), {"old": old, "new": new})
+    conn.execute(text("UPDATE dogs SET board_zone = :new WHERE board_zone = :old"), {"old": old, "new": new})
+    conn.execute(text("UPDATE board_tasks SET zone = :new WHERE zone = :old"), {"old": old, "new": new})
+
+
+def remove_zone(conn, name: str):
+    conn.execute(text("DELETE FROM board_zones WHERE name = :name"), {"name": name})
+    conn.execute(text("UPDATE dogs SET board_zone = '' WHERE board_zone = :name"), {"name": name})
+
+
+def sheet(conn, dog_id: int):
+    return rows(conn, "SELECT id, meal, kind, spot, amount, what, note, unsure, position FROM feed_items WHERE dog_id = :id ORDER BY CASE meal WHEN 'am' THEN 0 ELSE 1 END, position, id", id=dog_id)
+
+
+def item_line(item: dict):
+    parts = [item["amount"], item["what"]]
+    words = " ".join(part for part in parts if part).strip()
+    return f"{item['spot']} · {words}" if item["spot"] and words else item["spot"] or words
+
+
+def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None, eats_last: bool | None = None):
+    conn.execute(text("DELETE FROM feed_items WHERE dog_id = :id"), {"id": dog_id})
+    for position, item in enumerate(items):
+        meal = (item.get("meal") or "").strip().lower()
+        if meal not in MEALS:
+            raise ValueError(f"Each item needs meal am or pm, got {item.get('meal')!r}")
+        kind = (item.get("kind") or "food").strip().lower()
+        conn.execute(text("""INSERT INTO feed_items (dog_id, meal, kind, spot, amount, what, note, unsure, position)
+            VALUES (:dog_id, :meal, :kind, :spot, :amount, :what, :note, :unsure, :position)"""), {
+            "dog_id": dog_id,
+            "meal": meal,
+            "kind": kind if kind in KINDS else "food",
+            "spot": (item.get("spot") or "").strip().upper()[:40],
+            "amount": (item.get("amount") or "").strip()[:120],
+            "what": (item.get("what") or "").strip()[:160],
+            "note": (item.get("note") or "").strip(),
+            "unsure": (item.get("unsure") or "").strip()[:240],
+            "position": position,
+        })
+    update_dog(conn, dog_id, feed_note=feed_note, eats_last=eats_last)
+
+
+def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None):
+    changes = {}
+    if zone is not None:
+        changes["board_zone"] = ensure_zone(conn, zone) if zone.strip() != NO_ZONE else ""
+    if flags is not None:
+        changes["flags"] = ",".join(flag for flag in dict.fromkeys(flag.strip().lower() for flag in flags) if flag in FLAG_COLORS)
+    if departure is not None:
+        changes["departure"] = date.fromisoformat(departure) if departure else None
+    if arrival is not None:
+        changes["arrival"] = date.fromisoformat(arrival) if arrival else None
+    if feed_note is not None:
+        changes["feed_note"] = feed_note.strip()
+    if eats_last is not None:
+        changes["eats_last"] = bool(eats_last)
+    if checked_in is not None:
+        changes["present"] = bool(checked_in)
+    if changes:
+        conn.execute(text(f"UPDATE dogs SET {', '.join(f'{key} = :{key}' for key in changes)} WHERE id = :id"), {**changes, "id": dog_id})
+
+
+def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str = "", feed_note: str = ""):
+    name = name.strip()
+    if not name:
+        raise ValueError("A dog needs a name")
+    conn.execute(text("""INSERT INTO dogs (name, section, size, owner_name, owner_phone, owner_email, notes, share_token, cover_key, cover_crop, present, board_zone, flags, feed_note, eats_last, arrival, departure)
+        VALUES (:name, '', '', '', '', '', '', :token, '', '', true, :zone, '', :feed_note, false, :arrival, :departure)"""), {
+        "name": name,
+        "token": secrets.token_urlsafe(16),
+        "zone": ensure_zone(conn, zone) if zone else "",
+        "feed_note": feed_note.strip(),
+        "arrival": date.fromisoformat(arrival) if arrival else None,
+        "departure": date.fromisoformat(departure) if departure else None,
+    })
+    return rows(conn, "SELECT max(id) AS id FROM dogs WHERE name = :name", name=name)[0]["id"]
+
+
+def set_status(conn, day: date, meal: str, dog_ids: list[int], status: str, by: str, note: str | None = None):
+    if status not in STATUSES:
+        raise ValueError(f"status must be one of {', '.join(STATUSES)}")
+    for dog_id in dog_ids:
+        found = rows(conn, "SELECT id FROM board_cards WHERE day = :day AND meal = :meal AND dog_id = :dog", day=day, meal=meal, dog=dog_id)
+        values = {"day": day, "meal": meal, "dog": dog_id, "status": status, "by": by, "now": datetime.now().astimezone()}
+        if found:
+            conn.execute(text("UPDATE board_cards SET status = :status, updated_by = :by, updated_at = :now" + (", note = :note" if note is not None else "") + " WHERE id = :id"), {**values, "id": found[0]["id"], "note": note})
+        else:
+            conn.execute(text("INSERT INTO board_cards (day, meal, dog_id, status, note, restocked, updated_by, updated_at) VALUES (:day, :meal, :dog, :status, :note, false, :by, :now)"), {**values, "note": note or ""})
+
+
+def set_card_note(conn, day: date, meal: str, dog_id: int, note: str, by: str):
+    found = rows(conn, "SELECT status FROM board_cards WHERE day = :day AND meal = :meal AND dog_id = :dog", day=day, meal=meal, dog=dog_id)
+    set_status(conn, day, meal, [dog_id], found[0]["status"] if found else "pending", by, note=note)
+
+
+def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str):
+    board = build_board(conn, day, meal)
+    waiting = [card["dog_id"] for card in board["restock"]]
+    for dog_id in waiting if dog_ids is None else [dog for dog in dog_ids if dog in waiting]:
+        conn.execute(text("UPDATE board_cards SET restocked = true, updated_by = :by WHERE day = :day AND meal = :meal AND dog_id = :dog"), {"day": day, "meal": meal, "dog": dog_id, "by": by})
+
+
+def build_board(conn, day: date, meal: str, cover=None):
+    dogs = rows(conn, """SELECT d.id, d.name, d.board_zone, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.present, d.cover_photo_id, d.cover_key,
+        (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
+        (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
+        FROM dogs d WHERE d.present ORDER BY lower(d.name), d.id""")
+    items = {}
+    for item in rows(conn, "SELECT dog_id, id, meal, kind, spot, amount, what, note, unsure, position FROM feed_items ORDER BY position, id"):
+        items.setdefault(item["dog_id"], []).append(item)
+    cards = {card["dog_id"]: card for card in rows(conn, "SELECT dog_id, status, note, restocked, updated_by, updated_at FROM board_cards WHERE day = :day AND meal = :meal", day=day, meal=meal)}
+    zones = zone_names(conn)
+    placed, unplaced = {}, []
+    for dog in dogs:
+        dog_items = items.get(dog["id"], [])
+        if not dog["board_zone"] and not dog_items:
+            unplaced.append({"dog_id": dog["id"], "name": dog["name"]})
+            continue
+        now_items = [item for item in dog_items if item["meal"] == meal]
+        other = "pm" if meal == "am" else "am"
+        state = cards.get(dog["id"], {})
+        leaving = dog["departure"] == day
+        flags = flag_list(dog["flags"])
+        if leaving and LEAVING_FLAG not in flags:
+            flags.insert(0, LEAVING_FLAG)
+        card = {
+            "dog_id": dog["id"],
+            "name": dog["name"],
+            "zone": dog["board_zone"] or NO_ZONE,
+            "flags": flags,
+            "leaving_today": leaving,
+            "arrived_today": dog["arrival"] == day,
+            "arrival": dog["arrival"].isoformat() if dog["arrival"] else None,
+            "departure": dog["departure"].isoformat() if dog["departure"] else None,
+            "feed_note": dog["feed_note"],
+            "eats_last": bool(dog["eats_last"]),
+            "has_sheet": bool(dog_items),
+            "eats_now": bool(now_items),
+            "status": (state.get("status") or "pending") if now_items else None,
+            "card_note": state.get("note") or "",
+            "updated_by": state.get("updated_by") or "",
+            "updated_at": state["updated_at"].isoformat(timespec="minutes") if state.get("updated_at") and hasattr(state["updated_at"], "isoformat") else (str(state["updated_at"]) if state.get("updated_at") else None),
+            "needs_restock": any("FR" in item["spot"] for item in now_items if item["kind"] == "food"),
+            "restocked": bool(state.get("restocked")),
+            "feed": [{key: item[key] for key in ("id", "kind", "spot", "amount", "what", "note", "unsure")} | {"line": item_line(item)} for item in now_items],
+            "other_meal": [item_line(item) for item in dog_items if item["meal"] == other],
+            "unsure": [item["unsure"] for item in now_items if item["unsure"]],
+            "thumb_key": (dog["cover_key"] if dog["cover_key"] and dog["cover_photo_id"] else None) or dog["cover_thumb"] or dog["first_thumb"],
+        }
+        placed.setdefault(card["zone"], []).append(card)
+    order = [zone for zone in zones if zone in placed] + [zone for zone in placed if zone not in zones and zone != NO_ZONE] + ([NO_ZONE] if NO_ZONE in placed else [])
+    lanes = []
+    for zone in order:
+        members = sorted(placed[zone], key=lambda card: (card["eats_last"], card["name"].lower()))
+        lanes.append({"name": zone, "cards": members})
+    for zone in zones:
+        if zone not in placed:
+            lanes.append({"name": zone, "cards": []})
+    everyone = [card for lane in lanes for card in lane["cards"]]
+    eating = [card for card in everyone if card["eats_now"]]
+    counts = {status: sum(1 for card in eating if card["status"] == status) for status in STATUSES}
+    restock = [{"dog_id": card["dog_id"], "name": card["name"]} for card in eating if card["status"] == "fed" and card["needs_restock"] and not card["restocked"]]
+    board = {
+        "day": day.isoformat(),
+        "meal": meal,
+        "meal_label": MEALS[meal],
+        "zones": lanes,
+        "counts": counts,
+        "eating": len(eating),
+        "not_eating_now": [card["name"] for card in everyone if not card["eats_now"]],
+        "restock": restock,
+        "not_on_board": unplaced,
+        "leaving_today": [card["name"] for card in everyone if card["leaving_today"]],
+    }
+    board["version"] = hashlib.sha1(json.dumps(board, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return board
+
+
+def tasks(conn, include_done_days: int = 2):
+    since = datetime.now().astimezone() - timedelta(days=include_done_days)
+    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.updated_at
+        FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id
+        WHERE t."column" != 'done' OR t.updated_at >= :since
+        ORDER BY t.position, t.id""", since=since)
+    return {key: [{
+        "id": task["id"],
+        "title": task["title"],
+        "note": task["note"],
+        "color": task["color"],
+        "dog_id": task["dog_id"],
+        "dog": task["dog"],
+        "zone": task["zone"],
+        "due": task["due"].isoformat() if task["due"] else None,
+        "by": task["created_by"],
+    } for task in found if task["col"] == key] for key in COLUMNS}
+
+
+def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = ""):
+    title = title.strip()
+    if not title:
+        raise ValueError("A task needs a title")
+    if column not in COLUMNS:
+        raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+    position = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
+    conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, created_at, updated_at)
+        VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :now, :now)"""), {
+        "title": title[:200], "note": note.strip(), "col": column, "color": color if color in FLAG_COLORS else "", "dog_id": dog_id,
+        "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": position, "by": by, "now": datetime.now().astimezone(),
+    })
+    return rows(conn, "SELECT max(id) AS id FROM board_tasks")[0]["id"]
+
+
+def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None):
+    if not rows(conn, "SELECT id FROM board_tasks WHERE id = :id", id=task_id):
+        raise ValueError(f"No task with id {task_id}")
+    changes = {}
+    if title is not None:
+        changes["title"] = title.strip()[:200]
+    if column is not None:
+        if column not in COLUMNS:
+            raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+        changes['"column"'] = column
+        changes["position"] = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
+    if note is not None:
+        changes["note"] = note.strip()
+    if dog_id is not None or clear_dog:
+        changes["dog_id"] = None if clear_dog else dog_id
+    if zone is not None:
+        changes["zone"] = zone.strip()
+    if due is not None:
+        changes["due"] = date.fromisoformat(due) if due else None
+    if color is not None:
+        changes["color"] = color if color in FLAG_COLORS else ""
+    changes["updated_at"] = datetime.now().astimezone()
+    params = {key.strip('"'): value for key, value in changes.items()}
+    conn.execute(text(f"UPDATE board_tasks SET {', '.join(f'{key} = :{key.strip(chr(34))}' for key in changes)} WHERE id = :id"), {**params, "id": task_id})
+
+
+def delete_task(conn, task_id: int):
+    conn.execute(text("DELETE FROM board_tasks WHERE id = :id"), {"id": task_id})

@@ -76,6 +76,10 @@ class Dog(Base):
     cover_key: Mapped[str] = mapped_column(String(300), default="", server_default="")
     cover_crop: Mapped[str] = mapped_column(String(80), default="", server_default="")
     present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    board_zone: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    flags: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    feed_note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    eats_last: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", primaryjoin="and_(Dog.id == Photo.dog_id, Photo.archived_at.is_(None))", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
@@ -343,3 +347,58 @@ class PhotoDecision(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     appeal: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class FeedItem(Base):
+    __tablename__ = "feed_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dog_id: Mapped[int] = mapped_column(ForeignKey("dogs.id", ondelete="CASCADE"), index=True)
+    meal: Mapped[str] = mapped_column(String(2))
+    kind: Mapped[str] = mapped_column(String(12), default="food", server_default="food")
+    spot: Mapped[str] = mapped_column(String(40), default="", server_default="")
+    amount: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    what: Mapped[str] = mapped_column(String(160), default="", server_default="")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    unsure: Mapped[str] = mapped_column(String(240), default="", server_default="")
+    position: Mapped[int] = mapped_column(default=0, server_default="0")
+
+
+class BoardZone(Base):
+    __tablename__ = "board_zones"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    position: Mapped[int] = mapped_column(default=0)
+
+
+class BoardCard(Base):
+    __tablename__ = "board_cards"
+    __table_args__ = (UniqueConstraint("day", "meal", "dog_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    meal: Mapped[str] = mapped_column(String(2))
+    dog_id: Mapped[int] = mapped_column(ForeignKey("dogs.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    restocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    updated_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BoardTask(Base):
+    __tablename__ = "board_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    column: Mapped[str] = mapped_column(String(10), default="todo", server_default="todo", index=True)
+    color: Mapped[str] = mapped_column(String(12), default="", server_default="")
+    dog_id: Mapped[int | None] = mapped_column(ForeignKey("dogs.id", ondelete="SET NULL"))
+    zone: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    due: Mapped[date | None] = mapped_column(Date)
+    position: Mapped[int] = mapped_column(default=0, server_default="0")
+    created_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

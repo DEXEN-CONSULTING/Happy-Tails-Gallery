@@ -11,12 +11,28 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 ## Pages
 
 - `/login`: sign in with `ADMIN_PASSWORD`.
-- `/`: all dogs grouped by section, with search, **Upload photos** and **Add a dog**.
+- `/`: the **feeding board**, the main screen. It copies the steel board by the kitchen: each spot (Holiday Room, #2, #3, #5, #5-1, Husky Yard…) with its kennel cards, their paper flags and a slip with what the dog eats this meal. Each card is To feed, Ready to carry or Fed, per day and per meal (Morning before 1 PM, Evening after). Blue flags show by themselves on the day a dog goes home. When a dog served from the FR is fed, the board asks to move one portion from F6 to FR. A Columns view lines the cards up by state, and a Tasks tab holds the crew's To do, Doing and Done. The page refreshes by itself when Claude or the crew change something.
+- `/dogs/{id}/feeding`: the dog's feeding sheet: one line per thing per meal, with the amount for that meal (never "x2"), where it's kept (FR, F1 to F6), medicine, and anything still to confirm, plus its spot, flags, go-home date and what to always remember.
+- `/dogs`: all dogs grouped by section, with search, **Upload photos** and **Add a dog**.
 - `/upload`: pick the dog, then choose photos from the phone. They upload one by one with progress.
 - `/dogs/new`: quick add with just a name (photo, section and size optional).
 - `/dogs/{id}`: profile with **Send on WhatsApp**, **Send by email**, **Copy photo link**, photos (tap to view, download, set as main photo or delete) and details.
 - `/dogs/{id}/edit`: section, size, dates, owner contact and notes; remove the dog.
 - `/p/{token}`: the owner's private gallery. No sign-in and no owner data on it.
+
+## Board through Claude
+
+The MCP server (`mcp/`) reads and writes the board with the same code as the app, `mcp/board_core.py` (the app's Dockerfile copies it in). Tools: `get_board`, `set_feeding_status`, `mark_restocked`, `get_feeding_sheet`, `set_feeding_sheet`, `update_board_card`, `add_dog`, `set_board_zones`, `rename_board_zone`, `list_tasks`, `add_task`, `update_task`, `delete_task`.
+
+| Table | Columns |
+| --- | --- |
+| `feed_items` | `dog_id`, `meal` (am, pm), `kind` (food, medicine, extra), `spot`, `amount` (for that meal), `what`, `note`, `unsure`, `position` |
+| `board_zones` | `name`, `position` |
+| `board_cards` | `day`, `meal`, `dog_id`, `status` (pending, ready, fed), `note`, `restocked`, `updated_by`, `updated_at` |
+| `board_tasks` | `title`, `note`, `column` (todo, doing, done), `color`, `dog_id`, `zone`, `due`, `position`, `created_by` |
+| `dogs` | adds `board_zone`, `flags`, `feed_note`, `eats_last` |
+
+`app/board_seed.py` filled the first board once, from the kennel cards of Dec 22, 2026.
 
 ## Photos from the camera
 

@@ -2,7 +2,7 @@
 {% block title %}People · Happy Tails{% endblock %}
 {% block content %}
 <div class="wide">
-<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>People</h1>
 <p class="muted">Only the people listed here can sign in, by choosing their name and typing their 4-digit PIN. Admins can also manage people, sections and delete things.</p>
 {% if error == "pin" %}<p class="error">The PIN has to be exactly 4 numbers.</p>{% elif error == "exists" %}<p class="error">Someone with that name is already on the list.</p>{% endif %}

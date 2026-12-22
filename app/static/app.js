@@ -1067,3 +1067,41 @@ document.querySelectorAll(".sheet").forEach((sheet) => {
     if (moved > 90) close();
   });
 });
+
+document.querySelectorAll("[data-card-open]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const sheet = document.getElementById(button.dataset.cardOpen);
+    if (sheet) sheet.showModal();
+  });
+});
+
+document.querySelectorAll("dialog.card-sheet").forEach((sheet) => {
+  sheet.querySelectorAll("[data-card-close]").forEach((button) => button.addEventListener("click", () => sheet.close()));
+  sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.close(); });
+});
+
+document.querySelectorAll("[data-board-live]").forEach((marker) => {
+  let version = "";
+  const busy = () => document.querySelector("dialog[open]") || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName) || document.querySelector("details.task-more[open]");
+  const check = async () => {
+    if (document.hidden) return;
+    const response = await fetch(marker.dataset.boardLive, { headers: { accept: "application/json" } }).catch(() => null);
+    if (!response || !response.ok) return;
+    const { version: latest } = await response.json();
+    if (version && latest !== version && !busy()) {
+      sessionStorage.setItem("board-scroll", String(window.scrollY));
+      location.reload();
+      return;
+    }
+    version = latest;
+  };
+  const saved = sessionStorage.getItem("board-scroll");
+  if (saved) { window.scrollTo(0, Number(saved)); sessionStorage.removeItem("board-scroll"); }
+  check();
+  setInterval(check, 15000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+});
+
+document.querySelectorAll("form[data-board-form], .status-picker form, .restock form").forEach((form) => {
+  form.addEventListener("submit", () => sessionStorage.setItem("board-scroll", String(window.scrollY)));
+});

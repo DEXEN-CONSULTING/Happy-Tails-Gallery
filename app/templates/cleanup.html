@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Clean up photos · Happy Tails{% endblock %}
 {% block content %}
-<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>Clean up photos</h1>
 {% if request.query_params.get("moved") %}<p class="card notice">You checked {{ request.query_params.get("checked") }} photo{{ "" if request.query_params.get("checked") == "1" else "s" }}. With them, {{ request.query_params.get("moved") }} more moved to the other dog. Photos marked Neither are being sorted again.</p>{% elif request.query_params.get("started") %}<p class="card notice">Sorting started. It takes about a second per photo, and it tunes itself again at the end.</p>{% endif %}
 

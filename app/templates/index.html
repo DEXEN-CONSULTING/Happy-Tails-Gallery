@@ -2,10 +2,10 @@
 {% block content %}
 <nav class="view-picker" aria-label="How to show the dogs">
   <div class="tabs" role="group" aria-label="Group">
-    {% for key, label in groups.items() %}<a href="/?group={{ key }}"{% if group == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for key, label in groups.items() %}<a href="/dogs?group={{ key }}"{% if group == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </div>
   <div class="tabs" role="group" aria-label="Which dogs">
-    {% for key, label in shows.items() %}<a href="/?show={{ key }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for key, label in shows.items() %}<a href="/dogs?show={{ key }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
   </div>
 </nav>
 <label class="search">
@@ -18,7 +18,7 @@
   {% if error == "exists" %}<p class="error">There's already a section with that name.</p>{% endif %}
   {% if request.session.admin %}
   <form method="post" action="/sections" class="add-row">
-    <input type="hidden" name="next" value="/?group=section">
+    <input type="hidden" name="next" value="/dogs?group=section">
     <label class="sr-only" for="new-section">New section name</label>
     <input id="new-section" name="name" placeholder="New section, like Back field" required autocomplete="off">
     <button class="primary" type="submit">Add section</button>
@@ -34,7 +34,7 @@
     <h2>{{ title.name if title else "No section yet" }} <span class="muted">({{ dogs|length }})</span></h2>
     {% if title and request.session.admin %}
     <form method="post" action="/sections/{{ title.id }}/delete" data-confirm="Remove the {{ title.name }} section? Its dogs stay, with no section.">
-      <input type="hidden" name="next" value="/?group=section">
+      <input type="hidden" name="next" value="/dogs?group=section">
       <button class="quiet danger-text" type="submit">Remove</button>
     </form>
     {% endif %}

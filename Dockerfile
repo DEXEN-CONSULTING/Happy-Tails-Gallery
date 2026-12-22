@@ -8,6 +8,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY mcp/board_core.py ./mcp/board_core.py
 COPY seed.py .
 COPY samples ./samples
 

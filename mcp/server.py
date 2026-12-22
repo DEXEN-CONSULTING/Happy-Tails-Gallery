@@ -10,6 +10,7 @@ from datetime import date, datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
 
 import anyio
+import board_core as board
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
@@ -18,6 +19,7 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 from PIL import Image as Picture, ImageDraw, ImageFont, ImageOps
 from sqlalchemy import create_engine, text
 from starlette.requests import Request
@@ -55,7 +57,16 @@ Work fast first, then in full quality:
 1. list_dogs, list_albums and list_photos / list_other_photos / get_album to find candidates (metadata only, no pixels).
 2. view_photos to look at many photos at once as one small contact sheet, and get_photo to look at one more closely.
 3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL. When format is image/heic, use web_url, since most design tools can't open HEIC.
-Owner phone numbers and emails are never returned."""
+Owner phone numbers and emails are never returned.
+
+It also runs the feeding board, the app's main screen, and the crew's task board. The crew talk and you keep both up to date:
+- get_board shows each spot (Holiday Room, #2, Husky Yard…) with its kennel cards for one meal: what each dog eats now, where it is kept (FR fridge, F1 pantry, F2 to F5, F6 freezer backup of the FR) and its state, To feed (pending), Ready to carry (ready) or Fed (fed).
+- set_feeding_status moves cards as they say it: "Seven is ready" is ready, "Seven ate" or "done" is fed. Several dogs go in one call.
+- Each time a dog served from the FR is fed, one portion moves from F6 to FR. get_board lists them under restock; remind the crew, and call mark_restocked when they say it's done.
+- set_feeding_sheet keeps what each dog eats with the amount for ONE meal and the meal (am or pm) on every line. Never store "x2": "1 patty x2" is one full patty each meal; "2 cups x2" is read as the day's total, so 1 cup each meal, until Lisa confirms. Put anything not yet confirmed in unsure, so the card shows Check with Lisa.
+- Blue flags show by themselves on the day a dog goes home. Other flag colors copy the paper tabs on the cards.
+- Tasks have three columns, todo, doing and done: list_tasks, add_task, update_task, delete_task.
+Dog arguments take an id or a name. When a name matches two dogs, the error lists them; ask which one before you go on."""
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 s3 = boto3.client(
@@ -190,7 +201,7 @@ button {{ margin-top: 16px; width: 100%; min-height: 52px; border: 0; border-rad
 </style></head>
 <body><main>
 <h1>Happy <span>Tails</span></h1>
-<p>{html.escape(client_name)} wants to read your dogs and photos. Enter the Happy Tails admin password to allow it.</p>
+<p>{html.escape(client_name)} wants to read your dogs and photos and keep the feeding board and tasks up to date. Enter the Happy Tails admin password to allow it.</p>
 {message}
 <form method="post" action="/sign-in">
 <input type="hidden" name="request" value="{html.escape(request_id)}">
@@ -516,6 +527,163 @@ async def get_photo(ref: str):
         return row, s3.get_object(Bucket=bucket, Key=row["thumb_key"])["Body"].read()
     row, data = await anyio.to_thread.run_sync(load)
     return [Image(data=data, format="jpeg"), json.dumps(photo_item(row, ref[:1].lower()))]
+
+
+def writes(title: str, destructive: bool = False):
+    return ToolAnnotations(title=title, readOnlyHint=False, destructiveHint=destructive, idempotentHint=not destructive, openWorldHint=False)
+
+
+def on_board(work):
+    def run():
+        with engine.begin() as connection:
+            return work(connection)
+    return anyio.to_thread.run_sync(run)
+
+
+def board_view(connection, day: str, meal: str):
+    chosen, chosen_meal = board.as_day(day, LOCAL_TZ), board.as_meal(meal, LOCAL_TZ)
+    found = board.build_board(connection, chosen, chosen_meal)
+    for lane in found["zones"]:
+        for card in lane["cards"]:
+            card.pop("thumb_key", None)
+    return found
+
+
+class FeedLine(BaseModel):
+    meal: str = Field(description="am for the morning meal, pm for the evening meal")
+    amount: str = Field(description="How much for THIS meal only, like 1 cup, 1 patty, 1/2 bag. Never x2.")
+    what: str = Field("", description="What it is: kibble, raw patty, can, pill, vitamin, 4CYTE…")
+    spot: str = Field("", description="Where it's kept: FR, F1, F2, F3, F4, F5, F6, or a place like Under the desk")
+    kind: str = Field("food", description="food, medicine or extra")
+    note: str = Field("", description="How to give it, like mix into the food bag")
+    unsure: str = Field("", description="What still needs confirming with Lisa; leave empty when confirmed")
+
+
+@mcp.tool(annotations=read_only("Get the feeding board"))
+async def get_board(day: str = "", meal: str = "") -> dict:
+    """The feeding board for one meal: every spot with its kennel cards, what each dog eats now, its state (pending, ready, fed), who goes home today, the F6 to FR restock list and the counts.
+
+    day is YYYY-MM-DD, today, tomorrow or yesterday (default today). meal is am or pm (default: am before 1 PM, pm after)."""
+    return await on_board(lambda connection: board_view(connection, day, meal))
+
+
+@mcp.tool(annotations=writes("Move feeding cards"))
+async def set_feeding_status(dogs: list[str], status: str, meal: str = "", day: str = "", note: str | None = None) -> dict:
+    """Move one or more dogs' cards for a meal: status pending (To feed), ready (Ready to carry) or fed (Fed). dogs are ids or names.
+
+    note, when given, replaces the card's note for this meal (like "left half"). Returns the board after the change."""
+    def work(connection):
+        ids = [board.find_dog(connection, dog) for dog in dogs]
+        board.set_status(connection, board.as_day(day, LOCAL_TZ), board.as_meal(meal, LOCAL_TZ), ids, status, "Claude", note=note)
+        return board_view(connection, day, meal)
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Mark F6 to FR restocked"))
+async def mark_restocked(dogs: list[str] | None = None, meal: str = "", day: str = "") -> dict:
+    """Record that a portion was moved from the F6 freezer to the FR fridge for these dogs (or for everyone waiting, when dogs is left out). Returns the restock list that is still waiting."""
+    def work(connection):
+        ids = [board.find_dog(connection, dog) for dog in dogs] if dogs else None
+        board.set_restocked(connection, board.as_day(day, LOCAL_TZ), board.as_meal(meal, LOCAL_TZ), ids, "Claude")
+        return {"still_to_move": board_view(connection, day, meal)["restock"]}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=read_only("Get a feeding sheet"))
+async def get_feeding_sheet(dog: str) -> dict:
+    """What one dog eats, every line with its meal, amount for that meal, where it's kept and anything still to confirm, plus its spot, flags, go-home date and what to always remember."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog)
+        info = board.rows(connection, "SELECT id, name, board_zone, flags, feed_note, eats_last, arrival, departure, present FROM dogs WHERE id = :id", id=dog_id)[0]
+        return {
+            "dog_id": info["id"], "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]),
+            "always_remember": info["feed_note"], "eats_last": bool(info["eats_last"]), "checked_in": bool(info["present"]),
+            "arrived": str(info["arrival"]) if info["arrival"] else None, "goes_home": str(info["departure"]) if info["departure"] else None,
+            "lines": [{key: item[key] for key in ("meal", "kind", "spot", "amount", "what", "note", "unsure")} for item in board.sheet(connection, dog_id)],
+        }
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Write a feeding sheet", destructive=True))
+async def set_feeding_sheet(dog: str, lines: list[FeedLine], always_remember: str | None = None, eats_last: bool | None = None) -> dict:
+    """Replace what one dog eats with these lines. Read get_feeding_sheet first and send every line that should stay, since lines you leave out are removed.
+
+    Each line is one thing for one meal, with the amount for that meal. always_remember is the note shown on the card (like pill first, food an hour later); eats_last puts the dog at the end of its spot."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog)
+        board.set_sheet(connection, dog_id, [line.model_dump() for line in lines], feed_note=always_remember, eats_last=eats_last)
+        return {"dog_id": dog_id, "lines": [{key: item[key] for key in ("meal", "kind", "spot", "amount", "what", "note", "unsure")} for item in board.sheet(connection, dog_id)]}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Update a kennel card"))
+async def update_board_card(dog: str, zone: str | None = None, flags: list[str] | None = None, goes_home: str | None = None, arrived: str | None = None, always_remember: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None) -> dict:
+    """Change a dog's card: its spot on the board (zone, a new name adds a spot), its paper flag colors (blue, lavender, pink, orange, green, yellow; the list replaces the old one), goes_home and arrived dates (YYYY-MM-DD, empty to clear), always_remember, eats_last, or checked_in (false takes it off the board). Only what you pass changes."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog)
+        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in)
+        info = board.rows(connection, "SELECT name, board_zone, flags, departure, present FROM dogs WHERE id = :id", id=dog_id)[0]
+        return {"dog_id": dog_id, "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]), "goes_home": str(info["departure"]) if info["departure"] else None, "checked_in": bool(info["present"])}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Add a dog", destructive=False))
+async def add_dog(name: str, zone: str = "", arrived: str = "", goes_home: str = "", always_remember: str = "") -> dict:
+    """Add a new dog, checked in, with its spot on the board. Check list_dogs first so you don't add a dog that is already there. Then use set_feeding_sheet for what it eats."""
+    def work(connection):
+        dog_id = board.add_dog(connection, name, zone=zone, arrival=arrived, departure=goes_home, feed_note=always_remember)
+        return {"dog_id": dog_id, "name": name.strip(), "zone": zone.strip() or None}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Set the board's spots"))
+async def set_board_zones(names: list[str]) -> dict:
+    """Put the board's spots in this order (adding any new ones). Spots left out keep their place after these."""
+    return {"zones": await on_board(lambda connection: board.set_zones(connection, names))}
+
+
+@mcp.tool(annotations=writes("Rename a spot"))
+async def rename_board_zone(old: str, new: str) -> dict:
+    """Rename a spot on the board; its dogs and tasks move with it."""
+    def work(connection):
+        board.rename_zone(connection, old, new)
+        return {"zones": board.zone_names(connection)}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=read_only("List tasks"))
+async def list_tasks() -> dict:
+    """The crew's task board: todo, doing and done (done only from the last 2 days), each task with id, title, note, dog, spot, due date and color."""
+    return await on_board(lambda connection: board.tasks(connection))
+
+
+@mcp.tool(annotations=writes("Add a task", destructive=False))
+async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "") -> dict:
+    """Add a task to the crew's board. column is todo, doing or done; dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog) if dog else None
+        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude")
+        return {"task_id": task_id, "tasks": board.tasks(connection)}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Update a task"))
+async def update_task(task_id: int, column: str | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
+    """Move a task (column todo, doing or done) or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog) if dog else None
+        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color)
+        return board.tasks(connection)
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Delete a task", destructive=True))
+async def delete_task(task_id: int) -> dict:
+    """Delete a task for good. To finish one, move it to done with update_task instead."""
+    def work(connection):
+        board.delete_task(connection, task_id)
+        return board.tasks(connection)
+    return await on_board(work)
 
 
 app = mcp.streamable_http_app()

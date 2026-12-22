@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% block title %}Board · Happy Tails{% endblock %}
+{% macro dates(card) %}{% if card.arrival or card.departure %}<span class="kc-dates" aria-hidden="true">{% if card.departure %}<span>{{ card.departure|board_date }}</span>{% endif %}{% if card.arrival %}<span>{{ card.arrival|board_date }}</span>{% endif %}</span>{% endif %}{% endmacro %}
+{% macro kennel_card(card, compact=False) %}
+<li class="kc kc-{{ card.status or 'off' }}{% if compact %} kc-compact{% endif %}" data-name="{{ card.name|lower }}">
+  <button type="button" class="kc-open" data-card-open="card-{{ card.dog_id }}" aria-label="{{ card.name }}{% if card.status %}, {{ statuses[card.status] }}{% else %}, doesn't eat this meal{% endif %}">
+    <span class="kc-slip">
+      {% if card.feed %}{% for item in card.feed %}<span class="{% if item.kind == 'medicine' %}kc-med{% endif %}">{{ item.line }}</span>{% endfor %}
+      {% elif card.has_sheet %}<span class="kc-slip-off">{{ "Evening only" if meal == "am" else "Morning only" }}</span>
+      {% else %}<span class="kc-slip-off">No feeding sheet</span>{% endif %}
+    </span>
+    <span class="kc-body">
+      {{ dates(card) }}
+      {% if card.thumb_key %}<img class="kc-photo" src="{{ small_url(card.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="kc-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+      <span class="kc-text">
+        <strong>{{ card.name }}</strong>
+        {% if card.leaving_today %}<span class="kc-tag kc-tag-blue">Goes home today</span>{% elif card.arrived_today %}<span class="kc-tag">Arrived today</span>{% endif %}
+        {% if card.eats_last %}<span class="kc-tag kc-tag-gold">Eats last</span>{% endif %}
+        {% if card.unsure %}<span class="kc-tag kc-tag-warn">Check with Lisa</span>{% endif %}
+        {% if card.status and card.status != "pending" %}<span class="kc-state">{% if card.status == "fed" %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ statuses[card.status] }}</span>{% endif %}
+      </span>
+      {% if card.flags %}<span class="kc-flags" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
+    </span>
+  </button>
+  {% if card.status and card.status != "fed" and not request.session.guest %}
+  <form method="post" action="/board/status" class="kc-quick" data-board-form>
+    <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
+    <input type="hidden" name="status" value="{{ 'ready' if card.status == 'pending' else 'fed' }}">
+    <button type="submit" class="kc-next" aria-label="Mark {{ card.name }} {{ 'ready to carry' if card.status == 'pending' else 'fed' }}">{{ "Ready" if card.status == "pending" else "Fed" }}<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+  </form>
+  {% endif %}
+</li>
+{% endmacro %}
+{% block content %}
+<div class="board-page wide">
+  <header class="board-head">
+    <div>
+      <p class="board-kicker">{% if day == today %}Today · {% endif %}{{ day.strftime("%A, %b %-d") }}</p>
+      <h1>{{ "Feeding board" if tab == "feed" else "Tasks" }}</h1>
+    </div>
+    <nav class="board-day" aria-label="Day">
+      <a class="bround" href="/?day={{ prev_day.isoformat() }}&meal={{ meal }}{% if tab == 'tasks' %}&tab=tasks{% endif %}" aria-label="Day before" title="Day before"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></a>
+      {% if day != today %}<a class="board-today" href="/{% if tab == 'tasks' %}?tab=tasks{% endif %}">Today</a>{% endif %}
+      <a class="bround" href="/?day={{ next_day.isoformat() }}&meal={{ meal }}{% if tab == 'tasks' %}&tab=tasks{% endif %}" aria-label="Next day" title="Next day"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
+    </nav>
+  </header>
+
+  <nav class="tabs board-tabs" aria-label="Board">
+    <a href="/?day={{ day.isoformat() }}&meal={{ meal }}"{% if tab == "feed" %} aria-current="page"{% endif %}>Feeding</a>
+    <a href="/?day={{ day.isoformat() }}&meal={{ meal }}&tab=tasks"{% if tab == "tasks" %} aria-current="page"{% endif %}>Tasks{% if tasks.todo or tasks.doing %} <span class="tab-count">{{ tasks.todo|length + tasks.doing|length }}</span>{% endif %}</a>
+  </nav>
+
+  {% if tab == "feed" %}
+  <div class="board-controls">
+    <div class="tabs" role="group" aria-label="Meal">
+      {% for key, label in meals.items() %}<a href="/?day={{ day.isoformat() }}&meal={{ key }}"{% if meal == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </div>
+    <div class="tabs" role="group" aria-label="Layout">
+      <a href="/?day={{ day.isoformat() }}&meal={{ meal }}&view=zones"{% if view == "zones" %} aria-current="page"{% endif %}>Board</a>
+      <a href="/?day={{ day.isoformat() }}&meal={{ meal }}&view=columns"{% if view == "columns" %} aria-current="page"{% endif %}>Columns</a>
+    </div>
+  </div>
+
+  <ul class="board-counts" aria-label="{{ meals[meal] }} so far">
+    <li class="count-pending"><strong>{{ board.counts.pending }}</strong> to feed</li>
+    <li class="count-ready"><strong>{{ board.counts.ready }}</strong> ready to carry</li>
+    <li class="count-fed"><strong>{{ board.counts.fed }}</strong> fed</li>
+  </ul>
+
+  {% if board.restock %}
+  <section class="restock" aria-label="Freezer to fridge">
+    <svg class="icon" aria-hidden="true"><use href="#i-snow"/></svg>
+    <div>
+      <p><strong>Move one portion from F6 to FR</strong> for each dog served from the fridge:</p>
+      <ul class="restock-list">
+        {% for dog in board.restock %}<li>
+          <span>{{ dog.name }}</span>
+          {% if not request.session.guest %}<form method="post" action="/board/restock"><input type="hidden" name="dog_id" value="{{ dog.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button" aria-label="Moved {{ dog.name }}'s portion">Moved</button></form>{% endif %}
+        </li>{% endfor %}
+      </ul>
+    </div>
+    {% if board.restock|length > 1 and not request.session.guest %}<form method="post" action="/board/restock"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="button">All moved</button></form>{% endif %}
+  </section>
+  {% endif %}
+
+  <label class="search">
+    <span class="sr-only">Find a dog</span>
+    <input type="search" placeholder="Find a dog on the board" data-search autocomplete="off">
+  </label>
+
+  {% if view == "zones" %}
+  <div class="steel">
+    {% for lane in board.zones if lane.cards %}
+    <section class="zone" data-section>
+      <h2 class="zone-name">{{ lane.name }}</h2>
+      <ul class="kc-grid">{% for card in lane.cards %}{{ kennel_card(card) }}{% endfor %}</ul>
+    </section>
+    {% else %}
+    <p class="steel-empty">No dogs on the board yet. Tell Claude who is where, or add a feeding sheet from a dog's page.</p>
+    {% endfor %}
+  </div>
+  {% else %}
+  {% set everyone = board.zones|map(attribute="cards")|sum(start=[]) %}
+  <div class="kanban">
+    {% for key, label in statuses.items() %}
+    {% set members = everyone|selectattr("status", "equalto", key)|list %}
+    <section class="lane lane-{{ key }}" data-section>
+      <h2>{{ label }} <span class="muted">({{ members|length }})</span></h2>
+      <ul class="kc-grid kc-stack">{% for card in members %}{{ kennel_card(card, True) }}{% endfor %}</ul>
+    </section>
+    {% endfor %}
+  </div>
+  {% set off = everyone|selectattr("status", "none")|list %}
+  {% if off %}
+  <details class="off-meal">
+    <summary>Not eating this {{ "morning" if meal == "am" else "evening" }} ({{ off|length }})</summary>
+    <ul class="kc-grid">{% for card in off %}{{ kennel_card(card, True) }}{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% endif %}
+
+  {% if board.not_on_board %}
+  <details class="off-meal">
+    <summary>Checked in but not on the board ({{ board.not_on_board|length }})</summary>
+    <p class="muted small-text">These dogs have no spot and no feeding sheet. Tell Claude where they are and what they eat, or add it here.</p>
+    <ul class="plain-list">{% for dog in board.not_on_board %}<li><a class="link" href="/dogs/{{ dog.dog_id }}/feeding?next={{ back|urlencode }}">{{ dog.name }}</a></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+
+  {% for lane in board.zones %}{% for card in lane.cards %}
+  <dialog class="card-sheet" id="card-{{ card.dog_id }}" aria-labelledby="card-{{ card.dog_id }}-name">
+    <div class="sheet-top">
+      {% if card.thumb_key %}<img class="avatar" src="{{ small_url(card.thumb_key) }}" alt="">{% endif %}
+      <div>
+        <h2 id="card-{{ card.dog_id }}-name">{{ card.name }}</h2>
+        <p class="muted">{{ card.zone }}{% if card.departure %} · Goes home {{ card.departure|board_date }}{% endif %}</p>
+      </div>
+      <button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    {% if card.feed_note %}<p class="feed-note">{{ card.feed_note }}</p>{% endif %}
+    <h3>{{ meals[meal] }}</h3>
+    {% if card.feed %}
+    <ul class="feed-lines">{% for item in card.feed %}<li class="feed-{{ item.kind }}">
+      <span class="spot">{{ item.spot or "—" }}</span>
+      <span><strong>{{ item.amount }}</strong> {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="muted block">{{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="unsure block">{{ item.unsure }}</span>{% endif %}</span>
+    </li>{% endfor %}</ul>
+    {% else %}<p class="muted">Nothing this {{ "morning" if meal == "am" else "evening" }}.</p>{% endif %}
+    {% if card.other_meal %}<p class="muted small-text">{{ "Evening" if meal == "am" else "Morning" }}: {{ card.other_meal|join(", ") }}</p>{% endif %}
+    {% if card.needs_restock %}<p class="small-text"><svg class="icon inline" aria-hidden="true"><use href="#i-snow"/></svg> Served from the FR: move one portion from F6 to FR after.</p>{% endif %}
+    {% if card.status and not request.session.guest %}
+    <div class="status-picker" role="group" aria-label="Status">
+      {% for key, label in statuses.items() %}
+      <form method="post" action="/board/status"><input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="{{ key }}">
+        <button type="submit" class="status-{{ key }}"{% if card.status == key %} aria-pressed="true"{% endif %}>{{ label }}</button></form>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if card.updated_by and card.status %}<p class="muted small-text">Last change by {{ card.updated_by }}{% if card.updated_at %} at {{ card.updated_at|board_time }}{% endif %}.</p>{% endif %}
+    {% if not request.session.guest %}
+    <form method="post" action="/board/note" class="note-form">
+      <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
+      <label for="note-{{ card.dog_id }}">Note for this meal</label>
+      <div class="add-row"><input id="note-{{ card.dog_id }}" name="note" value="{{ card.card_note }}" placeholder="Didn't finish, left half" autocomplete="off"><button type="submit" class="button">Save</button></div>
+    </form>
+    <div class="actions">
+      <a class="button" href="/dogs/{{ card.dog_id }}/feeding?next={{ back|urlencode }}"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Feeding sheet</a>
+      <a class="button" href="/dogs/{{ card.dog_id }}"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>Dog page</a>
+    </div>
+    {% elif card.card_note %}<p class="feed-note">{{ card.card_note }}</p>{% endif %}
+  </dialog>
+  {% endfor %}{% endfor %}
+
+  {% else %}
+  {% if not request.session.guest %}
+  <form method="post" action="/board/tasks" class="card task-add">
+    <input type="hidden" name="next" value="{{ back }}">
+    <label for="task-title">New task</label>
+    <div class="add-row"><input id="task-title" name="title" placeholder="Clean the Husky Yard, buy F2 kibble…" required autocomplete="off"><button class="primary" type="submit">Add</button></div>
+    <details class="task-more">
+      <summary>More</summary>
+      <div class="task-fields">
+        <label>Dog<select name="dog_id"><option value="">None</option>{% for dog in dogs %}<option value="{{ dog.id }}">{{ dog.name }}</option>{% endfor %}</select></label>
+        <label>Due<input type="date" name="due"></label>
+        <label>Color<select name="color"><option value="">White</option>{% for flag in flag_colors %}<option value="{{ flag }}">{{ flag|capitalize }}</option>{% endfor %}</select></label>
+        <label>Note<input name="note" autocomplete="off"></label>
+      </div>
+    </details>
+  </form>
+  {% endif %}
+  <div class="kanban">
+    {% for key, label in columns.items() %}
+    <section class="lane lane-task-{{ key }}">
+      <h2>{{ label }} <span class="muted">({{ tasks[key]|length }})</span></h2>
+      <ul class="task-list">
+        {% for task in tasks[key] %}
+        <li class="task{% if task.color %} task-{{ task.color }}{% endif %}">
+          <p class="task-title">{{ task.title }}</p>
+          {% if task.note %}<p class="muted small-text">{{ task.note }}</p>{% endif %}
+          <p class="task-meta">{% if task.dog %}<a href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a>{% endif %}{% if task.zone %}<span>{{ task.zone }}</span>{% endif %}{% if task.due %}<span>Due {{ task.due|board_date }}</span>{% endif %}{% if task.by %}<span>{{ task.by }}</span>{% endif %}</p>
+          {% if not request.session.guest %}
+          <div class="task-moves">
+            {% if key != "todo" %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="column" value="{{ 'todo' if key == 'doing' else 'doing' }}"><button type="submit" class="bround" aria-label="Move back to {{ columns['todo' if key == 'doing' else 'doing'] }}" title="Move back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button></form>{% endif %}
+            {% if key != "done" %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="column" value="{{ 'doing' if key == 'todo' else 'done' }}"><button type="submit" class="bround" aria-label="Move to {{ columns['doing' if key == 'todo' else 'done'] }}" title="Move on"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button></form>{% endif %}
+            <form method="post" action="/board/tasks/{{ task.id }}/delete" data-confirm="Delete this task?"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="bround" aria-label="Delete task" title="Delete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button></form>
+          </div>
+          {% endif %}
+        </li>
+        {% else %}<li class="task-empty muted">Nothing here.</li>{% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="muted small-text board-foot" data-board-live="/board/state?day={{ day.isoformat() }}&meal={{ meal }}" data-board-version="">Updates by itself when Claude or the crew change something.</p>
+</div>
+{% endblock %}
