@@ -52,6 +52,7 @@ DUPLICATE_MINUTES = float(os.getenv("DUPLICATE_MINUTES", "3"))
 TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
 TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 SECOND_DOG = float(os.getenv("SECOND_DOG", "0.75"))
+TIE_GAP = float(os.getenv("TIE_GAP", "0.05"))
 BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
 diagnosed = False
@@ -331,6 +332,36 @@ def background_faces(engine):
     return len(uploads) == BACKGROUND_BATCH
 
 
+def recheck_ties(connection):
+    if connection.execute(text("select 1 from recognizer_settings where name = 'tie_recheck'")).first():
+        return
+    connection.execute(text("create table if not exists tie_rechecks (face_id integer primary key, dog_id integer not null, second_id integer not null, gap real not null, created_at timestamptz not null default now())"))
+    rows = connection.execute(text("select id, dog_id, vector from faces where dog_id is not null and not review and excluded = ''")).all()
+    if len(rows) < 20:
+        return
+    ids = np.array([row.id for row in rows])
+    labels = np.array([row.dog_id for row in rows])
+    matrix = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+    dogs = np.unique(labels)
+    auto = connection.execute(text("select f.id, f.upload_id, f.dog_id, f.vector from faces f join uploads u on u.id = f.upload_id where f.dog_id is not null and f.dog_id = f.predicted_dog_id and not f.confirmed and not f.review and f.excluded = '' and u.archived_at is null")).all()
+    moved = 0
+    for face in auto:
+        sims = matrix @ np.frombuffer(face.vector, dtype=np.float32)
+        sims[ids == face.id] = -2.0
+        scores = np.array([sims[labels == dog_id].max() for dog_id in dogs])
+        order = np.argsort(-scores)
+        if len(order) < 2 or int(dogs[order[0]]) != face.dog_id or scores[order[0]] - scores[order[1]] >= TIE_GAP:
+            continue
+        second = int(dogs[order[1]])
+        connection.execute(text("insert into tie_rechecks (face_id, dog_id, second_id, gap) values (:id, :dog, :second, :gap) on conflict do nothing"), {"id": face.id, "dog": face.dog_id, "second": second, "gap": float(scores[order[0]] - scores[order[1]])})
+        connection.execute(text("update faces set dog_id = null, predicted_dog_id = null, group_key = null, candidates = :candidates where id = :id"), {"candidates": [face.dog_id, second], "id": face.id})
+        if not connection.execute(text("select 1 from faces where upload_id = :upload and dog_id = :dog"), {"upload": face.upload_id, "dog": face.dog_id}).first():
+            connection.execute(text("delete from dog_photos p where p.upload_id = :upload and p.dog_id = :dog and not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": face.upload_id, "dog": face.dog_id})
+        moved += 1
+    connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('tie_recheck', 1, now())"))
+    print(f"sent close calls back to the swipe count={moved} of {len(auto)} gap={TIE_GAP}", flush=True)
+
+
 def score_photos(engine):
     with engine.begin() as connection:
         rows = connection.execute(text("select id, web_key from uploads where clip is null and status <> 'pending' and archived_at is null order by id desc limit :limit"), {"limit": CLIP_BATCH}).all()
@@ -406,7 +437,7 @@ def best_dog(vector, refs, match, margin):
     ranked = sorted(scores.items(), key=lambda item: -item[1])
     second = ranked[1][1] if len(ranked) > 1 else -1.0
     dog_id, score = ranked[0]
-    if score >= match and score - second >= margin:
+    if score >= match and score - second >= max(margin, TIE_GAP):
         return dog_id, score, []
     return None, score, [ranked[0][0], ranked[1][0]] if len(ranked) > 1 and score >= match - SWIPE_BAND else []
 
@@ -640,6 +671,7 @@ def run():
         more = score_photos(engine) or more
         with engine.begin() as connection:
             calibrate(connection)
+            recheck_ties(connection)
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
             match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
             refs = refs_from(connection)
