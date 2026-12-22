@@ -2111,3 +2111,38 @@ def audit_stevie_maui():
         confirmed_counts = {name: int(((labels == dog_id) & confirmed).sum()) for name, dog_id in (("stevie", stevie.id), ("maui", maui.id))}
         print(f"stevie maui audit stevie_id={stevie.id} faces={counts} confirmed={confirmed_counts} twins_left_out={len(twin_ids)} strays_left_out={len(stray_ids)} stevie_strays={len([i for i in stray_ids if labels[ids == i][0] == stevie.id])}", flush=True)
     start_recognizer()
+
+
+@app.on_event("startup")
+def audit_biscuit_stevie():
+    with SessionLocal() as db:
+        for face_id in (14, 805, 806, 807, 808, 815, 816, 1062, 1063, 1776, 1777, 1778, 1779, 1768, 1769):
+            face = db.get(Face, face_id)
+            photo = db.scalar(select(Photo.id).where(Photo.upload_id == face.upload_id, Photo.dog_id == face.dog_id)) if face and face.dog_id else None
+            print(f"rudy19 now face={face_id} dog={db.get(Dog, face.dog_id).name if face and face.dog_id else None} photo={photo} upload={face.upload_id if face else None}", flush=True)
+        if setting("audit_biscuit_stevie", db):
+            return
+        stevie = db.scalar(select(Dog).where(Dog.name.ilike("stevie%")))
+        biscuit = db.scalar(select(Dog).where(Dog.name.ilike("biscuit%")))
+        if not stevie or not biscuit:
+            print("biscuit stevie audit skipped", flush=True)
+            return
+        rows = db.execute(select(Face.id, Face.dog_id, Face.vector, Face.confirmed).where(Face.dog_id.in_([stevie.id, biscuit.id]), Face.review.is_(False), Face.excluded == "")).all()
+        ids = np.array([row.id for row in rows])
+        labels = np.array([row.dog_id for row in rows])
+        confirmed = np.array([bool(row.confirmed) for row in rows])
+        vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+        centroids = {dog_id: vectors[labels == dog_id].mean(axis=0) for dog_id in (stevie.id, biscuit.id)}
+        centroids = {dog_id: value / np.linalg.norm(value) for dog_id, value in centroids.items()}
+        own = np.array([vectors[i] @ centroids[labels[i]] for i in range(len(rows))])
+        other = np.array([vectors[i] @ centroids[biscuit.id if labels[i] == stevie.id else stevie.id] for i in range(len(rows))])
+        sims = vectors @ vectors.T
+        twin_ids = set(ids[((sims >= 0.995) & (labels[:, None] != labels[None, :])).any(axis=1)].tolist())
+        stray_ids = set(ids[~confirmed & (other - own > 0.03)].tolist()) - twin_ids
+        db.execute(update(Face).where(Face.id.in_(twin_ids or {-1})).values(excluded="twin"))
+        db.execute(update(Face).where(Face.id.in_(stray_ids or {-1})).values(excluded="stray"))
+        db.add(AppSetting(name="audit_biscuit_stevie", value=json.dumps({"twins": sorted(twin_ids), "strays": sorted(stray_ids)})))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        print(f"biscuit stevie audit biscuit_id={biscuit.id} faces={{'stevie': {int((labels == stevie.id).sum())}, 'biscuit': {int((labels == biscuit.id).sum())}}} twins_left_out={len(twin_ids)} strays_left_out={len(stray_ids)} biscuit_strays={len([i for i in stray_ids if labels[ids == i][0] == biscuit.id])}", flush=True)
+    start_recognizer()
