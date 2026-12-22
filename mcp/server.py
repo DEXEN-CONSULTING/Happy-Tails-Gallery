@@ -59,13 +59,14 @@ Work fast first, then in full quality:
 3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL. When format is image/heic, use web_url, since most design tools can't open HEIC.
 Owner phone numbers and emails are never returned.
 
-It also runs the feeding board, the app's main screen, and the crew's task board. The crew talk and you keep both up to date:
+It also runs the feeding board, the app's main screen, and the crew's Kanban of responsibilities. The crew talk and you keep both up to date:
+- The feeding board works in rounds by the clock (Toronto time): the morning round starts at 5 AM and the evening round at 1 PM, each with every dog that eats in it back to To feed. Leave day and meal out to work on the round happening now.
 - get_board shows each spot (Holiday Room, #2, Husky Yard…) with its kennel cards for one meal: what each dog eats now, where it is kept (FR fridge, F1 pantry, F2 to F5, F6 freezer backup of the FR) and its state, To feed (pending), Ready to carry (ready) or Fed (fed).
 - set_feeding_status moves cards as they say it: "Seven is ready" is ready, "Seven ate" or "done" is fed. Several dogs go in one call.
 - Each time a dog served from the FR is fed, one portion moves from F6 to FR. get_board lists them under restock; remind the crew, and call mark_restocked when they say it's done.
 - set_feeding_sheet keeps what each dog eats with the amount for ONE meal and the meal (am or pm) on every line. Never store "x2": "1 patty x2" is one full patty each meal; "2 cups x2" is read as the day's total, so 1 cup each meal, until Lisa confirms. Put anything not yet confirmed in unsure, so the card shows Check with Lisa.
 - Blue flags show by themselves on the day a dog goes home. Other flag colors copy the paper tabs on the cards.
-- Tasks have three columns, todo, doing and done: list_tasks, add_task, update_task, delete_task.
+- The Kanban has three columns, todo, doing and done, each in priority order (rank 1 goes first). Put what has to happen first at the top, with the reason in its note: list_tasks, add_task, update_task (column and position), delete_task.
 Dog arguments take an id or a name. When a name matches two dogs, the error lists them; ask which one before you go on."""
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
@@ -541,7 +542,7 @@ def on_board(work):
 
 
 def board_view(connection, day: str, meal: str):
-    chosen, chosen_meal = board.as_day(day, LOCAL_TZ), board.as_meal(meal, LOCAL_TZ)
+    chosen, chosen_meal = board.resolve_round(day, meal, LOCAL_TZ)
     found = board.build_board(connection, chosen, chosen_meal)
     for lane in found["zones"]:
         for card in lane["cards"]:
@@ -563,7 +564,7 @@ class FeedLine(BaseModel):
 async def get_board(day: str = "", meal: str = "") -> dict:
     """The feeding board for one meal: every spot with its kennel cards, what each dog eats now, its state (pending, ready, fed), who goes home today, the F6 to FR restock list and the counts.
 
-    day is YYYY-MM-DD, today, tomorrow or yesterday (default today). meal is am or pm (default: am before 1 PM, pm after)."""
+    Leave day and meal out for the round happening now (morning from 5 AM, evening from 1 PM, Toronto time). day is YYYY-MM-DD, today, tomorrow or yesterday; meal is am or pm."""
     return await on_board(lambda connection: board_view(connection, day, meal))
 
 
@@ -574,7 +575,7 @@ async def set_feeding_status(dogs: list[str], status: str, meal: str = "", day: 
     note, when given, replaces the card's note for this meal (like "left half"). Returns the board after the change."""
     def work(connection):
         ids = [board.find_dog(connection, dog) for dog in dogs]
-        board.set_status(connection, board.as_day(day, LOCAL_TZ), board.as_meal(meal, LOCAL_TZ), ids, status, "Claude", note=note)
+        board.set_status(connection, *board.resolve_round(day, meal, LOCAL_TZ), ids, status, "Claude", note=note)
         return board_view(connection, day, meal)
     return await on_board(work)
 
@@ -584,7 +585,7 @@ async def mark_restocked(dogs: list[str] | None = None, meal: str = "", day: str
     """Record that a portion was moved from the F6 freezer to the FR fridge for these dogs (or for everyone waiting, when dogs is left out). Returns the restock list that is still waiting."""
     def work(connection):
         ids = [board.find_dog(connection, dog) for dog in dogs] if dogs else None
-        board.set_restocked(connection, board.as_day(day, LOCAL_TZ), board.as_meal(meal, LOCAL_TZ), ids, "Claude")
+        board.set_restocked(connection, *board.resolve_round(day, meal, LOCAL_TZ), ids, "Claude")
         return {"still_to_move": board_view(connection, day, meal)["restock"]}
     return await on_board(work)
 
@@ -653,26 +654,26 @@ async def rename_board_zone(old: str, new: str) -> dict:
 
 @mcp.tool(annotations=read_only("List tasks"))
 async def list_tasks() -> dict:
-    """The crew's task board: todo, doing and done (done only from the last 2 days), each task with id, title, note, dog, spot, due date and color."""
+    """The crew's Kanban: todo, doing and done (done only from the last 2 days), each in priority order with rank, id, title, note, dog, spot, due date and color."""
     return await on_board(lambda connection: board.tasks(connection))
 
 
 @mcp.tool(annotations=writes("Add a task", destructive=False))
-async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "") -> dict:
-    """Add a task to the crew's board. column is todo, doing or done; dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
+async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "", position: int | None = None) -> dict:
+    """Add a task to the crew's Kanban. column is todo, doing or done; position is its priority in that column (1 = first, default last); note says why it matters or why it goes first; dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude")
+        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude", position)
         return {"task_id": task_id, "tasks": board.tasks(connection)}
     return await on_board(work)
 
 
 @mcp.tool(annotations=writes("Update a task"))
-async def update_task(task_id: int, column: str | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
-    """Move a task (column todo, doing or done) or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
+async def update_task(task_id: int, column: str | None = None, position: int | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
+    """Move a task to another column (todo, doing or done) or to another priority (position 1 = first in its column), or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color)
+        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position)
         return board.tasks(connection)
     return await on_board(work)
 

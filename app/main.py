@@ -695,19 +695,13 @@ def logout(request: Request):
 
 def board_args(request: Request, day: str, meal: str):
     try:
-        chosen = board_core.as_day(day, LOCAL_TZ)
+        return board_core.resolve_round(day, meal, LOCAL_TZ)
     except ValueError:
-        chosen = datetime.now(LOCAL_TZ).date()
-    return chosen, board_core.as_meal(meal, LOCAL_TZ)
+        return board_core.current_round(LOCAL_TZ)
 
 
-def board_back(day: date, meal: str, view: str = "", tab: str = ""):
-    today = datetime.now(LOCAL_TZ).date()
-    params = [] if day == today else [f"day={day.isoformat()}"]
-    if meal != board_core.current_meal(LOCAL_TZ) or params:
-        params.append(f"meal={meal}")
-    if view in ("zones", "columns"):
-        params.append(f"view={view}")
+def board_back(day: date, meal: str, tab: str = ""):
+    params = [] if (day, meal) == board_core.current_round(LOCAL_TZ) else [f"day={day.isoformat()}", f"meal={meal}"]
     if tab == "tasks":
         params.append("tab=tasks")
     return "/" + ("?" + "&".join(params) if params else "")
@@ -718,20 +712,18 @@ def actor(request: Request):
 
 
 @app.get("/", dependencies=[Depends(require_viewer)])
-def board_page(request: Request, day: str = "", meal: str = "", view: str = "", tab: str = ""):
+def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
     chosen, meal = board_args(request, day, meal)
-    view = view if view in ("zones", "columns") else request.session.get("board_view", "zones")
-    request.session["board_view"] = view
     with engine.connect() as conn:
         board = board_core.build_board(conn, chosen, meal)
         task_columns = board_core.tasks(conn)
         dogs = board_core.rows(conn, "SELECT id, name FROM dogs WHERE present ORDER BY lower(name)")
-    today = datetime.now(LOCAL_TZ).date()
+    live = (chosen, meal) == board_core.current_round(LOCAL_TZ)
     return templates.TemplateResponse(request, "board.html", {
-        "board": board, "day": chosen, "meal": meal, "view": view, "tab": "tasks" if tab == "tasks" else "feed", "today": today,
+        "board": board, "day": chosen, "meal": meal, "tab": "tasks" if tab == "tasks" else "feed", "live": live,
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
-        "flag_colors": board_core.FLAG_COLORS, "zones": [lane["name"] for lane in board["zones"]],
-        "back": board_back(chosen, meal, view, tab), "prev_day": chosen - timedelta(days=1), "next_day": chosen + timedelta(days=1),
+        "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
+        "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
     })
 
 
@@ -778,9 +770,11 @@ def board_add_task(request: Request, title: str = Form(...), note: str = Form(""
 
 
 @app.post("/board/tasks/{task_id}", dependencies=[Depends(require_staff)])
-def board_move_task(task_id: int, column: str = Form(...), next: str = Form("/?tab=tasks")):
+def board_move_task(request: Request, task_id: int, column: str = Form(...), position: int = Form(0), next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.update_task(conn, task_id, column=column)
+        board_core.update_task(conn, task_id, column=column, position=position or None)
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 

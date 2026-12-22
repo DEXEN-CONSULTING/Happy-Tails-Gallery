@@ -1105,3 +1105,56 @@ document.querySelectorAll("[data-board-live]").forEach((marker) => {
 document.querySelectorAll("form[data-board-form], .status-picker form, .restock form").forEach((form) => {
   form.addEventListener("submit", () => sessionStorage.setItem("board-scroll", String(window.scrollY)));
 });
+
+document.querySelectorAll("[data-kanban]").forEach((board) => {
+  board.querySelectorAll("[data-grip]").forEach((grip) => {
+    grip.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      const task = grip.closest("[data-task]");
+      const box = task.getBoundingClientRect();
+      const offsetY = event.clientY - box.top;
+      const offsetX = event.clientX - box.left;
+      const placeholder = document.createElement("li");
+      placeholder.className = "task-placeholder";
+      placeholder.style.height = `${box.height}px`;
+      task.after(placeholder);
+      task.classList.add("dragging");
+      task.style.width = `${box.width}px`;
+      const place = (x, y) => {
+        task.style.left = `${x - offsetX}px`;
+        task.style.top = `${y - offsetY}px`;
+        const list = document.elementFromPoint(x, y)?.closest(".lane")?.querySelector("[data-column]");
+        board.querySelectorAll(".lane").forEach((lane) => lane.classList.toggle("drop-target", lane.contains(list)));
+        if (!list) return;
+        const after = [...list.querySelectorAll("[data-task]:not(.dragging)")].find((item) => y < item.getBoundingClientRect().top + item.offsetHeight / 2);
+        if (after) after.before(placeholder); else list.append(placeholder);
+      };
+      place(event.clientX, event.clientY);
+      const move = (moveEvent) => {
+        place(moveEvent.clientX, moveEvent.clientY);
+        if (moveEvent.clientY < 60) window.scrollBy(0, -12);
+        if (moveEvent.clientY > window.innerHeight - 60) window.scrollBy(0, 12);
+      };
+      const drop = async () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", drop);
+        document.removeEventListener("pointercancel", drop);
+        board.querySelectorAll(".lane").forEach((lane) => lane.classList.remove("drop-target"));
+        const list = placeholder.parentElement;
+        const position = [...list.children].filter((item) => item.matches("[data-task]:not(.dragging)") || item === placeholder).indexOf(placeholder) + 1;
+        placeholder.replaceWith(task);
+        task.classList.remove("dragging");
+        task.style.cssText = "";
+        const body = new FormData();
+        body.append("column", list.dataset.column);
+        body.append("position", String(position));
+        await fetch(`/board/tasks/${task.dataset.task}`, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
+        sessionStorage.setItem("board-scroll", String(window.scrollY));
+        location.reload();
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", drop);
+      document.addEventListener("pointercancel", drop);
+    });
+  });
+});

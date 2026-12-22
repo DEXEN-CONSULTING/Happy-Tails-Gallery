@@ -18,6 +18,7 @@ FLAG_COLORS = ["blue", "lavender", "pink", "orange", "green", "yellow"]
 NO_ZONE = "No spot yet"
 LEAVING_FLAG = "blue"
 PM_FROM_HOUR = 13
+AM_FROM_HOUR = 5
 
 
 def rows(conn, sql: str, **params):
@@ -28,15 +29,28 @@ def local_now(tz):
     return datetime.now(tz)
 
 
+def current_round(tz):
+    now = local_now(tz)
+    if now.hour < AM_FROM_HOUR:
+        return now.date() - timedelta(days=1), "pm"
+    return now.date(), "am" if now.hour < PM_FROM_HOUR else "pm"
+
+
 def current_meal(tz):
-    return "am" if local_now(tz).hour < PM_FROM_HOUR else "pm"
+    return current_round(tz)[1]
+
+
+def resolve_round(day, meal, tz):
+    if not day and not (meal or "").strip():
+        return current_round(tz)
+    return as_day(day, tz) if day else current_round(tz)[0], as_meal(meal, tz)
 
 
 def as_day(value, tz):
     if isinstance(value, date):
         return value
     if not value or value == "today":
-        return local_now(tz).date()
+        return current_round(tz)[0]
     if value == "tomorrow":
         return local_now(tz).date() + timedelta(days=1)
     if value == "yesterday":
@@ -290,6 +304,7 @@ def tasks(conn, include_done_days: int = 2):
         WHERE t."column" != 'done' OR t.updated_at >= :since
         ORDER BY t.position, t.id""", since=since)
     return {key: [{
+        "rank": rank,
         "id": task["id"],
         "title": task["title"],
         "note": task["note"],
@@ -299,35 +314,47 @@ def tasks(conn, include_done_days: int = 2):
         "zone": task["zone"],
         "due": task["due"].isoformat() if task["due"] else None,
         "by": task["created_by"],
-    } for task in found if task["col"] == key] for key in COLUMNS}
+    } for rank, task in enumerate([task for task in found if task["col"] == key], start=1)] for key in COLUMNS}
 
 
-def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = ""):
+def place_task(conn, task_id: int, column: str, index: int | None):
+    others = [row["id"] for row in rows(conn, 'SELECT id FROM board_tasks WHERE "column" = :col AND id != :id ORDER BY position, id', col=column, id=task_id)]
+    index = len(others) if index is None else max(0, min(index, len(others)))
+    others.insert(index, task_id)
+    for position, other in enumerate(others, start=1):
+        conn.execute(text('UPDATE board_tasks SET position = :position, "column" = :col WHERE id = :id'), {"position": position, "col": column, "id": other})
+
+
+def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None):
     title = title.strip()
     if not title:
         raise ValueError("A task needs a title")
     if column not in COLUMNS:
         raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
-    position = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
+    last = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
     conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, created_at, updated_at)
         VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :now, :now)"""), {
         "title": title[:200], "note": note.strip(), "col": column, "color": color if color in FLAG_COLORS else "", "dog_id": dog_id,
-        "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": position, "by": by, "now": datetime.now().astimezone(),
+        "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": last, "by": by, "now": datetime.now().astimezone(),
     })
-    return rows(conn, "SELECT max(id) AS id FROM board_tasks")[0]["id"]
+    task_id = rows(conn, "SELECT max(id) AS id FROM board_tasks")[0]["id"]
+    if position is not None:
+        place_task(conn, task_id, column, position - 1)
+    return task_id
 
 
-def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None):
-    if not rows(conn, "SELECT id FROM board_tasks WHERE id = :id", id=task_id):
+def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None):
+    found = rows(conn, 'SELECT "column" AS col FROM board_tasks WHERE id = :id', id=task_id)
+    if not found:
         raise ValueError(f"No task with id {task_id}")
+    if column is not None and column not in COLUMNS:
+        raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+    if position is not None or (column is not None and column != found[0]["col"]):
+        place_task(conn, task_id, column or found[0]["col"], position - 1 if position is not None else None)
+        column = None
     changes = {}
     if title is not None:
         changes["title"] = title.strip()[:200]
-    if column is not None:
-        if column not in COLUMNS:
-            raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
-        changes['"column"'] = column
-        changes["position"] = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
     if note is not None:
         changes["note"] = note.strip()
     if dog_id is not None or clear_dog:
