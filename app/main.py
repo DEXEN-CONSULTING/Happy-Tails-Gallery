@@ -739,14 +739,14 @@ def archive_by_hand(photo_id: int, db: Session = Depends(get_db)):
 @app.get("/other-photos", dependencies=[Depends(require_viewer)])
 def other_photos(request: Request, db: Session = Depends(get_db)):
     uploads = db.scalars(select(Upload).where(Upload.status == "kept", Upload.archived_at.is_(None)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
-    return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True})
+    return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "everyone": dog_choices(db)})
 
 
 @app.get("/group-photos", dependencies=[Depends(require_viewer)])
 def group_photos(request: Request, db: Session = Depends(get_db)):
     many = select(Face.upload_id).where(Face.upload_id.is_not(None)).group_by(Face.upload_id).having(func.count(Face.id) >= MANY_DOGS)
     uploads = db.scalars(select(Upload).where(Upload.id.in_(many), Upload.archived_at.is_(None)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
-    return templates.TemplateResponse(request, "group_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "many": MANY_DOGS})
+    return templates.TemplateResponse(request, "group_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "many": MANY_DOGS, "everyone": dog_choices(db)})
 
 
 @app.get("/away", dependencies=[Depends(require_viewer)])
@@ -1485,7 +1485,7 @@ def all_photos(request: Request, page: int = 1, db: Session = Depends(get_db)):
     uploads = db.scalars(select(Upload).where(Upload.archived_at.is_(None)).order_by(moment.desc(), Upload.id.desc()).offset((page - 1) * PHOTOS_PER_PAGE).limit(PHOTOS_PER_PAGE)).all()
     loose = db.scalars(select(Photo).where(Photo.upload_id.is_(None), Photo.archived_at.is_(None)).order_by(func.coalesce(Photo.taken_at, Photo.created_at).desc())).all() if page == 1 else []
     photos = sorted([*uploads, *loose], key=lambda photo: photo.when, reverse=True)
-    return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "total": total + (len(loose) if page == 1 else 0), "page": page, "more": page * PHOTOS_PER_PAGE < total})
+    return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "everyone": dog_choices(db), "total": total + (len(loose) if page == 1 else 0), "page": page, "more": page * PHOTOS_PER_PAGE < total})
 
 
 @app.get("/notices", dependencies=[Depends(require_staff)])
@@ -1951,12 +1951,73 @@ def remember_step(upload_id: int | None, db: Session):
         "status": db.get(Upload, upload_id).status,
         "archived_at": db.get(Upload, upload_id).archived_at,
         "archive_reason": db.get(Upload, upload_id).archive_reason,
+        "liked": db.get(Upload, upload_id).liked,
+        "public": db.get(Upload, upload_id).public,
         "faces": {face.id: {name: (list(value) if isinstance(value, list) else value) for name in UNDO_FIELDS for value in [getattr(face, name)]} for face in db.scalars(select(Face).where(Face.upload_id == upload_id))},
         "dogs": set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == upload_id))),
     }
     for old in list(UNDO_STEPS)[:-200]:
         UNDO_STEPS.pop(old)
     return token
+
+
+@app.post("/photos/bulk", dependencies=[Depends(require_staff)])
+def bulk_photos(request: Request, refs: list[str] = Form([]), action: str = Form(...), target: str = Form(""), album_id: str = Form(""), new_name: str = Form(""), db: Session = Depends(get_db)):
+    dog = db.get(Dog, int(target)) if target.isdigit() else None
+    if action in ("move", "tag") and not dog or action not in ("move", "tag", "like", "unlike", "public", "private", "delete", "album"):
+        raise HTTPException(status_code=400)
+    album = None
+    if action == "album":
+        album = get_album(request, int(album_id), db, manage=True) if album_id.isdigit() else Album(name=new_name.strip()[:160], share_token=secrets.token_urlsafe(16), created_by=request.session.get("person", "")) if new_name.strip() else None
+        if not album:
+            raise HTTPException(status_code=400)
+        db.add(album)
+    tokens, done, skipped, now = [], 0, 0, datetime.now(UTC)
+    for ref in dict.fromkeys(refs):
+        kind, _, number = ref.partition(":")
+        image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() else None
+        upload = db.get(Upload, image.upload_id) if kind == "photo" and image and image.upload_id else image if kind == "upload" else None
+        if not image or not upload:
+            skipped += 1
+            continue
+        if action == "delete" and (upload.liked or upload.public):
+            skipped += 1
+            continue
+        if action != "album":
+            tokens.append(remember_step(upload.id, db))
+        if action == "move" and kind == "photo" and image.dog_id != dog.id:
+            faces = db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.upload_id == upload.id, Face.dog_id == image.dog_id)).all()
+            for face in faces:
+                move_face(face, dog.id, db)
+                face.confirmed, face.review, face.checked_at, face.excluded = True, False, now, ""
+            if not faces:
+                link_photo(upload, dog.id, db)
+                db.flush()
+                kept = db.scalar(select(Photo.id).where(Photo.upload_id == upload.id, Photo.dog_id == dog.id))
+                db.execute(update(AlbumItem).where(AlbumItem.photo_id == image.id).values(photo_id=kept))
+                db.execute(update(Dog).where(Dog.cover_photo_id == image.id).values(cover_photo_id=None))
+                db.delete(image)
+        elif action in ("move", "tag"):
+            link_photo(upload, dog.id, db)
+        elif action in ("like", "unlike", "public", "private"):
+            name, value = ("liked", action == "like") if action in ("like", "unlike") else ("public", action == "public")
+            setattr(upload, name, value)
+            db.execute(update(Photo).where(Photo.upload_id == upload.id).values({name: value}))
+        elif action == "delete":
+            archive_upload(upload, "bad", db)
+        elif action == "album":
+            add_to_album(album, upload.id, None, request.session.get("person", ""))
+        db.flush()
+        done += 1
+    db.commit()
+    MIXED_CACHE.update(key=None)
+    if action in ("move", "tag"):
+        start_recognizer()
+    token = None
+    if tokens:
+        token = secrets.token_urlsafe(9)
+        UNDO_STEPS[token] = {"steps": tokens}
+    return JSONResponse({"ok": True, "done": done, "skipped": skipped, "undo": token, "album": {"id": album.id, "name": album.name} if album else None})
 
 
 @app.get("/faces/{face_id}/top", dependencies=[Depends(require_staff)])
@@ -1974,6 +2035,10 @@ def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
     step = UNDO_STEPS.pop(token, None)
     if not step:
         return JSONResponse({"ok": False}, status_code=404)
+    for inner in step.get("steps", []):
+        undo_step(inner, db)
+    if "steps" in step:
+        return JSONResponse({"ok": True})
     upload = db.get(Upload, step["upload"])
     if not upload:
         return JSONResponse({"ok": False}, status_code=404)
@@ -1990,8 +2055,8 @@ def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
         if db.get(Dog, dog_id):
             link_photo(upload, dog_id, db)
     upload.status = step["status"]
-    upload.archived_at, upload.archive_reason = step["archived_at"], step["archive_reason"]
-    db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=step["archived_at"]))
+    upload.archived_at, upload.archive_reason, upload.liked, upload.public = step["archived_at"], step["archive_reason"], step["liked"], step["public"]
+    db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=step["archived_at"], liked=step["liked"], public=step["public"]))
     db.commit()
     MIXED_CACHE.update(key=None)
     return JSONResponse({"ok": True})

@@ -167,6 +167,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     collect.querySelector("[data-collect-cancel]").addEventListener("click", () => collect.close());
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
+      if (form.dataset.bulk === "1") return;
       const body = new FormData(form);
       if (albums.value === "new") body.set("album_id", "");
       const response = await fetch(form.action, { method: "POST", body }).catch(() => null);
@@ -756,4 +757,120 @@ document.querySelectorAll("[data-notices]").forEach(async (box) => {
     return link;
   }));
   document.addEventListener("click", (event) => { if (box.open && !box.contains(event.target)) box.open = false; });
+});
+
+document.querySelectorAll("[data-select-bar]").forEach((bar) => {
+  const photos = [...document.querySelectorAll(".photo[data-ref]")];
+  const count = bar.querySelector("[data-select-count]");
+  const menuButton = bar.querySelector("[data-select-menu]");
+  const panel = bar.querySelector("[data-select-panel]");
+  const toast = document.querySelector("[data-select-toast]");
+  const message = toast.querySelector("[data-select-message]");
+  const days = [...document.querySelectorAll("[data-select-day]")];
+  const collect = document.querySelector("[data-collect]");
+  const chosen = new Set();
+  let selecting = false;
+  let pressed = null;
+  let skipClick = false;
+  let undoToken = null;
+  const refresh = () => {
+    photos.forEach((photo) => photo.classList.toggle("is-picked", chosen.has(photo)));
+    count.textContent = `${chosen.size} selected`;
+    bar.hidden = !selecting;
+    days.forEach((day) => { day.hidden = !selecting; });
+    document.body.classList.toggle("is-selecting", selecting);
+  };
+  const stop = () => { selecting = false; chosen.clear(); panel.hidden = true; refresh(); };
+  const pick = (photo) => { if (chosen.has(photo)) chosen.delete(photo); else chosen.add(photo); refresh(); };
+  photos.forEach((photo) => {
+    photo.addEventListener("pointerdown", () => {
+      clearTimeout(pressed);
+      pressed = setTimeout(() => { selecting = true; skipClick = true; chosen.add(photo); refresh(); navigator.vibrate?.(20); }, 450);
+    });
+    ["pointerup", "pointerleave", "pointercancel", "pointermove"].forEach((name) => photo.addEventListener(name, (event) => { if (name !== "pointermove" || Math.abs(event.movementX) + Math.abs(event.movementY) > 6) clearTimeout(pressed); }));
+    photo.addEventListener("contextmenu", (event) => event.preventDefault());
+    photo.addEventListener("click", (event) => {
+      if (!selecting && !skipClick) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (skipClick) { skipClick = false; return; }
+      pick(photo);
+    }, true);
+  });
+  days.forEach((day) => day.addEventListener("click", () => {
+    const group = [...day.closest(".photo-day").nextElementSibling.querySelectorAll(".photo[data-ref]")];
+    const all = group.every((photo) => chosen.has(photo));
+    group.forEach((photo) => (all ? chosen.delete(photo) : chosen.add(photo)));
+    refresh();
+  }));
+  bar.querySelector("[data-select-cancel]").addEventListener("click", stop);
+  menuButton.addEventListener("click", () => { panel.hidden = !panel.hidden; menuButton.setAttribute("aria-expanded", String(!panel.hidden)); });
+  const run = async (action, extra = {}) => {
+    if (!chosen.size) return;
+    const body = new FormData();
+    chosen.forEach((photo) => body.append("refs", photo.dataset.ref));
+    body.append("action", action);
+    Object.entries(extra).forEach(([key, value]) => body.append(key, value));
+    panel.hidden = true;
+    const response = await fetch("/photos/bulk", { method: "POST", body }).catch(() => null);
+    toast.hidden = false;
+    if (!response || !response.ok) { message.textContent = "That didn't save. Please try again."; undoToken = null; return; }
+    const result = await response.json();
+    undoToken = result.undo;
+    toast.querySelector("[data-select-undo]").hidden = !undoToken;
+    const words = { move: "Moved", tag: "Tagged", like: "Liked", unlike: "Removed the Like from", public: "Made public", private: "Made private", delete: "Deleted", album: "Added to the album" }[action];
+    message.textContent = `${words} ${result.done} photo${result.done === 1 ? "" : "s"}${result.skipped ? `, ${result.skipped} skipped because they have a Like or are public` : ""}.`;
+    chosen.forEach((photo) => {
+      if (action === "move" || action === "delete") photo.closest("li").hidden = true;
+      if (["like", "unlike", "public", "private"].includes(action)) {
+        const name = action.includes("like") ? "liked" : "public";
+        const value = action === "like" || action === "public" ? "1" : "";
+        photo.dataset[name] = value;
+        photo.querySelector(`.flag-${name}`)?.toggleAttribute("hidden", !value);
+      }
+    });
+    stop();
+  };
+  bar.querySelectorAll("[data-bulk]").forEach((button) => button.addEventListener("click", async () => {
+    const action = button.dataset.bulk;
+    if (action !== "album") { run(action); return; }
+    if (!collect) return;
+    const form = collect.querySelector("[data-collect-form]");
+    const albums = form.querySelector("[data-collect-album]");
+    const response = await fetch("/albums/choices").catch(() => null);
+    const list = response && response.ok ? await response.json() : [];
+    albums.replaceChildren(...list.map((album) => new Option(album.name, album.id)), new Option("A new album", "new"));
+    albums.value = list.length ? String(list[0].id) : "new";
+    albums.dispatchEvent(new Event("change"));
+    form.dataset.bulk = "1";
+    collect.showModal();
+  }));
+  if (collect) {
+    const form = collect.querySelector("[data-collect-form]");
+    form.addEventListener("submit", (event) => {
+      if (form.dataset.bulk !== "1") return;
+      event.preventDefault();
+      const data = new FormData(form);
+      form.dataset.bulk = "";
+      collect.close();
+      run("album", data.get("album_id") === "new" ? { new_name: data.get("new_name") || "" } : { album_id: data.get("album_id") });
+    });
+    collect.addEventListener("close", () => { form.dataset.bulk = ""; });
+  }
+  bar.querySelectorAll("[data-bulk-dog]").forEach((select) => select.addEventListener("change", () => {
+    if (!select.value) return;
+    const target = select.value;
+    select.selectedIndex = 0;
+    select.dispatchEvent(new Event("refresh"));
+    run(select.dataset.bulkDog, { target });
+  }));
+  toast.querySelector("[data-select-undo]").addEventListener("click", async () => {
+    if (!undoToken) return;
+    const body = new FormData();
+    body.append("token", undoToken);
+    await fetch("/undo", { method: "POST", body }).catch(() => null);
+    location.reload();
+  });
+  toast.querySelector("[data-select-done]").addEventListener("click", () => location.reload());
+  refresh();
 });

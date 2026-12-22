@@ -1,7 +1,9 @@
 {% set collect = (request.session.admin or request.session.staff) and not request.url.path.startswith("/p/") %}
 {% if dog.photos %}
+{% set bulk_dogs = others if others is defined else everyone if everyone is defined else [] %}
+{% if collect %}<p class="muted small-text select-hint">Press and hold a photo to select several.</p>{% endif %}
 {% for day, photos in dog.photos|by_day %}
-<h3 class="photo-day">{{ day }}</h3>
+<h3 class="photo-day">{{ day }}{% if collect %} <button type="button" class="quiet select-day" data-select-day hidden>Select all</button>{% endif %}</h3>
 <ul class="photo-grid">
   {% for photo in photos %}
   <li>
@@ -14,6 +16,38 @@
   {% endfor %}
 </ul>
 {% endfor %}
+{% if collect %}
+<div class="select-bar" data-select-bar hidden>
+  <button type="button" class="round" data-select-cancel aria-label="Stop selecting" title="Stop selecting"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <strong data-select-count>0 selected</strong>
+  <div class="viewer-menu">
+    <button type="button" class="round" data-select-menu aria-expanded="false" aria-label="Actions for the selected photos" title="Actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
+    <div class="viewer-menu-panel select-panel" data-select-panel hidden>
+      {% if bulk_dogs %}
+      <label class="sr-only" for="bulk-move">Move to another dog</label>
+      <select id="bulk-move" data-dog-picker data-bulk-dog="move">
+        <option value="" disabled selected hidden>{{ "Move to another dog" if others is defined else "Tag a dog" }}</option>
+        {% for other in bulk_dogs %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">{{ other.name }}</option>{% endfor %}
+      </select>
+      {% if others is defined %}
+      <label class="sr-only" for="bulk-tag">Also tag another dog</label>
+      <select id="bulk-tag" data-dog-picker data-bulk-dog="tag">
+        <option value="" disabled selected hidden>Also tag another dog</option>
+        {% for other in bulk_dogs %}<option value="{{ other.id }}" data-thumb="{{ small_url(other.cover.thumb_key) if other.cover else '' }}">{{ other.name }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      {% endif %}
+      <button type="button" class="quiet" data-bulk="like">Like</button>
+      <button type="button" class="quiet" data-bulk="unlike">Remove Like</button>
+      <button type="button" class="quiet" data-bulk="public">Make public</button>
+      <button type="button" class="quiet" data-bulk="private">Make private</button>
+      <button type="button" class="quiet" data-bulk="album">Add to album</button>
+      <button type="button" class="quiet danger-text" data-bulk="delete">Delete</button>
+    </div>
+  </div>
+</div>
+<div class="select-toast" data-select-toast hidden><span data-select-message></span><button type="button" class="quiet" data-select-undo>Undo</button><button type="button" class="quiet" data-select-done>OK</button></div>
+{% endif %}
 <dialog class="viewer">
   <img alt="">
   <div class="viewer-bar">
