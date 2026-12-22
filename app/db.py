@@ -303,6 +303,24 @@ class DogMerge(Base):
     undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ChangeSet(Base):
+    __tablename__ = "change_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    source: Mapped[str] = mapped_column(String(20), default="person", server_default="person")
+    kind: Mapped[str] = mapped_column(String(30), default="", server_default="")
+    title: Mapped[str] = mapped_column(String(200))
+    count: Mapped[int] = mapped_column(default=0, server_default="0")
+    steps: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    items: Mapped[str] = mapped_column(Text, default="[]", server_default="[]")
+    snapshot: Mapped[str] = mapped_column(String(60), default="", server_default="")
+    reverted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reverted_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PhotoDecision(Base):
     __tablename__ = "photo_decisions"
 

@@ -369,6 +369,70 @@ def recheck_ties(connection):
     print(f"sent close calls back to the swipe count={moved} of {len(auto)} gap={TIE_GAP}", flush=True)
 
 
+def reference_audit(connection, match):
+    if connection.execute(text("select 1 from recognizer_settings where name = 'reference_audit'")).first():
+        return
+    if not connection.execute(text("select to_regclass('change_log')")).scalar() or not connection.execute(text("select 1 from change_log where snapshot = 'snap_before_reference_audit'")).first():
+        print("reference audit waiting for the snapshot", flush=True)
+        return
+    connection.execute(text("create table if not exists reference_audits (face_id integer primary key, old_dog integer, new_dog integer, action varchar(10) not null, gap real not null, created_at timestamptz not null default now())"))
+    rows = connection.execute(text("select id, dog_id, vector, reference from faces where dog_id is not null and confirmed and not review and excluded = ''")).all()
+    names = dict(connection.execute(text("select id, name from dogs")).all())
+    ids = np.array([row.id for row in rows])
+    labels = np.array([row.dog_id for row in rows])
+    anchors = np.array([bool(row.reference) for row in rows])
+    matrix = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+    dogs = np.unique(labels)
+    counts = {int(dog_id): int((anchors & (labels == dog_id)).sum()) for dog_id in dogs}
+    ready = {dog_id for dog_id, count in counts.items() if count >= REFERENCE_MIN}
+    waiting_before = connection.execute(text("select count(*) from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null")).scalar()
+    faces = connection.execute(text("select f.id, f.upload_id, f.dog_id, f.vector, f.confirmed from faces f join uploads u on u.id = f.upload_id where f.dog_id is not null and not f.review and f.excluded = '' and u.archived_at is null")).all()
+    moved = swiped = flagged = 0
+    steps, notes = {}, {}
+    for face in faces:
+        if face.dog_id not in ready:
+            continue
+        sims = matrix @ np.frombuffer(face.vector, dtype=np.float32)
+        sims[ids == face.id] = -2.0
+        scores = {}
+        for dog_id in ready:
+            mask = labels == dog_id
+            scores[dog_id] = REFERENCE_WEIGHT * float(sims[mask & anchors].max()) + (1 - REFERENCE_WEIGHT) * float(sims[mask].max())
+        top = max(scores, key=scores.get)
+        gap = scores[top] - scores[face.dog_id]
+        if top == face.dog_id or gap <= 0 or face.confirmed and gap < TIE_GAP:
+            continue
+        if face.upload_id not in steps:
+            upload = connection.execute(text("select status, archived_at, archive_reason, liked, public from uploads where id = :id"), {"id": face.upload_id}).mappings().first()
+            saved = connection.execute(text("select id, dog_id, predicted_dog_id, group_key, confirmed, review, checked_at, candidates, not_dogs, excluded, reference, pinned, skip_reference from faces where upload_id = :id"), {"id": face.upload_id}).mappings().all()
+            steps[face.upload_id] = json.loads(json.dumps({"upload": face.upload_id, **upload, "faces": {str(row["id"]): {name: value for name, value in row.items() if name != "id"} for row in saved}, "dogs": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": face.upload_id}).scalars().all())}, default=str))
+        notes[face.upload_id] = f"{'Marked for review' if face.confirmed else 'Moved' if gap >= TIE_GAP and scores[top] >= match else 'Back to the swipe'}: looks more like {names.get(top, top)} (by {gap:.2f})"
+        if face.confirmed:
+            if gap >= TIE_GAP:
+                connection.execute(text("update faces set review = true, predicted_dog_id = :top where id = :id"), {"top": top, "id": face.id})
+                connection.execute(text("insert into reference_audits (face_id, old_dog, new_dog, action, gap) values (:id, :old, :new, 'review', :gap) on conflict do nothing"), {"id": face.id, "old": face.dog_id, "new": top, "gap": gap})
+                flagged += 1
+            continue
+        action = "move" if gap >= TIE_GAP and scores[top] >= match else "swipe"
+        connection.execute(text("insert into reference_audits (face_id, old_dog, new_dog, action, gap) values (:id, :old, :new, :action, :gap) on conflict do nothing"), {"id": face.id, "old": face.dog_id, "new": top, "action": action, "gap": gap})
+        if action == "move":
+            connection.execute(text("update faces set dog_id = :top, predicted_dog_id = :top where id = :id"), {"top": top, "id": face.id})
+            link(connection, face.upload_id, top)
+            moved += 1
+        else:
+            connection.execute(text("update faces set dog_id = null, predicted_dog_id = null, group_key = null, candidates = :candidates where id = :id"), {"candidates": [top, face.dog_id], "id": face.id})
+            swiped += 1
+        if not connection.execute(text("select 1 from faces where upload_id = :upload and dog_id = :dog"), {"upload": face.upload_id, "dog": face.dog_id}).first():
+            connection.execute(text("delete from dog_photos p where p.upload_id = :upload and p.dog_id = :dog and not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": face.upload_id, "dog": face.dog_id})
+    waiting_after = connection.execute(text("select count(*) from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null")).scalar()
+    if steps:
+        items = [{"upload": upload_id, "before": step["dogs"], "after": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": upload_id}).scalars().all()), "note": notes[upload_id]} for upload_id, step in steps.items()]
+        connection.execute(text("insert into change_log (actor, source, kind, title, count, steps, items) values ('Reference recheck', 'script', 'reference_audit', :title, :count, :steps, :items)"), {"title": f"Reference recheck: {moved} moved, {swiped} back to the swipe, {flagged} to review", "count": len(items), "steps": json.dumps(list(steps.values())), "items": json.dumps(items)})
+    lacking = sorted(names.get(dog_id, str(dog_id)) for dog_id in set(names) if counts.get(dog_id, 0) < REFERENCE_MIN)
+    connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('reference_audit', 1, now())"))
+    print(f"reference audit checked={len(faces)} moved={moved} to_swipe={swiped} confirmed_flagged_for_review={flagged} swipe_before={waiting_before} swipe_after={waiting_after} dogs_ready={len(ready)} lacking_references={lacking}", flush=True)
+
+
 def score_photos(engine):
     with engine.begin() as connection:
         rows = connection.execute(text("select id, web_key from uploads where clip is null and status <> 'pending' and archived_at is null order by id desc limit :limit"), {"limit": CLIP_BATCH}).all()
@@ -771,6 +835,7 @@ def run():
             pick_references(connection)
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
             match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
+            reference_audit(connection, match)
             refs = refs_from(connection)
             pack = 0
             for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():

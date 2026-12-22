@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import storage
-from app.db import Album, AlbumItem, AppSetting, Base, Invite, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -908,18 +908,20 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/photos/{photo_id}/reference", dependencies=[Depends(require_staff)])
-def toggle_reference(photo_id: int, value: str = Form(""), db: Session = Depends(get_db)):
+def toggle_reference(request: Request, photo_id: int, value: str = Form(""), db: Session = Depends(get_db)):
     photo = get_photo(photo_id, db)
     faces = db.scalars(select(Face).where(Face.upload_id == photo.upload_id, Face.dog_id == photo.dog_id) if photo.upload_id else select(Face).where(Face.photo_id == photo.id)).all()
     if not faces:
         return JSONResponse({"error": "no_face"}, status_code=409)
     if value == "1" and db.scalar(select(func.count(Face.id)).where(Face.dog_id == photo.dog_id, Face.pinned.is_(True))) >= REFERENCE_MAX:
         return JSONResponse({"error": "full"}, status_code=409)
+    token = remember_step(photo.upload_id, db)
     for face in faces[:1]:
         face.pinned = value == "1"
         face.reference = value == "1"
         face.skip_reference = value != "1"
         face.confirmed, face.review, face.excluded, face.checked_at = True, False, "", datetime.now(UTC)
+    log_change(request, db, "reference", [token])
     db.commit()
     start_recognizer()
     return JSONResponse({"ok": True})
@@ -1212,7 +1214,7 @@ def card_face(photo: Photo, db: Session):
 
 
 @app.post("/cleanup/swipe", dependencies=[Depends(require_staff)])
-def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = Form([]), db: Session = Depends(get_db)):
+def swipe(request: Request, photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = Form([]), db: Session = Depends(get_db)):
     pair = cleanup_pair(dogs, db)
     ids = [dog.id for dog in pair]
     photo = get_photo(photo_id, db)
@@ -1234,6 +1236,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
             db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
             db.execute(update(Dog).where(Dog.cover_photo_id == photo.id).values(cover_photo_id=None))
             db.delete(photo)
+        log_change(request, db, "swipe", [token])
         db.commit()
         MIXED_CACHE.update(key=None)
         return JSONResponse({"ok": True, "undo": token})
@@ -1243,6 +1246,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
             face.checked_at, face.confirmed, face.review = now, True, False
         elif int(choice) != photo.dog_id:
             reassign_photo(photo_id, choice, "", db)
+        log_change(request, db, "swipe", [token])
         db.commit()
         return JSONResponse({"ok": True, "undo": token})
     if choice == "both":
@@ -1259,6 +1263,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
             link_photo(db.get(Upload, photo.upload_id), other, db)
         elif not db.scalar(select(Photo.id).where(Photo.original_key == photo.original_key, Photo.dog_id == other)):
             db.add(Photo(dog_id=other, filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, indexed=True))
+        log_change(request, db, "swipe", [token])
         db.commit()
         return JSONResponse({"ok": True, "undo": token})
     upload_id = photo.upload_id
@@ -1275,6 +1280,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
     upload = db.get(Upload, upload_id)
     if not db.scalar(select(Face.id).where(Face.upload_id == upload_id)) and not db.scalar(select(Photo.id).where(Photo.upload_id == upload_id)):
         upload.status = "no_dog"
+    log_change(request, db, "swipe", [token])
     db.commit()
     return JSONResponse({"ok": True, "undo": token})
 
@@ -1999,7 +2005,9 @@ def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
 
 
 REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))
-UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review", "checked_at", "candidates", "not_dogs", "excluded")
+UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review", "checked_at", "candidates", "not_dogs", "excluded", "reference", "pinned", "skip_reference")
+SNAPSHOT_TABLES = {"faces": "id, upload_id, photo_id, dog_id, group_key, score, predicted_dog_id, confirmed, checked_at, not_dogs, candidates, review, excluded, reference, pinned, skip_reference", "dog_photos": "*", "uploads": "id, status, archived_at, archive_reason, keep_id, liked, public", "dogs": "id, cover_photo_id, cover_key, cover_crop", "person_photos": "*", "album_items": "*"}
+HISTORY_KINDS = {"swipe": "Swipe answers", "quick_sort": "Quick sort answers", "reference": "Reference photo changes"}
 UNDO_STEPS: dict[str, dict] = {}
 
 
@@ -2016,6 +2024,7 @@ def remember_step(upload_id: int | None, db: Session):
         "public": db.get(Upload, upload_id).public,
         "faces": {face.id: {name: (list(value) if isinstance(value, list) else value) for name in UNDO_FIELDS for value in [getattr(face, name)]} for face in db.scalars(select(Face).where(Face.upload_id == upload_id))},
         "dogs": set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == upload_id))),
+        "token": token,
     }
     for old in list(UNDO_STEPS)[:-200]:
         UNDO_STEPS.pop(old)
@@ -2070,6 +2079,7 @@ def bulk_photos(request: Request, refs: list[str] = Form([]), action: str = Form
             add_to_album(album, upload.id, None, request.session.get("person", ""))
         db.flush()
         done += 1
+    log_change(request, db, "bulk", tokens, f"{ {'move': 'Moved', 'tag': 'Tagged', 'like': 'Liked', 'unlike': 'Unliked', 'public': 'Made public', 'private': 'Made private', 'delete': 'Deleted'}.get(action, 'Changed') } selected photos" + (f" to {dog.name}" if dog else ""))
     db.commit()
     MIXED_CACHE.update(key=None)
     if action in ("move", "tag"):
@@ -2091,21 +2101,14 @@ def face_top(face_id: int, skip: list[int] = Query([]), db: Session = Depends(ge
     return JSONResponse({"dogs": [card_dog(dogs[dog_id]) for dog_id, _ in ranked if dog_id in dogs]})
 
 
-@app.post("/undo", dependencies=[Depends(require_staff)])
-def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
-    step = UNDO_STEPS.pop(token, None)
-    if not step:
-        return JSONResponse({"ok": False}, status_code=404)
-    for inner in step.get("steps", []):
-        undo_step(inner, db)
-    if "steps" in step:
-        return JSONResponse({"ok": True})
+def restore_step(step: dict, db: Session):
     upload = db.get(Upload, step["upload"])
     if not upload:
-        return JSONResponse({"ok": False}, status_code=404)
-    for face in db.scalars(select(Face).where(Face.id.in_(list(step["faces"]) or [-1]))):
-        for name, value in step["faces"][face.id].items():
-            setattr(face, name, value)
+        return
+    saved = {int(face_id): fields for face_id, fields in step["faces"].items()}
+    for face in db.scalars(select(Face).where(Face.id.in_(list(saved) or [-1]))):
+        for name, value in saved[face.id].items():
+            setattr(face, name, datetime.fromisoformat(value) if name == "checked_at" and isinstance(value, str) else value)
     for photo in db.scalars(select(Photo).where(Photo.upload_id == upload.id)).all():
         if photo.dog_id not in step["dogs"]:
             db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
@@ -2115,16 +2118,131 @@ def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
     for dog_id in step["dogs"]:
         if db.get(Dog, dog_id):
             link_photo(upload, dog_id, db)
-    upload.status = step["status"]
-    upload.archived_at, upload.archive_reason, upload.liked, upload.public = step["archived_at"], step["archive_reason"], step["liked"], step["public"]
-    db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=step["archived_at"], liked=step["liked"], public=step["public"]))
+    archived_at = datetime.fromisoformat(step["archived_at"]) if isinstance(step["archived_at"], str) else step["archived_at"]
+    upload.status, upload.archived_at, upload.archive_reason, upload.liked, upload.public = step["status"], archived_at, step["archive_reason"], step["liked"], step["public"]
+    db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=archived_at, liked=step["liked"], public=step["public"]))
+
+
+def log_change(request: Request, db: Session, kind: str, tokens: list, title: str = ""):
+    steps = [UNDO_STEPS[token] for token in tokens if token in UNDO_STEPS]
+    if not steps:
+        return
+    db.flush()
+    items = [{"upload": step["upload"], "before": sorted(step["dogs"]), "after": sorted(set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == step["upload"])))), "deleted": bool(db.get(Upload, step["upload"]).archived_at and not step["archived_at"]), "token": step["token"]} for step in steps]
+    saved = json.loads(json.dumps([{**step, "dogs": sorted(step["dogs"])} for step in steps], default=str))
+    actor = request.session.get("person", "") or ("Admin" if request.session.get("admin") else "")
+    last = db.scalars(select(ChangeSet).order_by(ChangeSet.id.desc()).limit(1)).first()
+    entry = last if last and last.kind == kind and last.actor == actor and last.source == "person" and not last.reverted_at and last.updated_at > datetime.now(UTC) - timedelta(minutes=30) and kind in HISTORY_KINDS else ChangeSet(actor=actor, kind=kind, source="person", title=title or HISTORY_KINDS.get(kind, kind), steps="[]", items="[]", count=0)
+    entry.steps = json.dumps(json.loads(entry.steps) + saved)
+    entry.items = json.dumps(json.loads(entry.items) + items)
+    entry.count = len(json.loads(entry.items))
+    entry.updated_at = datetime.now(UTC)
+    db.add(entry)
+
+
+def take_snapshot(schema: str, db: Session):
+    db.commit()
+    db.execute(text("set transaction isolation level repeatable read"))
+    db.execute(text(f"create schema {schema}"))
+    counts = {}
+    for table, columns in SNAPSHOT_TABLES.items():
+        db.execute(text(f"create table {schema}.{table} as select {columns} from {table}"))
+        counts[table] = db.scalar(text(f"select count(*) from {schema}.{table}"))
+        if counts[table] != db.scalar(text(f"select count(*) from {table}")):
+            raise RuntimeError(f"snapshot of {table} does not match")
+    return counts
+
+
+def restore_snapshot(schema: str, db: Session):
+    columns = {table: ", ".join(db.scalars(text("select a.column_name from information_schema.columns a join information_schema.columns b on b.column_name = a.column_name and b.table_schema = 'public' and b.table_name = a.table_name where a.table_schema = :schema and a.table_name = :table order by a.ordinal_position"), {"schema": schema, "table": table})) for table in ("dog_photos", "person_photos")}
+    db.execute(text(f"update faces f set dog_id = (select d.id from dogs d where d.id = s.dog_id), group_key = s.group_key, score = s.score, predicted_dog_id = (select d.id from dogs d where d.id = s.predicted_dog_id), confirmed = s.confirmed, checked_at = s.checked_at, not_dogs = s.not_dogs, candidates = s.candidates, review = s.review, excluded = s.excluded, reference = s.reference, pinned = s.pinned, skip_reference = s.skip_reference from {schema}.faces s where s.id = f.id"))
+    db.execute(text(f"update uploads u set status = s.status, archived_at = s.archived_at, archive_reason = s.archive_reason, keep_id = s.keep_id, liked = s.liked, public = s.public from {schema}.uploads s where s.id = u.id"))
+    db.execute(text(f"update album_items a set photo_id = null, upload_id = p.upload_id from dog_photos p where a.photo_id = p.id and not exists (select 1 from {schema}.dog_photos s where s.id = p.id) and exists (select 1 from {schema}.uploads s where s.id = p.upload_id)"))
+    db.execute(text(f"update dogs d set cover_photo_id = null from dog_photos p where d.cover_photo_id = p.id and not exists (select 1 from {schema}.dog_photos s where s.id = p.id) and exists (select 1 from {schema}.uploads s where s.id = p.upload_id)"))
+    db.execute(text(f"delete from dog_photos p where not exists (select 1 from {schema}.dog_photos s where s.id = p.id) and exists (select 1 from {schema}.uploads s where s.id = p.upload_id)"))
+    db.execute(text(f"insert into dog_photos ({columns['dog_photos']}) select {columns['dog_photos']} from {schema}.dog_photos s where not exists (select 1 from dog_photos p where p.id = s.id) and exists (select 1 from dogs d where d.id = s.dog_id) and (s.upload_id is null or exists (select 1 from uploads u where u.id = s.upload_id)) on conflict do nothing"))
+    db.execute(text(f"update dog_photos p set liked = s.liked, public = s.public, archived_at = s.archived_at from {schema}.dog_photos s where s.id = p.id"))
+    db.execute(text(f"delete from person_photos p where not exists (select 1 from {schema}.person_photos s where s.id = p.id) and exists (select 1 from {schema}.uploads s where s.id = p.upload_id)"))
+    db.execute(text(f"insert into person_photos ({columns['person_photos']}) select {columns['person_photos']} from {schema}.person_photos s where not exists (select 1 from person_photos p where p.id = s.id) and exists (select 1 from people x where x.id = s.person_id) and exists (select 1 from uploads u where u.id = s.upload_id) on conflict do nothing"))
+    db.execute(text(f"update album_items a set photo_id = (select p.id from dog_photos p where p.id = s.photo_id), upload_id = s.upload_id from {schema}.album_items s where s.id = a.id and (s.upload_id is not null or exists (select 1 from dog_photos p where p.id = s.photo_id))"))
+    db.execute(text(f"update dogs d set cover_photo_id = (select p.id from dog_photos p where p.id = s.cover_photo_id), cover_key = s.cover_key, cover_crop = s.cover_crop from {schema}.dogs s where s.id = d.id"))
+
+
+@app.post("/undo", dependencies=[Depends(require_staff)])
+def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
+    step = UNDO_STEPS.pop(token, None)
+    if not step:
+        return JSONResponse({"ok": False}, status_code=404)
+    for inner in step.get("steps", []):
+        undo_step(inner, db)
+    if "steps" in step:
+        return JSONResponse({"ok": True})
+    if not db.get(Upload, step["upload"]):
+        return JSONResponse({"ok": False}, status_code=404)
+    restore_step(step, db)
+    for entry in db.scalars(select(ChangeSet).where(ChangeSet.source == "person", ChangeSet.items.contains(token)).order_by(ChangeSet.id.desc()).limit(3)):
+        items = [item for item in json.loads(entry.items) if item.get("token") != token]
+        entry.steps = json.dumps([saved for saved in json.loads(entry.steps) if saved.get("token") != token])
+        entry.items, entry.count = json.dumps(items), len(items)
+        if not items:
+            db.delete(entry)
     db.commit()
     MIXED_CACHE.update(key=None)
     return JSONResponse({"ok": True})
 
 
+@app.get("/history", dependencies=[Depends(require_staff)])
+def history_page(request: Request, db: Session = Depends(get_db)):
+    entries = db.scalars(select(ChangeSet).order_by(ChangeSet.id.desc()).limit(60)).all()
+    shown = [(entry, json.loads(entry.items)) for entry in entries]
+    upload_ids = {item["upload"] for _, items in shown for item in items[:60] if "upload" in item}
+    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_(upload_ids or {-1})))}
+    names = dict(db.execute(select(Dog.id, Dog.name)).all())
+    return templates.TemplateResponse(request, "history.html", {"shown": shown, "uploads": uploads, "names": names, "admin": request.session.get("admin")})
+
+
+@app.post("/history/{entry_id}/revert", dependencies=[Depends(require_admin)])
+def revert_change(request: Request, entry_id: int, db: Session = Depends(get_db)):
+    entry = db.get(ChangeSet, entry_id)
+    if not entry or entry.reverted_at:
+        return RedirectResponse("/history", status_code=303)
+    actor = request.session.get("person", "") or "Admin"
+    if entry.snapshot:
+        schema = f"snap_{datetime.now(UTC):%Y%m%d%H%M%S}"
+        counts = take_snapshot(schema, db)
+        db.add(ChangeSet(actor=actor, source="snapshot", kind="snapshot", title="Snapshot before going back", snapshot=schema, items=json.dumps([counts]), count=0))
+        restore_snapshot(entry.snapshot, db)
+        db.add(ChangeSet(actor=actor, source="revert", kind="revert", title=f"Went back to: {entry.title}", items="[]", count=0))
+    else:
+        steps = json.loads(entry.steps)
+        tokens = [remember_step(upload_id, db) for upload_id in dict.fromkeys(step["upload"] for step in steps) if db.get(Upload, upload_id)]
+        for step in reversed(steps):
+            restore_step(step, db)
+        log_change(request, db, "revert", tokens, f"Undid: {entry.title}")
+    entry.reverted_at, entry.reverted_by = datetime.now(UTC), actor
+    db.commit()
+    MIXED_CACHE.update(key=None)
+    start_recognizer()
+    return RedirectResponse("/history", status_code=303)
+
+
+@app.on_event("startup")
+def snapshot_before_reference_audit():
+    with SessionLocal() as db:
+        if db.scalar(select(ChangeSet.id).where(ChangeSet.snapshot == "snap_before_reference_audit")):
+            return
+        try:
+            counts = take_snapshot("snap_before_reference_audit", db)
+            db.add(ChangeSet(actor="Backup", source="snapshot", kind="snapshot", title="Snapshot before the reference recheck", snapshot="snap_before_reference_audit", items=json.dumps([counts]), count=0))
+            db.commit()
+            print(f"snapshot before reference audit saved and checked {counts}", flush=True)
+        except Exception as error:
+            db.rollback()
+            print(f"snapshot before reference audit failed {error}", flush=True)
+
+
 @app.post("/sort/{face_id}", dependencies=[Depends(require_staff)])
-def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get_db)):
+def sort_answer(request: Request, face_id: int, choice: str = Form(...), db: Session = Depends(get_db)):
     face = db.get(Face, face_id)
     if not face or face.dog_id is not None or len(face.candidates) != 2:
         return JSONResponse({"done": True})
@@ -2135,11 +2253,13 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
         if choice == "delete":
             archive_upload(face.upload, "bad", db)
         face.candidates, face.group_key, face.excluded, face.checked_at = [], -3, "skipped", datetime.now(UTC)
+        log_change(request, db, "quick_sort", [token])
         db.commit()
         return JSONResponse({"done": True, "undo": token})
     if choice.isdigit() and int(choice) not in face.candidates and db.get(Dog, int(choice)):
         face.dog_id, face.candidates, face.group_key, face.checked_at, face.confirmed, face.review = int(choice), [], None, datetime.now(UTC), True, False
         link_photo(face.upload, face.dog_id, db)
+        log_change(request, db, "quick_sort", [token])
         db.commit()
         return JSONResponse({"done": True, "undo": token})
     if choice.isdigit() and int(choice) in face.candidates:
@@ -2153,6 +2273,7 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
         face.confirmed = not conflict
         face.review = conflict
         link_photo(face.upload, chosen, db)
+        log_change(request, db, "quick_sort", [token])
         db.commit()
         start_recognizer()
         return JSONResponse({"done": True, "conflict": conflict, "undo": token})
@@ -2167,6 +2288,7 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
     face.candidates = []
     face.group_key = face.id
     face.checked_at = datetime.now(UTC)
+    log_change(request, db, "quick_sort", [token])
     db.commit()
     return JSONResponse({"done": True, "unnamed": True, "undo": token})
 

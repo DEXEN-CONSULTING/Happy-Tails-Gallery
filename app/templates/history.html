@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}History · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>History</h1>
+<p class="muted">Every change to which dog is in which photo, newest first. Open one to see the photos it touched.{% if admin %} Undo puts those photos back the way they were before it.{% endif %}</p>
+<ol class="history">
+  {% for entry, items in shown %}
+  <li class="history-entry{% if entry.reverted_at %} is-reverted{% endif %}">
+    <details>
+      <summary>
+        <span class="history-dot history-{{ entry.source }}" aria-hidden="true"></span>
+        <span class="history-head">
+          <strong>{{ entry.title }}</strong>
+          <small class="muted">{{ entry.actor or "Someone" }} · {{ entry.created_at|age }}{% if entry.count %} · {{ entry.count }} photo{{ "" if entry.count == 1 else "s" }}{% endif %}{% if entry.reverted_at %} · undone by {{ entry.reverted_by or "someone" }}{% endif %}</small>
+        </span>
+      </summary>
+      {% if entry.source == "snapshot" %}
+      <p class="muted history-note">A full copy of every photo's dogs, references, likes, public flags and covers{% if items %}: {{ items[0].get("faces", 0) }} recognized dogs, {{ items[0].get("dog_photos", 0) }} dog photo links, {{ items[0].get("uploads", 0) }} photos{% endif %}.{% if entry.snapshot == "snap_before_reference_audit" %} A full database backup named "Before reference audit" is also kept in Railway.{% endif %}</p>
+      {% endif %}
+      {% if items and entry.source != "snapshot" %}
+      <ul class="history-items">
+        {% for item in items[:60] %}{% set upload = uploads.get(item.upload) %}
+        <li>
+          {% if upload %}<img src="{{ small_url(upload.thumb_key) }}" alt="" loading="lazy">{% endif %}
+          <span>
+            {% if item.deleted %}Deleted
+            {% elif entry.kind == "reference" %}Reference star changed
+            {% elif item.before == item.after %}{{ item.get("note") or "Kept, marked for a closer look" }}
+            {% else %}{% for dog_id in item.before %}{{ names.get(dog_id, "a removed dog") }}{% if not loop.last %}, {% endif %}{% else %}No dog{% endfor %} <span aria-hidden="true">→</span> {% for dog_id in item.after %}{{ names.get(dog_id, "a removed dog") }}{% if not loop.last %}, {% endif %}{% else %}No dog{% endfor %}{% endif %}
+            {% if item.get("note") and item.before != item.after %}<small class="muted">{{ item.note }}</small>{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if items|length > 60 %}<p class="muted history-note">And {{ items|length - 60 }} more.</p>{% endif %}
+      {% endif %}
+      {% if admin and not entry.reverted_at and entry.source != "revert" and (entry.snapshot or items) %}
+      <form method="post" action="/history/{{ entry.id }}/revert" data-confirm="{% if entry.snapshot %}Go back to this snapshot? Every change made after it, by people or the app, is undone. A new snapshot of right now is saved first.{% else %}Undo this change? These photos go back to how they were before it.{% endif %}">
+        <button class="button" type="submit">{% if entry.snapshot %}Go back to this snapshot{% else %}Undo this{% endif %}</button>
+      </form>
+      {% endif %}
+    </details>
+  </li>
+  {% else %}
+  <li class="muted">Nothing yet. Changes show up here as people sort photos and the app rechecks them.</li>
+  {% endfor %}
+</ol>
+<script>document.querySelectorAll("form[data-confirm]").forEach(form => form.addEventListener("submit", event => { if (!confirm(form.dataset.confirm)) event.preventDefault() }))</script>
+{% endblock %}
