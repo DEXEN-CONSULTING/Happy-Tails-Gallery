@@ -49,7 +49,7 @@ MANY_DOGS = int(os.environ.get("MANY_DOGS", "3"))
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
-EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand"}
+EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand", "background": "Not a main dog in the photo"}
 MAMBA_MAUI = {"mamba": 16, "maui": 40, "mamba_others": [2642, 2653, 2693, 2743], "maui_others": [3037], "maui_groups": [2371, 2372, 2373, 2376, 2377], "maui_copies": [3080, 3083, 3096, 3099]}
 ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
@@ -1051,6 +1051,8 @@ def include_face(face_id: int, db: Session = Depends(get_db)):
     face = db.get(Face, face_id)
     if face:
         face.excluded = ""
+        if face.group_key == -3:
+            face.group_key = face.id
         db.commit()
         MIXED_CACHE.update(key=None)
     return RedirectResponse("/cleanup#left-out", status_code=303)
@@ -1069,11 +1071,11 @@ def cleanup_page(request: Request, db: Session = Depends(get_db)):
     names = {dog.id: dog.name for dog in everyone}
     left_out = []
     if request.session.get("admin"):
-        for face in db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.excluded != "", Face.dog_id.is_not(None)).order_by(Face.dog_id, Face.id).limit(120)):
+        for face in db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.excluded != "", Face.dog_id.is_not(None) | (Face.excluded == "background")).order_by(Face.dog_id, Face.id).limit(120)):
             thumb = face.upload.thumb_key if face.upload else db.scalar(select(Photo.thumb_key).where(Photo.id == face.photo_id))
             if thumb:
                 left_out.append({"face": face, "thumb": thumb, "dog": names.get(face.dog_id, ""), "reason": EXCLUDE_REASONS.get(face.excluded, face.excluded)})
-    total_left_out = db.scalar(select(func.count(Face.id)).where(Face.excluded != "", Face.dog_id.is_not(None)))
+    total_left_out = db.scalar(select(func.count(Face.id)).where(Face.excluded != "", Face.dog_id.is_not(None) | (Face.excluded == "background")))
     return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending, "conflicts": conflicts, "pairs": mixed_pairs(db), "left_out": left_out, "total_left_out": total_left_out})
 
 

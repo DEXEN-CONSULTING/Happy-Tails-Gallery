@@ -51,6 +51,8 @@ DUPLICATE_MATCH = float(os.getenv("DUPLICATE_MATCH", "0.96"))
 DUPLICATE_MINUTES = float(os.getenv("DUPLICATE_MINUTES", "3"))
 TIDY_BATCH = int(os.getenv("TIDY_BATCH", "300"))
 TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
+SECOND_DOG = float(os.getenv("SECOND_DOG", "0.75"))
+BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
 diagnosed = False
 DOG_CLASS = 16
@@ -274,6 +276,61 @@ def tidy(engine):
     return bool(rows) or len(batch) == TIDY_BATCH
 
 
+def background_faces(engine):
+    with engine.begin() as connection:
+        connection.execute(text("create table if not exists face_backgrounds (face_id integer primary key, area real, sharpness real, background boolean not null default false, checked_at timestamptz not null default now())"))
+        if not connection.execute(text("select 1 from recognizer_settings where name = 'background_start'")).first():
+            connection.execute(text("insert into face_backgrounds (face_id) select id from faces where dog_id is not null or confirmed or review on conflict do nothing"))
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('background_start', 1, now())"))
+        uploads = connection.execute(text("select u.id, u.web_key from uploads u where u.archived_at is null and u.status = 'done' and exists (select 1 from faces f where f.upload_id = u.id and cardinality(f.box) = 4 and not f.confirmed and not f.review and f.id not in (select face_id from face_backgrounds)) order by u.id desc limit :limit"), {"limit": BACKGROUND_BATCH}).all()
+    found = {"swipe": 0, "waiting": 0, "sorted": 0}
+    for upload in uploads:
+        with engine.begin() as connection:
+            faces = connection.execute(text("select id, dog_id, box, confirmed, review, group_key, candidates, (id in (select face_id from face_backgrounds)) as checked from faces where upload_id = :id order by id"), {"id": upload.id}).all()
+        try:
+            gray = cv2.cvtColor(np.asarray(load(upload.web_key)), cv2.COLOR_RGB2GRAY)
+        except Exception as error:
+            print(f"background check failed upload={upload.id} {error}", flush=True)
+            continue
+        height, width = gray.shape
+        measures = {}
+        for face in faces:
+            if not face.box or len(face.box) != 4:
+                continue
+            left, top, right, bottom = face.box
+            region = gray[max(int(top * height), 0):max(int(bottom * height), 1), max(int(left * width), 0):max(int(right * width), 1)]
+            if region.size < 16:
+                measures[face.id] = ((right - left) * (bottom - top), 0.0, (left + right) / 2, (top + bottom) / 2)
+                continue
+            low, high = np.percentile(region, (1, 99))
+            region = np.clip((region.astype(np.float32) - low) * (255.0 / max(high - low, 1.0)), 0, 255).astype(np.uint8)
+            scale = min(1.0, 256 / max(region.shape))
+            region = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
+            measures[face.id] = ((right - left) * (bottom - top), float(cv2.Laplacian(region, cv2.CV_64F).var()), (left + right) / 2, (top + bottom) / 2)
+        largest = max((value[0] for value in measures.values()), default=0.0) or 1.0
+        sharpest = max((value[1] for value in measures.values()), default=0.0) or 1.0
+        prominence = {face_id: (area / largest) ** 0.5 * (sharpness / sharpest) ** 0.5 * (1.0 - 0.5 * min(1.0, ((x - 0.5) ** 2 + (y - 0.5) ** 2) ** 0.5 / 0.7071)) for face_id, (area, sharpness, x, y) in measures.items()}
+        ranked = sorted(prominence, key=lambda face_id: -prominence[face_id])
+        close = [face_id for face_id in ranked if prominence[face_id] >= SECOND_DOG * prominence[ranked[0]]] if ranked else []
+        main = set(close) if len(close) >= MANY_DOGS else set(close[:2])
+        with engine.begin() as connection:
+            for face in faces:
+                if face.checked or face.confirmed or face.review or face.id not in measures:
+                    continue
+                area, sharpness = measures[face.id][:2]
+                background = len(measures) > 1 and face.id not in main
+                connection.execute(text("insert into face_backgrounds (face_id, area, sharpness, background) values (:id, :area, :sharpness, :background) on conflict (face_id) do update set area = excluded.area, sharpness = excluded.sharpness, background = excluded.background, checked_at = now()"), {"id": face.id, "area": area, "sharpness": sharpness, "background": background})
+                if not background:
+                    continue
+                found["sorted" if face.dog_id else "swipe" if face.group_key is None and len(face.candidates or []) == 2 else "waiting"] += 1
+                connection.execute(text("update faces set excluded = 'background', group_key = -3, candidates = '{}', dog_id = null, predicted_dog_id = null where id = :id"), {"id": face.id})
+                if face.dog_id and not connection.execute(text("select 1 from faces where upload_id = :upload and dog_id = :dog and id <> :id"), {"upload": upload.id, "dog": face.dog_id, "id": face.id}).first():
+                    connection.execute(text("delete from dog_photos p where p.upload_id = :upload and p.dog_id = :dog and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": upload.id, "dog": face.dog_id})
+    if any(found.values()):
+        print(f"set aside dogs that are not the main dogs of the photo swipe={found['swipe']} waiting={found['waiting']} newly_sorted={found['sorted']} uploads_checked={len(uploads)}", flush=True)
+    return len(uploads) == BACKGROUND_BATCH
+
+
 def score_photos(engine):
     with engine.begin() as connection:
         rows = connection.execute(text("select id, web_key from uploads where clip is null and status <> 'pending' and archived_at is null order by id desc limit :limit"), {"limit": CLIP_BATCH}).all()
@@ -368,7 +425,7 @@ def refs_from(connection):
 
 
 def pair_up(connection, refs):
-    rows = connection.execute(text("select f.id, f.upload_id, f.dog_id, f.candidates, f.box, f.vector from faces f where f.upload_id in (select upload_id from faces where upload_id is not null group by upload_id having count(*) = 2) and f.upload_id in (select upload_id from faces where dog_id is null and predicted_dog_id is null and cardinality(candidates) = 2) order by f.upload_id, f.id")).all()
+    rows = connection.execute(text("select f.id, f.upload_id, f.dog_id, f.candidates, f.box, f.vector from faces f where f.excluded <> 'background' and f.upload_id in (select upload_id from faces where upload_id is not null and excluded <> 'background' group by upload_id having count(*) = 2) and f.upload_id in (select upload_id from faces where dog_id is null and predicted_dog_id is null and cardinality(candidates) = 2) order by f.upload_id, f.id")).all()
     photos = {}
     for row in rows:
         photos.setdefault(row.upload_id, []).append(row)
@@ -458,7 +515,7 @@ def diagnose(connection, match, margin):
     names = dict(connection.execute(text("select id, name from dogs")).all())
     pairs = connection.execute(text("select least(f.candidates[1], f.candidates[2]) as a, greatest(f.candidates[1], f.candidates[2]) as b, count(*) as n, count(*) filter (where (select count(*) from faces o where o.upload_id = f.upload_id) = 1) as alone from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null group by 1, 2 order by 3 desc limit 12")).all()
     print("diagnose swipe_pairs " + "; ".join(f"{names.get(row.a, row.a)}/{names.get(row.b, row.b)}={row.n} (alone {row.alone})" for row in pairs), flush=True)
-    sizes = connection.execute(text("select dogs, count(*) from (select f.id, (select count(*) from faces o where o.upload_id = f.upload_id) as dogs from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null) x group by 1 order by 1")).all()
+    sizes = connection.execute(text("select dogs, count(*) from (select f.id, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null) x group by 1 order by 1")).all()
     print("diagnose swipe_by_dogs_in_photo " + " ".join(f"{row[0]}dogs={row[1]}" for row in sizes), flush=True)
     others = connection.execute(text("select (select count(*) from uploads where status = 'pending') as pending, (select count(*) from faces f join uploads u on u.id = f.upload_id where f.group_key = -2 and f.dog_id is null and u.archived_at is null) as pack_faces, (select count(distinct f.upload_id) from faces f join uploads u on u.id = f.upload_id where f.group_key = -2 and f.dog_id is null and u.archived_at is null) as pack_photos, (select count(*) from faces where review) as review, (select count(*) from uploads where archived_at is not null) as archived")).one()
     print(f"diagnose pending_uploads={others.pending} pack_faces={others.pack_faces} pack_photos={others.pack_photos} admin_review={others.review} archived={others.archived}", flush=True)
@@ -579,6 +636,7 @@ def run():
         more = clean_people(engine)
         more = find_people(engine) or more
         more = tidy(engine) or more
+        more = background_faces(engine) or more
         more = score_photos(engine) or more
         with engine.begin() as connection:
             calibrate(connection)
@@ -586,7 +644,7 @@ def run():
             match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
             refs = refs_from(connection)
             pack = 0
-            for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id) as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
+            for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
                 dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
                 if dog_id is not None:
                     connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}', score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
