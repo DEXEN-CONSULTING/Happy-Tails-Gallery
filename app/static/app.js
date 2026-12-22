@@ -228,6 +228,8 @@ document.querySelectorAll("select[data-dog-picker]").forEach((select) => {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   };
   const open = () => {
+    search.value = "";
+    items.forEach((item) => { item.hidden = false; });
     panel.hidden = false;
     button.setAttribute("aria-expanded", "true");
     panel.classList.remove("up");
@@ -271,7 +273,8 @@ document.querySelectorAll("select[data-dog-picker]").forEach((select) => {
     select.form.addEventListener("submit", (event) => { if (!select.value) { event.preventDefault(); open(); } });
   }
   render();
-  select.addEventListener("refresh", render);
+  select.addEventListener("refresh", () => { search.value = ""; items.forEach((item) => { item.hidden = false; }); render(); });
+  select.addEventListener("open", open);
   button.addEventListener("click", () => (panel.hidden ? open() : close(true)));
   search.addEventListener("input", () => {
     const query = search.value.trim().toLowerCase();
@@ -365,6 +368,7 @@ const askDog = (root, card) => new Promise((resolve) => {
   dialog.querySelector('[data-pick="cancel"]').onclick = () => done({ cancel: true });
   dialog.addEventListener("close", () => done({ cancel: true }), { once: true });
   dialog.showModal();
+  select.dispatchEvent(new Event("open"));
 });
 
 const swipeable = (root, send) => {
