@@ -2079,7 +2079,7 @@ def toby_cover_photo():
 
 
 def find_stevie(db: Session):
-    found = db.scalars(select(Dog).where(Dog.name.ilike("%stev%") | Dog.name.ilike("%stiv%") | Dog.name.ilike("%stef%"))).all()
+    found = db.scalars(select(Dog).where(Dog.name.ilike("%stev%") | Dog.name.ilike("%stiv%") | Dog.name.ilike("%stef%") | Dog.name.ilike("%stie%"))).all()
     print(f"stevie lookup dogs={[(dog.id, dog.name) for dog in found]} all={sorted(db.scalars(select(Dog.name)).all())}", flush=True)
     return found[0] if len(found) == 1 else None
 
@@ -2152,3 +2152,43 @@ def audit_biscuit_stevie():
         MIXED_CACHE.update(key=None)
         print(f"biscuit stevie audit biscuit_id={biscuit.id} faces={{'stevie': {int((labels == stevie.id).sum())}, 'biscuit': {int((labels == biscuit.id).sum())}}} twins_left_out={len(twin_ids)} strays_left_out={len(stray_ids)} biscuit_strays={len([i for i in stray_ids if labels[ids == i][0] == biscuit.id])}", flush=True)
     start_recognizer()
+
+
+@app.on_event("startup")
+def toby_vs_elsa():
+    with SessionLocal() as db:
+        toby, elsa, face = db.get(Dog, RUDY_TO_TOBY["toby"]), db.scalar(select(Dog).where(Dog.name == "Elsa")), db.get(Face, 805)
+        if not toby or not elsa or not face:
+            return
+        if not setting("toby_face805", db) and face.dog_id == elsa.id and face.upload_id:
+            face.dog_id, face.confirmed, face.predicted_dog_id = toby.id, True, None
+            face.not_dogs = sorted(set(face.not_dogs or []) | {elsa.id})
+            link_photo(db.get(Upload, face.upload_id), toby.id, db)
+            db.flush()
+            kept = db.scalar(select(Photo.id).where(Photo.upload_id == face.upload_id, Photo.dog_id == toby.id))
+            for photo in db.scalars(select(Photo).where(Photo.upload_id == face.upload_id, Photo.dog_id == elsa.id)).all():
+                if not db.scalar(select(Face.id).where(Face.upload_id == face.upload_id, Face.dog_id == elsa.id)):
+                    db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=kept))
+                    db.execute(update(Dog).where(Dog.cover_photo_id == photo.id).values(cover_photo_id=None))
+                    db.delete(photo)
+            db.add(AppSetting(name="toby_face805", value=datetime.now(UTC).isoformat()))
+            db.commit()
+            MIXED_CACHE.update(key=None)
+            print(f"toby face805 moved photo={kept}", flush=True)
+        anchor = np.frombuffer(face.vector, dtype=np.float32)
+        rows = db.execute(select(Face.id, Face.dog_id, Face.vector, Face.confirmed, Face.excluded, Face.upload_id, Face.photo_id).where(Face.dog_id.in_([toby.id, elsa.id]))).all()
+        vectors = {row.id: np.frombuffer(row.vector, dtype=np.float32) for row in rows}
+        def centre(chosen):
+            value = np.mean([vectors[row.id] for row in chosen], axis=0)
+            return value / np.linalg.norm(value)
+        toby_centre = centre([row for row in rows if row.dog_id == toby.id and row.id != 805]) if any(row.dog_id == toby.id and row.id != 805 for row in rows) else anchor
+        elsa_confirmed = [row for row in rows if row.dog_id == elsa.id and row.confirmed]
+        elsa_centre = centre(elsa_confirmed) if elsa_confirmed else centre([row for row in rows if row.dog_id == elsa.id])
+        print(f"toby elsa counts toby_faces={sum(row.dog_id == toby.id for row in rows)} elsa_faces={sum(row.dog_id == elsa.id for row in rows)} elsa_confirmed={len(elsa_confirmed)} toby_confirmed={sum(row.dog_id == toby.id and row.confirmed for row in rows)}", flush=True)
+        for row in rows:
+            if row.dog_id != elsa.id:
+                continue
+            upload = db.get(Upload, row.upload_id) if row.upload_id else None
+            photo = db.scalar(select(Photo.id).where(Photo.upload_id == row.upload_id, Photo.dog_id == elsa.id)) if row.upload_id else row.photo_id
+            taken = (upload.camera_taken_at or upload.taken_at) if upload else None
+            print(f"elsa face={row.id} photo={photo} confirmed={row.confirmed} excluded={row.excluded or '-'} to_p3435={vectors[row.id] @ anchor:.2f} to_toby={vectors[row.id] @ toby_centre:.2f} to_elsa_confirmed={vectors[row.id] @ elsa_centre:.2f} taken={taken}", flush=True)
