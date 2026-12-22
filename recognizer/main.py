@@ -67,6 +67,7 @@ REFERENCE_WEIGHT = float(os.getenv("REFERENCE_WEIGHT", "0.7"))
 BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
 diagnosed = False
+events_ready = False
 lookalikes_logged = False
 DOG_CLASS = 16
 PERSON_CLASS = 0
@@ -229,6 +230,12 @@ def sharpness_of(image, boxes):
     return max(scores)
 
 
+def note(connection, upload_id, event, detail):
+    if events_ready:
+        connection.execute(text("insert into upload_events (batch, upload_id, filename, event, detail, person, created_at) select coalesce((select batch from upload_events where upload_id = :id and batch <> '' order by id limit 1), ''), :id, coalesce((select filename from uploads where id = :id), ''), :event, :detail, 'recognizer', now()"), {"id": upload_id, "event": event, "detail": detail})
+    print(f"photo upload={upload_id} event={event} {detail}", flush=True)
+
+
 def tidy(engine):
     with engine.begin() as connection:
         version = connection.execute(text("select value from recognizer_settings where name = 'sharpness_version'")).scalar()
@@ -246,16 +253,23 @@ def tidy(engine):
                     look = model(**processor(images=[image], return_tensors="pt")).last_hidden_state[0, 0].numpy()
                 look = (look / np.linalg.norm(look)).astype(np.float32).tobytes()
         except Exception as error:
-            print(f"tidy failed upload={row.id} {error}", flush=True)
             sharpness = -1.0
+            with engine.begin() as connection:
+                note(connection, row.id, "error", f"could not check sharpness or look: {error}")
         with engine.begin() as connection:
             connection.execute(text("update uploads set sharpness = :sharpness, look = coalesce(:look, look) where id = :id"), {"sharpness": sharpness, "look": look, "id": row.id})
     with engine.begin() as connection:
-        kept = connection.execute(text("update uploads set status = 'kept' where status = 'no_dog' and archived_at is null and people > 0")).rowcount
+        moved = connection.execute(text("update uploads set status = 'kept' where status = 'no_dog' and archived_at is null and people > 0 returning id")).scalars().all()
+        for upload_id in moved:
+            note(connection, upload_id, "other_photos", "people but no dog, moved to Other photos")
+        kept = len(moved)
         if kept:
             print(f"moved photos with people and no dog to Other photos count={kept}", flush=True)
         if TIDY_ARCHIVE:
-            empty = connection.execute(text("update uploads set archived_at = now(), archive_reason = 'no_dog' where status = 'no_dog' and archived_at is null and archive_reason = '' and people = 0 and not liked and not public and id not in (select upload_id from album_items where upload_id is not null)")).rowcount
+            emptied = connection.execute(text("update uploads set archived_at = now(), archive_reason = 'no_dog' where status = 'no_dog' and archived_at is null and archive_reason = '' and people = 0 and not liked and not public and id not in (select upload_id from album_items where upload_id is not null) returning id")).scalars().all()
+            for upload_id in emptied:
+                note(connection, upload_id, "archived", "no dog or person found, archived")
+            empty = len(emptied)
             if empty:
                 print(f"archived photos with no dog or person count={empty}", flush=True)
         batch = connection.execute(text("select id, sharpness, look, coalesce(camera_taken_at, created_at) as moment from uploads where sharpness >= 0 and tidied_at is null and archived_at is null and archive_reason = '' order by id limit :limit"), {"limit": TIDY_BATCH}).all()
@@ -275,15 +289,18 @@ def tidy(engine):
             best = max([row, *group], key=lambda item: item.sharpness)
             for item in [row, *group]:
                 if item.id != best.id and item.id not in protected:
-                    duplicates[item.id] = best.id
+                    duplicates[item.id] = (best.id, float(np.frombuffer(item.look, dtype=np.float32) @ np.frombuffer(best.look, dtype=np.float32)), item.sharpness, best.sharpness)
         sharp = sorted(row.sharpness for row in batch)
         print(f"tidy checked={len(batch)} blurry={len(blurry)} duplicates={len(duplicates)} sharpness_p10={sharp[len(sharp) // 10]:.0f} p50={sharp[len(sharp) // 2]:.0f} p90={sharp[len(sharp) * 9 // 10]:.0f} archive={'on' if TIDY_ARCHIVE else 'off'}", flush=True)
         if not TIDY_ARCHIVE:
             return bool(rows)
+        sharpness = {row.id: row.sharpness for row in batch}
         for upload_id in blurry:
             connection.execute(text("update uploads set archived_at = now(), archive_reason = 'blurry' where id = :id"), {"id": upload_id})
-        for upload_id, keep_id in duplicates.items():
+            note(connection, upload_id, "blurry", f"sharpness {sharpness[upload_id]:.0f}, under the limit of {BLUR_MAX:.0f}; archived, can be restored")
+        for upload_id, (keep_id, similarity, mine, theirs) in duplicates.items():
             connection.execute(text("update uploads set archived_at = now(), archive_reason = 'duplicate', keep_id = :keep where id = :id"), {"id": upload_id, "keep": keep_id})
+            note(connection, upload_id, "look_alike", f"{similarity:.0%} alike to photo #{keep_id} taken within {DUPLICATE_MINUTES:.0f} min (limit {DUPLICATE_MATCH:.0%}); kept #{keep_id}, sharper ({theirs:.0f} vs {mine:.0f}); archived, can be restored")
         connection.execute(text("update dog_photos set archived_at = now() where archived_at is null and upload_id in (select id from uploads where archived_at is not null)"))
         connection.execute(text("update uploads set tidied_at = now() where id = any(:ids)"), {"ids": [row.id for row in batch]})
     return bool(rows) or len(batch) == TIDY_BATCH
@@ -838,6 +855,8 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
+            global events_ready
+            events_ready = bool(connection.execute(text("select to_regclass('upload_events')")).scalar())
             if not connection.execute(text("select 1 from information_schema.columns where table_name = 'person_photos' and column_name = 'method'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
@@ -861,7 +880,12 @@ def run():
             uploads = connection.execute(text("select id, web_key from uploads where status = 'pending' order by id")).all()
         for upload in uploads:
             started = time.perf_counter()
-            vectors, boxes, people = dogs_in(upload.web_key)
+            try:
+                vectors, boxes, people = dogs_in(upload.web_key)
+            except Exception as error:
+                with engine.begin() as connection:
+                    note(connection, upload.id, "error", f"could not look for dogs: {error}; left waiting for the next run")
+                continue
             with engine.begin() as connection:
                 refs = refs_from(connection)
                 twins = look_alikes(connection, refs)
@@ -886,6 +910,11 @@ def run():
                         link(connection, upload.id, dog_id)
                         matched.append(f"{dog_id}:{score:.2f}")
                 connection.execute(text("update uploads set status = :status, people = :people where id = :id"), {"status": "done" if vectors else "no_dog", "people": people, "id": upload.id})
+                names = dict(connection.execute(text("select id, name from dogs where id = any(:ids)"), {"ids": [int(item.split(":")[0]) for item in matched if item != "ask"]}).all())
+                found = [f"{names.get(int(item.split(':')[0]), 'dog')} ({float(item.split(':')[1]):.0%})" for item in matched if item != "ask"]
+                asking, waiting = matched.count("ask"), len(vectors) - len(matched)
+                parts = [f"{len(vectors)} dog{'' if len(vectors) == 1 else 's'} found" if vectors else "no dog found", f"{people} people" if people else "", f"named {', '.join(found)}" if found else "", f"{asking} not sure, sent to the swipe" if asking else "", f"{waiting} unknown, waiting for a name" if waiting else "", f"{len(vectors)} dogs, group photo" if len(vectors) >= MANY_DOGS else ""]
+                note(connection, upload.id, "recognized" if found else "swipe" if asking else "unnamed" if waiting else "no_dog", "; ".join(part for part in parts if part))
             print(f"sorted upload={upload.id} dogs={len(vectors)} people={people} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             mode = connection.execute(text("select value from recognizer_settings where name = 'people_mode'")).scalar()

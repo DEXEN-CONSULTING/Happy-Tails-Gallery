@@ -1130,3 +1130,13 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .task.dragging { position: fixed; z-index: 50; pointer-events: none; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25); transform: rotate(1.5deg); }
 .task-placeholder { border: 2px dashed var(--field); border-radius: 12px; background: rgba(255, 255, 255, 0.5); }
 .lane.drop-target { outline: 3px solid var(--lake); outline-offset: -3px; }
+.upload-batch { display: grid; gap: 4px; padding: 12px 0; color: inherit; text-decoration: none; }
+.upload-photos { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 14px; }
+.upload-photos > li { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: start; }
+.upload-photos img, .upload-noimage { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: var(--line); }
+.upload-photos strong { display: block; overflow-wrap: anywhere; }
+.upload-steps { list-style: none; margin: 4px 0 0; padding: 0; }
+.upload-positive { color: var(--lake-dark); font-weight: 700; }
+.upload-attention { color: #9a6a00; font-weight: 700; }
+.upload-negative { color: #b3261e; font-weight: 700; }
+.upload-neutral { font-weight: 700; }

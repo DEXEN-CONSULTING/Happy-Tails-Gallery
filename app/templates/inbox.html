@@ -12,7 +12,7 @@
     <p class="progress muted" hidden aria-live="polite"></p>
     <noscript><button type="submit">Upload</button></noscript>
   </form>
-  <p class="muted small-text">Photos already uploaded are skipped. Dogs it doesn't know yet wait in <a class="link" href="/unnamed">Unnamed dogs</a> for you to name once.</p>
+  <p class="muted small-text">Photos already uploaded are skipped, so if an upload stops, choose the same photos again. See what happened to each one in the <a class="link" href="/uploads">Upload log</a>. Dogs it doesn't know yet wait in <a class="link" href="/unnamed">Unnamed dogs</a> for you to name once.</p>
   {% if pending %}<p class="muted small-text">{{ pending }} photo{{ "" if pending == 1 else "s" }} still being sorted.</p>{% endif %}
 </section>
 {% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Upload log · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/inbox"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Upload</a>
+<h1>Upload log</h1>
+<p class="muted">Every upload, newest first, with what happened to each photo: saved, skipped as a copy, sorted onto a dog, archived, or stopped halfway.</p>
+<ol class="history upload-log">
+  {% for summary in batches %}
+  <li class="history-entry">
+    <a class="upload-batch" href="/uploads?batch={{ summary.batch|urlencode }}">
+      <strong>{{ summary.batch }}</strong>
+      <small class="muted">{{ summary.person or "Someone" }} · {{ summary.last|age }}{% if summary.chosen %} · {{ summary.photos|length }} of {{ summary.chosen }} photos{% else %} · {{ summary.photos|length }} photo{{ "" if summary.photos|length == 1 else "s" }}{% endif %}{% if summary.state in ("interrupted", "stopped") %} · <span class="upload-negative">stopped halfway</span>{% elif summary.state == "uploading" %} · uploading{% endif %}</small>
+      <small class="muted">{% for outcome, count in summary.counts.items() %}{{ outcomes.get(outcome, (outcome,))[0] }}: {{ count }}{% if not loop.last %} · {% endif %}{% endfor %}</small>
+    </a>
+  </li>
+  {% else %}
+  <li class="muted">No uploads logged yet.</li>
+  {% endfor %}
+</ol>
+{% endblock %}

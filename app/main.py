@@ -30,7 +30,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent / "mcp"))
 
 import board_core
 from app import board_seed, storage
-from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, Visit, engine
+from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, UploadEvent, Visit, engine
 
 BASE_DIR = Path(__file__).parent
 STATIC_DIR = BASE_DIR / "static"
@@ -173,7 +173,21 @@ def stay_range(arrival, departure):
 templates.env.filters["board_date"] = lambda value: (date.fromisoformat(value) if isinstance(value, str) else value).strftime("%a %b %-d")
 templates.env.globals["stay_range"] = stay_range
 templates.env.filters["board_time"] = lambda value: datetime.fromisoformat(value).astimezone(LOCAL_TZ).strftime("%-I:%M %p")
+templates.env.filters["board_time_any"] = lambda value: value.astimezone(LOCAL_TZ).strftime("%-I:%M:%S %p")
 templates.env.filters["day_label"] = lambda photo: by_day([photo])[0][0]
+
+
+@app.on_event("startup")
+def backfill_upload_log():
+    with SessionLocal() as db:
+        since = datetime.now(LOCAL_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+        rows = db.scalars(select(Upload).where(Upload.created_at >= since, ~select(UploadEvent.id).where(UploadEvent.upload_id == Upload.id).exists()).order_by(Upload.id)).all()
+        for upload in rows:
+            db.add(UploadEvent(batch=f"{since:%Y-%m-%d} before the upload log", upload_id=upload.id, filename=upload.filename, event="saved", detail=f"{upload.width}x{upload.height}, {upload.size_bytes // 1024} KB, taken {upload.camera_taken_at.astimezone(LOCAL_TZ):%b %d %H:%M}" if upload.camera_taken_at else "no camera date", created_at=upload.created_at))
+        db.commit()
+        print(f"upload log backfilled today={len(rows)}", flush=True)
+        for upload in db.scalars(select(Upload).where(Upload.created_at >= since).order_by(Upload.id)):
+            print(f"today upload={upload.id} file={upload.filename!r} at={upload.created_at.astimezone(LOCAL_TZ):%H:%M:%S} taken={upload.camera_taken_at.astimezone(LOCAL_TZ).strftime('%b %d %H:%M:%S') if upload.camera_taken_at else '-'} status={upload.status} archived={upload.archive_reason or '-'}", flush=True)
 
 
 @app.on_event("startup")
@@ -842,6 +856,7 @@ def archive_upload(upload: Upload, reason: str, db: Session):
         return
     now = datetime.now(UTC)
     upload.archived_at, upload.archive_reason = now, reason
+    db.add(UploadEvent(upload_id=upload.id, filename=upload.filename, event="archived", detail=ARCHIVE_REASONS.get(reason, reason)))
     db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=now))
 
 
@@ -855,10 +870,11 @@ def archive_page(request: Request, reason: str = "", db: Session = Depends(get_d
 
 
 @app.post("/archive/{upload_id}/restore", dependencies=[Depends(require_staff)])
-def restore_upload(upload_id: int, next: str = Form("/archive"), db: Session = Depends(get_db)):
+def restore_upload(request: Request, upload_id: int, next: str = Form("/archive"), db: Session = Depends(get_db)):
     upload = db.get(Upload, upload_id)
     if upload and upload.archived_at:
         upload.archived_at, upload.archive_reason = None, "restored"
+        db.add(UploadEvent(upload_id=upload.id, filename=upload.filename, event="restored", detail="restored from the archive", person=request.session.get("person", "")))
         db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=None))
         db.commit()
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/archive", status_code=303)
@@ -1463,18 +1479,28 @@ def inbox_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "inbox.html", {"pending": pending, "max_mb": 60})
 
 
-def store_upload(upload_file: UploadFile, status: str, db: Session):
+def note_upload(db: Session, batch: str, upload_id, filename: str, event: str, detail: str = "", person: str = ""):
+    db.add(UploadEvent(batch=batch, upload_id=upload_id, filename=filename[:255], event=event, detail=detail, person=person))
+    print(f"upload batch={batch or '-'} file={filename!r} upload={upload_id or '-'} event={event} {detail}".rstrip(), flush=True)
+
+
+def store_upload(upload_file: UploadFile, status: str, db: Session, batch: str = "", person: str = ""):
+    filename = Path(upload_file.filename or "photo.jpg").name
     data = upload_file.file.read()
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(select(Upload).where(Upload.sha256 == digest))
     if existing:
+        state = f"archived as {ARCHIVE_REASONS.get(existing.archive_reason, existing.archive_reason).lower()}" if existing.archived_at else existing.status
+        note_upload(db, batch, existing.id, filename, "duplicate", f"same file as photo #{existing.id} ({existing.filename}, uploaded {existing.created_at.astimezone(LOCAL_TZ):%b %d %H:%M}, {state}); not saved again", person)
+        db.commit()
         return existing, False
     try:
         width, height, variants, taken = render_variants(data)
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as error:
+        note_upload(db, batch, None, filename, "unreadable", f"{len(data)} bytes, {str(error).split(' <')[0]}", person)
+        db.commit()
         raise HTTPException(status_code=400, detail=f"{upload_file.filename} is not a photo we can read")
     stem = uuid4().hex
-    filename = Path(upload_file.filename or "photo.jpg").name
     upload = Upload(
         filename=filename,
         content_type=upload_file.content_type or "image/jpeg",
@@ -1489,22 +1515,131 @@ def store_upload(upload_file: UploadFile, status: str, db: Session):
         camera_taken_at=taken,
         status=status,
     )
-    storage.put(upload.original_key, data, upload.content_type)
-    storage.put(upload.web_key, variants["web"], "image/jpeg")
-    storage.put(upload.thumb_key, variants["thumb"], "image/jpeg")
+    try:
+        storage.put(upload.original_key, data, upload.content_type)
+        storage.put(upload.web_key, variants["web"], "image/jpeg")
+        storage.put(upload.thumb_key, variants["thumb"], "image/jpeg")
+    except Exception as error:
+        db.rollback()
+        note_upload(db, batch, None, filename, "failed", f"could not store the file: {error}", person)
+        db.commit()
+        raise
     db.add(upload)
+    db.flush()
+    note_upload(db, batch, upload.id, filename, "saved", f"{width}x{height}, {len(data) // 1024} KB, taken {taken.astimezone(LOCAL_TZ):%b %d %H:%M}" if taken else f"{width}x{height}, {len(data) // 1024} KB, no camera date", person)
     db.commit()
     return upload, True
 
 
+def upload_batch(request: Request, batch: str):
+    return re.sub(r"[^A-Za-z0-9 :._-]", "", batch)[:60] or f"{datetime.now(LOCAL_TZ):%Y-%m-%d %H}h {actor(request)}"
+
+
 @app.post("/inbox", dependencies=[Depends(require_staff)])
-def inbox_upload(files: list[UploadFile], db: Session = Depends(get_db)):
-    added = sum(store_upload(upload_file, "pending", db)[1] for upload_file in files)
-    return JSONResponse({"added": added, "duplicates": len(files) - added})
+def inbox_upload(request: Request, files: list[UploadFile], batch: str = Form(""), index: int = Form(0), total: int = Form(0), db: Session = Depends(get_db)):
+    batch, person = upload_batch(request, batch), actor(request)
+    if index == 1 and not db.scalar(select(UploadEvent.id).where(UploadEvent.batch == batch, UploadEvent.event == "started")):
+        note_upload(db, batch, None, "", "started", f"{total} photo{'' if total == 1 else 's'} chosen", person)
+        db.commit()
+    results = [store_upload(upload_file, "pending", db, batch, person) for upload_file in files]
+    added = sum(new for _, new in results)
+    return JSONResponse({"added": added, "duplicates": len(files) - added, "of": [upload.id for upload, new in results if not new], "batch": batch})
+
+
+@app.post("/inbox/check", dependencies=[Depends(require_staff)])
+def inbox_check(request: Request, sha256: str = Form(""), filename: str = Form(""), batch: str = Form(""), index: int = Form(0), total: int = Form(0), db: Session = Depends(get_db)):
+    batch, person = upload_batch(request, batch), actor(request)
+    if index == 1:
+        note_upload(db, batch, None, "", "started", f"{total} photo{'' if total == 1 else 's'} chosen", person)
+    existing = db.scalar(select(Upload).where(Upload.sha256 == sha256.strip().lower())) if re.fullmatch(r"[0-9a-fA-F]{64}", sha256.strip()) else None
+    if existing:
+        state = f"archived as {ARCHIVE_REASONS.get(existing.archive_reason, existing.archive_reason).lower()}" if existing.archived_at else existing.status
+        note_upload(db, batch, existing.id, Path(filename or "photo.jpg").name, "duplicate", f"same file as photo #{existing.id} ({existing.filename}, uploaded {existing.created_at.astimezone(LOCAL_TZ):%b %d %H:%M}, {state}); skipped before sending", person)
+    db.commit()
+    return {"exists": bool(existing), "of": existing.id if existing else None, "batch": batch}
+
+
+@app.post("/inbox/stopped", dependencies=[Depends(require_staff)])
+def inbox_stopped(request: Request, batch: str = Form(""), done: int = Form(0), total: int = Form(0), db: Session = Depends(get_db)):
+    note_upload(db, upload_batch(request, batch), None, "", "interrupted", f"the page was closed or left after {done} of {total} photos", actor(request))
+    db.commit()
+    return {"ok": True}
+
+
+UPLOAD_OUTCOMES = {
+    "saved": ("Waiting for the recognizer", ""),
+    "duplicate": ("Already in the gallery, skipped", "attention"),
+    "unreadable": ("Not a photo it can read", "negative"),
+    "failed": ("Upload failed", "negative"),
+    "recognized": ("Put on the dog's page", "positive"),
+    "swipe": ("Waiting in the swipe", "attention"),
+    "unnamed": ("Waiting for a name", "attention"),
+    "group": ("Group photo", ""),
+    "no_dog": ("No dog found", ""),
+    "other_photos": ("Moved to Other photos", ""),
+    "look_alike": ("Archived as a look-alike", "attention"),
+    "blurry": ("Archived as out of focus", "attention"),
+    "archived": ("Archived", "attention"),
+    "restored": ("Restored", ""),
+    "error": ("Recognizer error", "negative"),
+}
+
+
+def upload_batches(db: Session, limit: int = 40):
+    rows = db.execute(select(UploadEvent.batch, func.min(UploadEvent.created_at), func.max(UploadEvent.created_at), func.max(UploadEvent.person)).where(UploadEvent.batch != "").group_by(UploadEvent.batch).order_by(func.max(UploadEvent.created_at).desc()).limit(limit)).all()
+    return [batch_summary(db, batch, first, last, person) for batch, first, last, person in rows]
+
+
+def batch_summary(db: Session, batch: str, first=None, last=None, person: str = ""):
+    events = db.scalars(select(UploadEvent).where(UploadEvent.batch == batch).order_by(UploadEvent.id)).all()
+    ids = {event.upload_id for event in events if event.upload_id}
+    later = db.scalars(select(UploadEvent).where(UploadEvent.upload_id.in_(ids or {-1}), UploadEvent.batch != batch, UploadEvent.event != "duplicate").order_by(UploadEvent.id)).all()
+    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_(ids or {-1})))}
+    photos, order = {}, []
+    for event in events:
+        if event.event in ("started", "finished", "interrupted"):
+            continue
+        key = (event.upload_id, event.filename) if event.event == "duplicate" or not event.upload_id else event.upload_id
+        if key not in photos:
+            photos[key] = {"upload": uploads.get(event.upload_id), "filename": event.filename, "events": [], "duplicate": event.event == "duplicate"}
+            order.append(key)
+        photos[key]["events"].append(event)
+    for event in later:
+        if event.upload_id in photos and event.created_at >= photos[event.upload_id]["events"][0].created_at:
+            photos[event.upload_id]["events"].append(event)
+    items = []
+    for key in order:
+        photo = photos[key]
+        photo["events"].sort(key=lambda event: event.created_at)
+        outcome = "duplicate" if photo["duplicate"] else photo["events"][-1].event
+        if outcome == "saved" and photo["upload"] and photo["upload"].status != "pending":
+            outcome = {"done": "recognized", "no_dog": "no_dog", "kept": "other_photos"}.get(photo["upload"].status, outcome)
+        photo["outcome"] = outcome
+        items.append(photo)
+    started = [event for event in events if event.event == "started"]
+    chosen = sum(int(event.detail.split()[0]) for event in started if event.detail.split()[0].isdigit())
+    counts = {}
+    for item in items:
+        counts[item["outcome"]] = counts.get(item["outcome"], 0) + 1
+    stopped = [event for event in events if event.event == "interrupted"]
+    finished = [event for event in events if event.event == "finished"]
+    last = last or (events[-1].created_at if events else None)
+    state = "interrupted" if stopped and not finished else "finished" if finished else "uploading" if last and datetime.now(UTC) - last < timedelta(minutes=5) else "stopped" if chosen and len(items) < chosen else "done"
+    return {"batch": batch, "first": first or (events[0].created_at if events else None), "last": last, "person": person or next((event.person for event in events if event.person), ""), "chosen": chosen, "photos": items, "counts": counts, "state": state, "stopped": stopped, "finished": finished}
+
+
+@app.get("/uploads", dependencies=[Depends(require_staff)])
+def upload_log(request: Request, batch: str = "", db: Session = Depends(get_db)):
+    if batch:
+        return templates.TemplateResponse(request, "upload_batch.html", {"summary": batch_summary(db, batch), "outcomes": UPLOAD_OUTCOMES})
+    return templates.TemplateResponse(request, "upload_log.html", {"batches": upload_batches(db), "outcomes": UPLOAD_OUTCOMES})
 
 
 @app.post("/inbox/process", dependencies=[Depends(require_staff)])
-def inbox_process(next: str = Form("/unnamed")):
+def inbox_process(request: Request, next: str = Form("/unnamed"), batch: str = Form(""), sent: int = Form(0), failed: int = Form(0), db: Session = Depends(get_db)):
+    if batch:
+        note_upload(db, upload_batch(request, batch), None, "", "finished", f"browser sent {sent}, {failed} could not be sent", actor(request))
+        db.commit()
     start_recognizer()
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/unnamed", status_code=303)
 
@@ -1868,8 +2003,8 @@ def sync_device_mode(request: Request, mode: str = Form(...), db: Session = Depe
 
 @app.post("/sync/upload")
 def sync_upload(request: Request, file: UploadFile, db: Session = Depends(get_db)):
-    sync_device(request, db)
-    upload, added = store_upload(file, "pending", db)
+    device = sync_device(request, db)
+    upload, added = store_upload(file, "pending", db, f"{datetime.now(LOCAL_TZ):%Y-%m-%d} Mac sync {device.name}", device.name)
     return {"sha256": upload.sha256, "added": added}
 
 
@@ -1995,7 +2130,7 @@ def album_add(request: Request, album_id: int, photos: list[int] = Form([]), upl
 def album_upload(request: Request, album_id: int, files: list[UploadFile], db: Session = Depends(get_db)):
     album = get_album(request, album_id, db, manage=True)
     for upload_file in files:
-        upload, _ = store_upload(upload_file, "kept", db)
+        upload, _ = store_upload(upload_file, "kept", db, f"{datetime.now(LOCAL_TZ):%Y-%m-%d} album {album.name}"[:60], request.session.get("person", ""))
         add_to_album(album, upload.id, None, request.session.get("person", ""))
         db.commit()
     if request.headers.get("accept") == "application/json":

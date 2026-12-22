@@ -26,19 +26,56 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
   if ("open" in form.dataset) form.scrollIntoView({ block: "center" });
   input.addEventListener("change", async () => {
     const files = [...input.files];
+    const batch = `${new Date().toLocaleString("sv").slice(0, 16)} ${Math.random().toString(36).slice(2, 6)}`;
+    const inbox = form.action.endsWith("/inbox");
     progress.hidden = false;
-    let failed = 0;
+    let failed = 0, skipped = 0, done = 0;
+    const warn = (event) => { event.preventDefault(); event.returnValue = ""; };
+    const stopped = () => {
+      if (!inbox || done >= files.length) return;
+      const body = new FormData();
+      body.append("batch", batch);
+      body.append("done", done);
+      body.append("total", files.length);
+      navigator.sendBeacon("/inbox/stopped", body);
+    };
+    window.addEventListener("beforeunload", warn);
+    window.addEventListener("pagehide", stopped);
+    const lock = await navigator.wakeLock?.request("screen").catch(() => null);
     for (const [index, file] of files.entries()) {
-      progress.textContent = `Uploading ${index + 1} of ${files.length}…`;
+      progress.textContent = `Uploading ${index + 1} of ${files.length}…${skipped ? ` ${skipped} already in the gallery.` : ""} Keep this page open.`;
+      if (inbox && crypto.subtle) {
+        const check = new FormData();
+        check.append("sha256", [...new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()))].map((byte) => byte.toString(16).padStart(2, "0")).join(""));
+        check.append("filename", file.name);
+        check.append("batch", batch);
+        check.append("index", index + 1);
+        check.append("total", files.length);
+        const found = await fetch("/inbox/check", { method: "POST", body: check }).then((response) => response.ok ? response.json() : null).catch(() => null);
+        if (found?.exists) { skipped += 1; done += 1; continue; }
+      }
       const body = new FormData();
       body.append("files", file);
+      body.append("batch", batch);
+      body.append("index", index + 1);
+      body.append("total", files.length);
       const response = await fetch(form.action, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
       if (!response || !response.ok) failed += 1;
+      else if (inbox) skipped += (await response.json().catch(() => ({}))).duplicates || 0;
+      done += 1;
     }
-    progress.textContent = failed ? `${files.length - failed} uploaded, ${failed} could not be uploaded` : "All photos uploaded";
+    window.removeEventListener("beforeunload", warn);
+    window.removeEventListener("pagehide", stopped);
+    lock?.release();
+    const added = files.length - failed - skipped;
+    progress.textContent = `${added} uploaded${skipped ? `, ${skipped} already in the gallery and skipped` : ""}${failed ? `, ${failed} could not be uploaded` : ""}.`;
     if (form.dataset.after) {
-      await fetch(form.dataset.after, { method: "POST" }).catch(() => null);
-      setTimeout(() => location.assign("/unnamed"), failed ? 2500 : 600);
+      const finish = new FormData();
+      finish.append("batch", batch);
+      finish.append("sent", files.length - failed);
+      finish.append("failed", failed);
+      await fetch(form.dataset.after, { method: "POST", body: finish }).catch(() => null);
+      setTimeout(() => location.assign("/unnamed"), failed || skipped ? 4000 : 600);
       return;
     }
     setTimeout(() => location.replace(location.pathname), failed ? 2500 : 600);

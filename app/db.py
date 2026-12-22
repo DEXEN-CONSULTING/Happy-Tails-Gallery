@@ -158,6 +158,19 @@ class Upload(Base):
         return self.taken_at or self.created_at
 
 
+class UploadEvent(Base):
+    __tablename__ = "upload_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch: Mapped[str] = mapped_column(String(80), default="", server_default="", index=True)
+    upload_id: Mapped[int | None] = mapped_column(index=True)
+    filename: Mapped[str] = mapped_column(String(255), default="", server_default="")
+    event: Mapped[str] = mapped_column(String(30))
+    detail: Mapped[str] = mapped_column(Text, default="", server_default="")
+    person: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Face(Base):
     __tablename__ = "faces"
 

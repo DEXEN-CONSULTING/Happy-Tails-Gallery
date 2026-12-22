@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ summary.batch }} · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/uploads"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Upload log</a>
+<h1>{{ summary.batch }}</h1>
+<p class="muted">{{ summary.person or "Someone" }}{% if summary.first %} · started {{ summary.first|age }}{% endif %}{% if summary.chosen %} · {{ summary.photos|length }} of {{ summary.chosen }} chosen photos reached the app{% endif %}</p>
+{% for event in summary.stopped %}<p class="upload-negative">Stopped: {{ event.detail }}. Choose the same photos again and the ones already in are skipped.</p>{% endfor %}
+{% if summary.state == "stopped" %}<p class="upload-negative">No more photos arrived after {{ summary.last|age }}. The page was probably closed. Choose the same photos again and the ones already in are skipped.</p>{% endif %}
+{% for event in summary.finished %}<p class="muted">Finished: {{ event.detail }}.</p>{% endfor %}
+<p class="muted">{% for outcome, count in summary.counts.items() %}{{ outcomes.get(outcome, (outcome,))[0] }}: {{ count }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<ol class="upload-photos">
+  {% for item in summary.photos %}{% set label = outcomes.get(item.outcome, (item.outcome, "")) %}
+  <li>
+    {% if item.upload %}<a href="{{ photo_url(item.upload.web_key) }}" target="_blank" rel="noopener"><img src="{{ small_url(item.upload.thumb_key) }}" alt="" loading="lazy"></a>{% else %}<span class="upload-noimage" aria-hidden="true"></span>{% endif %}
+    <div>
+      <strong>{{ loop.index }}. {{ item.filename or "photo" }}</strong>
+      <span class="upload-{{ label[1] or 'neutral' }}">{{ label[0] }}</span>
+      <ul class="upload-steps">
+        {% for event in item.events %}<li><small class="muted">{{ event.created_at|board_time_any }} · {{ outcomes.get(event.event, (event.event,))[0] if event.event != "saved" else "Saved" }}{% if event.detail %} · {{ event.detail }}{% endif %}</small></li>{% endfor %}
+      </ul>
+    </div>
+  </li>
+  {% endfor %}
+</ol>
+{% endblock %}
