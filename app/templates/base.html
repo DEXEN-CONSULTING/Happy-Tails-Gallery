@@ -43,6 +43,13 @@
   <header class="topbar">
     <a class="brand" href="{% if request.session.admin or request.session.staff or request.session.guest %}/{% else %}#{% endif %}"><svg class="brand-mark" aria-hidden="true"><use href="#i-mark"/></svg><span>Happy Tails</span></a>
     {% if request.session.admin or request.session.staff or request.session.guest %}
+    <span class="topbar-actions">
+    {% if request.session.admin or request.session.staff %}
+    <details class="menu notices" data-notices>
+      <summary aria-label="Things to do" title="Things to do"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg><span class="notice-count" data-notice-count hidden></span></summary>
+      <nav class="menu-panel notice-panel" aria-label="Things to do" data-notice-list><p class="muted notice-empty">Nothing needs you right now.</p></nav>
+    </details>
+    {% endif %}
     <details class="menu" data-menu>
       <summary aria-label="Menu" title="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
       <nav class="menu-panel" aria-label="Menu">
@@ -71,6 +78,7 @@
         {% endif %}
       </nav>
     </details>
+    </span>
     {% endif %}
   </header>
   {% if request.session.guest %}<p class="guest-banner" role="note"><strong>Guest pass.</strong> You can look around but not change anything. If you are part of the crew, ask {{ request.session.contact or "Arturo" }} for an invitation link.</p>{% endif %}

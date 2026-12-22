@@ -855,3 +855,11 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .photo-flags svg { width: 22px; height: 22px; padding: 3px; border-radius: 50%; background: rgba(18, 26, 22, 0.7); fill: none; stroke: #fff; stroke-width: 2; }
 .photo-flags svg[hidden] { display: none; }
 .photo-flags .flag-liked { fill: var(--sun); stroke: var(--sun); }
+
+.topbar-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.notices summary { position: relative; }
+.notice-count { position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #d93025; color: #fff; font-size: 0.72rem; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--lake); }
+.notice-count[hidden] { display: none; }
+.notice-panel a { display: grid; gap: 2px; align-items: start; padding: 10px 12px; min-height: 56px; }
+.notice-panel small { font-weight: 400; color: var(--muted); }
+.notice-empty { margin: 8px 12px; }

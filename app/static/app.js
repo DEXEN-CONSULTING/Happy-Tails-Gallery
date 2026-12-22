@@ -707,3 +707,26 @@ document.querySelectorAll("[data-share-photos]").forEach((box) => {
     batches.hidden = false;
   });
 });
+
+document.querySelectorAll("[data-notices]").forEach(async (box) => {
+  const count = box.querySelector("[data-notice-count]");
+  const list = box.querySelector("[data-notice-list]");
+  const response = await fetch("/notices").catch(() => null);
+  if (!response || !response.ok) return;
+  const { items } = await response.json();
+  if (!items.length) return;
+  count.textContent = items.length;
+  count.hidden = false;
+  box.classList.add("has-notices");
+  list.replaceChildren(...items.map((item) => {
+    const link = document.createElement("a");
+    link.href = item.href;
+    const title = document.createElement("strong");
+    title.textContent = item.title;
+    const text = document.createElement("small");
+    text.textContent = item.text;
+    link.append(title, text);
+    return link;
+  }));
+  document.addEventListener("click", (event) => { if (box.open && !box.contains(event.target)) box.open = false; });
+});

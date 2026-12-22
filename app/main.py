@@ -686,16 +686,10 @@ def index(request: Request, group: str = "", show: str = "", error: str = "", db
         sections = [(letter, [dog for dog in dogs if (dog.name[:1].upper() or "#") == letter]) for letter in dict.fromkeys(dog.name[:1].upper() or "#" for dog in dogs)]
     else:
         sections = [("", dogs)] if dogs else []
-    pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
-    unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog", Upload.archived_at.is_(None)))
-    asking = db.scalar(select(func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2))
-    first, second = func.least(Face.candidates[1], Face.candidates[2]), func.greatest(Face.candidates[1], Face.candidates[2])
-    top = db.execute(select(first, second, func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2).group_by(first, second).order_by(func.count(Face.id).desc()).limit(1)).first()
-    swipe_pair = {"dogs": [db.get(Dog, top[0]), db.get(Dog, top[1])], "count": top[2]} if top and top[2] >= SWIPE_PAIR_MIN and db.get(Dog, top[0]) and db.get(Dog, top[1]) else None
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
     others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept", Upload.archived_at.is_(None)))
     here = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(True)))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "pending": pending, "unnamed": unnamed, "away": away, "others": others, "asking": asking, "swipe_pair": swipe_pair if request.session.get("admin") or request.session.get("staff") else None, "mixed": mixed_pairs(db)[:1] if request.session.get("admin") or request.session.get("staff") else [], "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "away": away, "others": others, "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
 
 
 def archive_upload(upload: Upload, reason: str, db: Session):
@@ -1474,6 +1468,28 @@ def all_photos(request: Request, page: int = 1, db: Session = Depends(get_db)):
     loose = db.scalars(select(Photo).where(Photo.upload_id.is_(None), Photo.archived_at.is_(None)).order_by(func.coalesce(Photo.taken_at, Photo.created_at).desc())).all() if page == 1 else []
     photos = sorted([*uploads, *loose], key=lambda photo: photo.when, reverse=True)
     return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "total": total + (len(loose) if page == 1 else 0), "page": page, "more": page * PHOTOS_PER_PAGE < total})
+
+
+@app.get("/notices", dependencies=[Depends(require_staff)])
+def notices(db: Session = Depends(get_db)):
+    pending = db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))
+    unnamed = len(unnamed_groups(db)) + db.scalar(select(func.count(Upload.id)).where(Upload.status == "no_dog", Upload.archived_at.is_(None)))
+    asking = db.scalar(select(func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2))
+    first, second = func.least(Face.candidates[1], Face.candidates[2]), func.greatest(Face.candidates[1], Face.candidates[2])
+    top = db.execute(select(first, second, func.count(Face.id)).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.group_key.is_(None), Upload.archived_at.is_(None), func.cardinality(Face.candidates) == 2).group_by(first, second).order_by(func.count(Face.id).desc()).limit(1)).first()
+    swipe_pair = {"dogs": [db.get(Dog, top[0]), db.get(Dog, top[1])], "count": top[2]} if top and top[2] >= SWIPE_PAIR_MIN and db.get(Dog, top[0]) and db.get(Dog, top[1]) else None
+    items = []
+    if asking:
+        items.append({"title": f"{asking} photo{'' if asking == 1 else 's'} need a quick swipe", "text": "The app has it down to two dogs.", "href": "/sort"})
+    if swipe_pair:
+        items.append({"title": f"{swipe_pair['dogs'][0].name} and {swipe_pair['dogs'][1].name}: {swipe_pair['count']} photos to tell apart", "text": "About 20 answers teach the app the difference.", "href": f"/sort?pair={swipe_pair['dogs'][0].id}-{swipe_pair['dogs'][1].id}"})
+    for entry in mixed_pairs(db)[:1]:
+        items.append({"title": f"{entry['dogs'][0].name} and {entry['dogs'][1].name} get mixed up", "text": "Help the app tell them apart with a quick swipe.", "href": f"/cleanup/swipe?dogs={entry['dogs'][0].id}&dogs={entry['dogs'][1].id}"})
+    if unnamed:
+        items.append({"title": f"{unnamed} waiting for a name", "text": "Go through them one by one.", "href": "/unnamed" if pending else "/unnamed/review"})
+    if pending:
+        items.append({"title": f"{pending} photo{'' if pending == 1 else 's'} being sorted", "text": "The app is still working on these.", "href": "/unnamed"})
+    return JSONResponse({"items": items})
 
 
 @app.post("/flags", dependencies=[Depends(require_staff)])
