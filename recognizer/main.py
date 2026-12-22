@@ -22,6 +22,7 @@ GROUP = float(os.getenv("GROUP_THRESHOLD", "0.75"))
 CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
 SECOND_CONFIDENCE = float(os.getenv("SECOND_LOOK_CONFIDENCE", "0.2"))
 GROUP_MAX = float(os.getenv("GROUP_MAX", "0.8"))
+MANY_DOGS = int(os.getenv("MANY_DOGS", "3"))
 CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
@@ -338,8 +339,8 @@ def calibrate(connection):
     best = (-1, MATCH, MARGIN)
     fewest = (len(rows) * 3, 0, 0.95, 0.1)
     curve = {rate: (-1, 0.0, 0.0, 0) for rate in (0.01, 0.03, 0.05, 0.1)}
-    for match in np.arange(0.60, 0.955, 0.01):
-        for margin in (0.0, 0.02, 0.04, 0.06, 0.08, 0.1):
+    for match in np.arange(0.40, 0.955, 0.01):
+        for margin in (0.0, 0.02, 0.04, 0.06, 0.08, 0.1, 0.12, 0.15, 0.2):
             accepted = (top >= match) & (top - second >= margin)
             stranger = (impostor >= match) & (impostor - impostor_second >= margin)
             good = int((accepted & right).sum())
@@ -485,14 +486,20 @@ def run():
             settings = dict(connection.execute(text("select name, value from recognizer_settings")).all())
             match, margin = settings.get("match", MATCH), settings.get("margin", MARGIN)
             refs = refs_from(connection)
-            for face in connection.execute(text("select id, upload_id, vector, not_dogs, group_key from faces where dog_id is null and predicted_dog_id is null and upload_id is not null and (group_key > 0 or (group_key is null and cardinality(candidates) > 0))")).all():
+            pack = 0
+            for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id) as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
                 dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin)
                 if dog_id is not None:
                     connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}', score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
                     link(connection, face.upload_id, dog_id)
                     print(f"rematched face={face.id} dog={dog_id} score={score:.2f}", flush=True)
+                elif face.dogs >= MANY_DOGS:
+                    connection.execute(text("update faces set candidates = '{}', group_key = -2, score = :score where id = :id"), {"score": score, "id": face.id})
+                    pack += face.group_key != -2
                 else:
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
+            if pack:
+                print(f"set aside faces in photos with {MANY_DOGS} or more dogs count={pack}", flush=True)
             regroup(connection)
             global diagnosed
             if not diagnosed:

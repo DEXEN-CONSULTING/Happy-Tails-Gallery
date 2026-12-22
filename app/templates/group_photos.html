@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Group photos · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Group photos</h1>
+<p class="muted">Photos with {{ many }} or more dogs. The app doesn't ask about the dogs here that it can't tell apart. The ones it recognizes still go to their own pages.</p>
+<section class="card">
+  {% if dog.photos %}{% include "_gallery.html" %}{% else %}<p class="muted">No group photos yet.</p>{% endif %}
+</section>
+{% endblock %}
