@@ -653,6 +653,7 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .swipe-card[data-lean="left"] .swipe-tag-left, .swipe-card[data-lean="right"] .swipe-tag-right, .swipe-card[data-lean="up"] .swipe-tag-up { opacity: 1; }
 .swipe-empty { position: absolute; inset: 0; align-content: center; }
 .swipe-progress { text-align: center; margin: 0; }
+.swipe-undo { display: flex; justify-content: center; margin: 0; min-height: 44px; }
 .swipe-buttons { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 10px; align-items: center; }
 .swipe-buttons .button { min-height: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon.flip { transform: scaleX(-1); }

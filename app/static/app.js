@@ -371,24 +371,49 @@ const askDog = (root, card) => new Promise((resolve) => {
   select.dispatchEvent(new Event("open"));
 });
 
-const swipeable = (root, send) => {
+const swipeable = (root, send, undone) => {
   const deck = root.querySelector("[data-deck]");
   const top = () => deck.querySelector(".swipe-card:not(.is-gone)");
   const down = Boolean(root.querySelector('[data-choice="down"]'));
+  const undo = root.querySelector("[data-undo]");
+  const history = [];
   let busy = false;
+  const showUndo = () => { if (undo) undo.hidden = !history.length; };
   const go = async (card, direction) => {
     if (busy || !card) return;
     busy = true;
     card.classList.add("is-gone", `to-${direction}`);
     const keep = await send(card, direction).catch(() => "failed");
     busy = false;
-    if (keep) {
+    if (keep === true || keep === "failed") {
       card.classList.remove("is-gone", `to-${direction}`);
       card.style.transform = "";
       return;
     }
+    if (keep?.undo) {
+      history.push({ card, direction, ...keep });
+      history.splice(0, history.length - 3);
+    }
+    showUndo();
     setTimeout(() => card.remove(), 400);
   };
+  const back = async () => {
+    if (busy || !history.length) return;
+    busy = true;
+    const step = history.pop();
+    const body = new FormData();
+    body.append("token", step.undo);
+    const response = await fetch("/undo", { method: "POST", body }).catch(() => null);
+    busy = false;
+    showUndo();
+    if (!response || !response.ok) return;
+    step.card.classList.remove("is-gone", `to-${step.direction}`);
+    step.card.style.transform = "";
+    deck.prepend(step.card);
+    undone?.(step);
+  };
+  undo?.addEventListener("click", back);
+  showUndo();
   let start = null;
   deck.addEventListener("pointerdown", (event) => {
     const card = top();
@@ -421,8 +446,14 @@ const swipeable = (root, send) => {
   deck.addEventListener("pointercancel", release);
   root.querySelectorAll("[data-choice]").forEach((button) => button.addEventListener("click", () => go(top(), button.dataset.choice)));
   document.addEventListener("keydown", (event) => {
+    if (event.target.closest?.("input, textarea, select, dialog[open]")) return;
+    if (event.key === "Backspace" || (event.key === "z" && (event.ctrlKey || event.metaKey))) {
+      event.preventDefault();
+      back();
+      return;
+    }
     const direction = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ...(down ? { ArrowDown: "down" } : {}) }[event.key];
-    if (!direction || event.target.closest?.("input, textarea, select, dialog[open]")) return;
+    if (!direction) return;
     event.preventDefault();
     go(top(), direction);
   });
@@ -459,11 +490,17 @@ document.querySelectorAll("[data-swipe]").forEach((swipe) => {
       progress.textContent = "That one didn't save. Please try again.";
       return true;
     }
+    const result = await response.json().catch(() => ({}));
     if (choice in counts) counts[choice] += 1;
     if (direction === "down") { counts[ids.left] += 1; counts[ids.right] += 1; }
     left -= 1;
     setTimeout(refresh, 0);
-    return false;
+    return { undo: result.undo, choice };
+  }, (step) => {
+    if (step.choice in counts) counts[step.choice] -= 1;
+    if (step.direction === "down") { counts[ids.left] -= 1; counts[ids.right] -= 1; }
+    left += 1;
+    refresh();
   });
   refresh();
 });
@@ -510,7 +547,10 @@ document.querySelectorAll("[data-sort]").forEach((sort) => {
     }
     done += 1;
     setTimeout(show, 0);
-    return false;
+    return { undo: result.undo };
+  }, () => {
+    done -= 1;
+    show();
   });
   show();
 });

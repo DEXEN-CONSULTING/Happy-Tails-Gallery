@@ -35,12 +35,13 @@
   </div>
   <p class="muted small-text swipe-hint">When a photo has more than one dog, the outline shows which one this card is about. Swipe down if both dogs are in it.</p>
   <p class="swipe-progress muted small-text" aria-live="polite" data-progress>{{ cards|length }} photos to go</p>
+  <p class="swipe-undo"><button class="quiet" type="button" data-undo hidden aria-label="Undo the last answer"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Undo</button></p>
   <div class="swipe-buttons">
     <button class="button" type="button" data-choice="left" aria-label="It's {{ pair[0].name }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ pair[0].name }}</button>
     <span class="swipe-middle"><button class="quiet" type="button" data-choice="up">Another dog</button><button class="quiet" type="button" data-choice="down">Both</button></span>
     <button class="button" type="button" data-choice="right" aria-label="It's {{ pair[1].name }}">{{ pair[1].name }}<svg class="icon flip" aria-hidden="true"><use href="#i-back"/></svg></button>
   </div>
-  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for another dog, ↓ if both dogs are in it.</p>
+  <p class="muted small-text swipe-keys">On a computer: ← and → for each dog, ↑ for another dog, ↓ if both dogs are in it, Backspace to undo.</p>
   <form method="post" action="/cleanup/finish" class="swipe-finish">
     <input type="hidden" name="dogs" value="{{ pair[0].id }}">
     <input type="hidden" name="dogs" value="{{ pair[1].id }}">

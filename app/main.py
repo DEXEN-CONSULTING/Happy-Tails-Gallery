@@ -1141,6 +1141,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
     photo = get_photo(photo_id, db)
     face = card_face(photo, db)
     now = datetime.now(UTC)
+    token = remember_step(photo.upload_id, db)
     if choice.isdigit() and db.get(Dog, int(choice)):
         if face:
             move_face(face, int(choice), db)
@@ -1148,7 +1149,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
         elif int(choice) != photo.dog_id:
             reassign_photo(photo_id, choice, "", db)
         db.commit()
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "undo": token})
     if choice == "both":
         other = next(dog_id for dog_id in ids if dog_id != photo.dog_id)
         if face:
@@ -1164,7 +1165,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
         elif not db.scalar(select(Photo.id).where(Photo.original_key == photo.original_key, Photo.dog_id == other)):
             db.add(Photo(dog_id=other, filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, indexed=True))
         db.commit()
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "undo": token})
     upload_id = photo.upload_id
     if not upload_id:
         upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
@@ -1180,7 +1181,7 @@ def swipe(photo_id: int = Form(...), choice: str = Form(...), dogs: list[int] = 
     if not db.scalar(select(Face.id).where(Face.upload_id == upload_id)) and not db.scalar(select(Photo.id).where(Photo.upload_id == upload_id)):
         upload.status = "no_dog"
     db.commit()
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "undo": token})
 
 
 @app.post("/cleanup/finish", dependencies=[Depends(require_staff)])
@@ -1839,16 +1840,62 @@ def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
 
 
+UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review", "checked_at", "candidates", "not_dogs")
+UNDO_STEPS: dict[str, dict] = {}
+
+
+def remember_step(upload_id: int | None, db: Session):
+    if not upload_id:
+        return None
+    token = secrets.token_urlsafe(9)
+    UNDO_STEPS[token] = {
+        "upload": upload_id,
+        "status": db.get(Upload, upload_id).status,
+        "faces": {face.id: {name: (list(value) if isinstance(value, list) else value) for name in UNDO_FIELDS for value in [getattr(face, name)]} for face in db.scalars(select(Face).where(Face.upload_id == upload_id))},
+        "dogs": set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == upload_id))),
+    }
+    for old in list(UNDO_STEPS)[:-200]:
+        UNDO_STEPS.pop(old)
+    return token
+
+
+@app.post("/undo", dependencies=[Depends(require_staff)])
+def undo_step(token: str = Form(...), db: Session = Depends(get_db)):
+    step = UNDO_STEPS.pop(token, None)
+    if not step:
+        return JSONResponse({"ok": False}, status_code=404)
+    upload = db.get(Upload, step["upload"])
+    if not upload:
+        return JSONResponse({"ok": False}, status_code=404)
+    for face in db.scalars(select(Face).where(Face.id.in_(list(step["faces"]) or [-1]))):
+        for name, value in step["faces"][face.id].items():
+            setattr(face, name, value)
+    for photo in db.scalars(select(Photo).where(Photo.upload_id == upload.id)).all():
+        if photo.dog_id not in step["dogs"]:
+            db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
+            db.execute(update(Dog).where(Dog.cover_photo_id == photo.id).values(cover_photo_id=None))
+            db.delete(photo)
+    db.flush()
+    for dog_id in step["dogs"]:
+        if db.get(Dog, dog_id):
+            link_photo(upload, dog_id, db)
+    upload.status = step["status"]
+    db.commit()
+    MIXED_CACHE.update(key=None)
+    return JSONResponse({"ok": True})
+
+
 @app.post("/sort/{face_id}", dependencies=[Depends(require_staff)])
 def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get_db)):
     face = db.get(Face, face_id)
     if not face or face.dog_id is not None or len(face.candidates) != 2:
         return JSONResponse({"done": True})
+    token = remember_step(face.upload_id, db)
     if choice.isdigit() and int(choice) not in face.candidates and db.get(Dog, int(choice)):
         face.dog_id, face.candidates, face.group_key, face.checked_at, face.confirmed, face.review = int(choice), [], None, datetime.now(UTC), True, False
         link_photo(face.upload, face.dog_id, db)
         db.commit()
-        return JSONResponse({"done": True})
+        return JSONResponse({"done": True, "undo": token})
     if choice.isdigit() and int(choice) in face.candidates:
         chosen = int(choice)
         scores = dog_scores(face, db, face.candidates)
@@ -1862,7 +1909,7 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
         link_photo(face.upload, chosen, db)
         db.commit()
         start_recognizer()
-        return JSONResponse({"done": True, "conflict": conflict})
+        return JSONResponse({"done": True, "conflict": conflict, "undo": token})
     face.not_dogs = sorted(set(face.not_dogs) | set(face.candidates))
     ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
     match = db.scalar(select(RecognizerSetting.value).where(RecognizerSetting.name == "match")) or 0.72
@@ -1875,7 +1922,7 @@ def sort_answer(face_id: int, choice: str = Form(...), db: Session = Depends(get
     face.group_key = face.id
     face.checked_at = datetime.now(UTC)
     db.commit()
-    return JSONResponse({"done": True, "unnamed": True})
+    return JSONResponse({"done": True, "unnamed": True, "undo": token})
 
 
 @app.post("/sort/{face_id}/review", dependencies=[Depends(require_admin)])
