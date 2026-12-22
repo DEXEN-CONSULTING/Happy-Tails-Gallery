@@ -133,19 +133,14 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   toggle?.addEventListener("click", () => setMenu(panel.hidden));
   referenceToggle?.addEventListener("click", async () => {
     const source = photos[current];
-    const value = source.dataset.reference ? "" : "1";
-    const body = new FormData();
-    body.append("value", value);
-    const response = await fetch(`/photos/${source.dataset.id}/reference`, { method: "POST", body }).catch(() => null);
-    if (note) note.hidden = false;
-    if (!response || !response.ok) {
-      const result = response ? await response.json().catch(() => ({})) : {};
-      if (note) note.textContent = result.error === "full" ? "This dog already has 10 reference photos. Take one off first." : result.error === "no_face" ? "The app hasn't found this dog's face in the photo yet." : "That didn't save. Please try again.";
-      return;
+    const on = !source.dataset.reference;
+    referenceToggle.textContent = on ? referenceToggle.dataset.on : referenceToggle.dataset.off;
+    if (note) { note.hidden = false; note.textContent = on ? "This is now a reference photo." : "This is no longer a reference photo."; }
+    const saved = await setReference(source, on);
+    if (!saved) {
+      referenceToggle.textContent = on ? referenceToggle.dataset.off : referenceToggle.dataset.on;
+      if (note) note.textContent = "That didn't save. Please try again.";
     }
-    source.dataset.reference = value;
-    referenceToggle.textContent = value ? referenceToggle.dataset.on : referenceToggle.dataset.off;
-    if (note) note.textContent = value ? "This is now a reference photo." : "This is no longer a reference photo.";
   });
   flags.forEach((button) => button.addEventListener("click", async () => {
     const source = photos[current];
@@ -952,11 +947,63 @@ document.querySelectorAll("[data-cover-editor]").forEach((editor) => {
   draw();
 });
 
-document.querySelectorAll("[data-reference-remove]").forEach((button) => button.addEventListener("click", async () => {
+function referenceGroup(day) {
+  const header = [...document.querySelectorAll(".photo-day[data-day]")].find((item) => item.dataset.day === day);
+  return header?.nextElementSibling?.matches("ul.photo-grid") ? header.nextElementSibling : null;
+}
+
+function placeReference(item, on) {
+  const target = on ? referenceGroup("Reference photos") : referenceGroup(item.dataset.homeDay);
+  item.classList.add("is-moving");
+  setTimeout(() => {
+    if (target) target.prepend(item);
+    item.classList.remove("is-moving");
+  }, 220);
+}
+
+function starFor(item, photoId) {
+  let star = item.querySelector("[data-reference-remove]");
+  if (!star) {
+    star = document.createElement("button");
+    star.type = "button";
+    star.className = "reference-star";
+    star.dataset.referenceRemove = photoId;
+    star.setAttribute("aria-label", "Stop using as reference");
+    star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>';
+    item.append(star);
+  }
+  return star;
+}
+
+async function setReference(photo, on) {
+  const item = photo.closest("li");
+  const before = photo.dataset.reference || "";
+  photo.dataset.reference = on ? "1" : "";
+  if (on) starFor(item, photo.dataset.id).hidden = false;
+  else item.querySelector("[data-reference-remove]")?.setAttribute("hidden", "");
+  placeReference(item, on);
   const body = new FormData();
-  body.append("value", "");
-  button.disabled = true;
-  const response = await fetch(`/photos/${button.dataset.referenceRemove}/reference`, { method: "POST", body }).catch(() => null);
-  if (response && response.ok) location.reload();
-  else button.disabled = false;
-}));
+  body.append("value", on ? "1" : "");
+  const response = await fetch(`/photos/${photo.dataset.id}/reference`, { method: "POST", body }).catch(() => null);
+  if (response && response.ok) return true;
+  photo.dataset.reference = before;
+  const star = item.querySelector("[data-reference-remove]");
+  if (star) star.hidden = !before;
+  placeReference(item, Boolean(before));
+  const result = response ? await response.json().catch(() => ({})) : {};
+  const notice = document.createElement("p");
+  notice.className = "reference-error";
+  notice.textContent = result.error === "full" ? "This dog already has 10 reference photos." : result.error === "no_face" ? "The app hasn't found this dog in the photo yet." : "That didn't save. Please try again.";
+  item.append(notice);
+  setTimeout(() => notice.remove(), 3000);
+  return false;
+}
+
+document.addEventListener("click", (event) => {
+  const star = event.target.closest("[data-reference-remove]");
+  if (!star) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const photo = star.closest("li")?.querySelector(".photo[data-id]");
+  if (photo) setReference(photo, false);
+});

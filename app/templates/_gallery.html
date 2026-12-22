@@ -3,10 +3,10 @@
 {% set bulk_dogs = others if others is defined else everyone if everyone is defined else [] %}
 {% if collect %}<p class="muted small-text select-hint">Press and hold a photo to select several.</p>{% endif %}
 {% for day, photos in (photo_groups if photo_groups is defined else dog.photos|by_day) %}
-<h3 class="photo-day">{{ day }}{% if collect %} <button type="button" class="quiet select-day" data-select-day hidden>Select all</button>{% endif %}</h3>
+<h3 class="photo-day" data-day="{{ day }}">{{ day }}{% if collect %} <button type="button" class="quiet select-day" data-select-day hidden>Select all</button>{% endif %}</h3>
 <ul class="photo-grid">
   {% for photo in photos %}
-  <li>
+  <li data-home-day="{{ photo|day_label }}">
     <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-preview="{{ photo_url(photo.thumb_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-liked="{{ '1' if photo.liked else '' }}"{% if references is defined %} data-reference="{{ '1' if references.get(('upload', photo.upload_id) if photo.upload_id else ('photo', photo.id)) == 'pinned' else '' }}"{% endif %} data-public="{{ '1' if photo.public else '' }}"{% if collect %} data-ref="{{ 'photo' if photo.dog_id is defined else 'upload' }}:{{ photo.id }}"{% endif %}{% if ((request.session.admin or request.session.staff) and not public) or mine %} data-id="{{ photo.id }}"{% endif %}>
       <img src="{{ photo_url(photo.thumb_key) }}" alt="Photo of {{ photo.names if photo.names is defined else dog.name }}" loading="lazy" width="{{ photo.width }}" height="{{ photo.height }}">
       {% if collect %}<span class="photo-flags"><svg class="flag-liked" viewBox="0 0 24 24" aria-label="Liked"{% if not photo.liked %} hidden{% endif %}><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><svg class="flag-reference" viewBox="0 0 24 24" aria-label="Reference photo" hidden><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><svg class="flag-public" viewBox="0 0 24 24" aria-label="Public"{% if not photo.public %} hidden{% endif %}><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg></span>{% endif %}

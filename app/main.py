@@ -150,6 +150,7 @@ def by_day(photos):
 
 
 templates.env.filters["by_day"] = by_day
+templates.env.filters["day_label"] = lambda photo: by_day([photo])[0][0]
 
 
 @app.on_event("startup")
@@ -906,7 +907,7 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/photos/{photo_id}/reference", dependencies=[Depends(require_staff)])
-def toggle_reference(photo_id: int, value: str = Form(...), db: Session = Depends(get_db)):
+def toggle_reference(photo_id: int, value: str = Form(""), db: Session = Depends(get_db)):
     photo = get_photo(photo_id, db)
     faces = db.scalars(select(Face).where(Face.upload_id == photo.upload_id, Face.dog_id == photo.dog_id) if photo.upload_id else select(Face).where(Face.photo_id == photo.id)).all()
     if not faces:
