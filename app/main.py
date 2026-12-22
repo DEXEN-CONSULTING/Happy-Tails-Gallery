@@ -2076,3 +2076,38 @@ def toby_cover_photo():
         db.commit()
         MIXED_CACHE.update(key=None)
         print(f"toby face14 moved upload={upload.id}", flush=True)
+
+
+@app.on_event("startup")
+def audit_stevie_maui():
+    with SessionLocal() as db:
+        if setting("audit_stevie_maui", db):
+            return
+        stevie = db.scalar(select(Dog).where(Dog.name.ilike("stevie%")))
+        maui = db.get(Dog, MAMBA_MAUI["maui"])
+        if not stevie or not maui:
+            print("stevie maui audit skipped", flush=True)
+            return
+        rows = db.execute(select(Face.id, Face.dog_id, Face.vector, Face.confirmed).where(Face.dog_id.is_not(None), Face.review.is_(False), Face.excluded == "")).all()
+        ids = np.array([row.id for row in rows])
+        labels = np.array([row.dog_id for row in rows])
+        confirmed = np.array([bool(row.confirmed) for row in rows])
+        vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+        pair = np.isin(labels, [stevie.id, maui.id])
+        centroids = {dog_id: vectors[labels == dog_id].mean(axis=0) for dog_id in (stevie.id, maui.id)}
+        centroids = {dog_id: value / np.linalg.norm(value) for dog_id, value in centroids.items()}
+        own = np.array([vectors[i] @ centroids[labels[i]] if pair[i] else 0 for i in range(len(rows))])
+        other = np.array([vectors[i] @ centroids[maui.id if labels[i] == stevie.id else stevie.id] if pair[i] else 0 for i in range(len(rows))])
+        sims = vectors[pair] @ vectors[pair].T
+        pair_ids, pair_labels = ids[pair], labels[pair]
+        twin_ids = set(pair_ids[((sims >= 0.995) & (pair_labels[:, None] != pair_labels[None, :])).any(axis=1)].tolist())
+        stray_ids = set(ids[pair & ~confirmed & (other - own > 0.03)].tolist()) - twin_ids
+        db.execute(update(Face).where(Face.id.in_(twin_ids or {-1})).values(excluded="twin"))
+        db.execute(update(Face).where(Face.id.in_(stray_ids or {-1})).values(excluded="stray"))
+        db.add(AppSetting(name="audit_stevie_maui", value=json.dumps({"twins": sorted(twin_ids), "strays": sorted(stray_ids)})))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        counts = {name: int(((labels == dog_id) & pair).sum()) for name, dog_id in (("stevie", stevie.id), ("maui", maui.id))}
+        confirmed_counts = {name: int(((labels == dog_id) & confirmed).sum()) for name, dog_id in (("stevie", stevie.id), ("maui", maui.id))}
+        print(f"stevie maui audit stevie_id={stevie.id} faces={counts} confirmed={confirmed_counts} twins_left_out={len(twin_ids)} strays_left_out={len(stray_ids)} stevie_strays={len([i for i in stray_ids if labels[ids == i][0] == stevie.id])}", flush=True)
+    start_recognizer()
