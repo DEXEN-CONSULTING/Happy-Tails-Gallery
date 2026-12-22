@@ -321,7 +321,7 @@ def link(connection, upload_id: int, dog_id: int):
 
 
 def refs_from(connection):
-    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review"))]
+    return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review and excluded = ''"))]
 
 
 def pair_up(connection, refs):
@@ -366,7 +366,7 @@ def pair_up(connection, refs):
 
 
 def calibrate(connection):
-    rows = connection.execute(text("select dog_id, vector from faces where dog_id is not null and confirmed")).all()
+    rows = connection.execute(text("select dog_id, vector from faces where dog_id is not null and confirmed and excluded = ''")).all()
     labels = np.array([row.dog_id for row in rows])
     ids, counts = np.unique(labels, return_counts=True)
     if len(rows) < CALIBRATE_MIN or (counts >= 3).sum() < 3:
@@ -408,7 +408,7 @@ def calibrate(connection):
 
 def diagnose(connection, match, margin):
     rows = connection.execute(text("select f.id, f.upload_id, f.vector, f.box, f.group_key, f.not_dogs, u.people, (select count(*) from faces o where o.upload_id = f.upload_id and o.dog_id is not null) as named from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key > 0 and u.archived_at is null")).all()
-    refs = connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review")).all()
+    refs = connection.execute(text("select dog_id, vector from faces where dog_id is not null and not review and excluded = ''")).all()
     no_dog = connection.execute(text("select count(*), count(*) filter (where people > 0), count(*) filter (where sharpness < 60) from uploads where status = 'no_dog' and archived_at is null")).one()
     asking = connection.execute(text("select count(*), count(distinct f.upload_id) from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null")).one()
     print(f"diagnose swipe_faces={asking[0]} swipe_photos={asking[1]}", flush=True)
@@ -480,7 +480,7 @@ def run():
     more = False
     try:
         with engine.begin() as connection:
-            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'tidied_at'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
+            if not connection.execute(text("select 1 from information_schema.columns where table_name = 'faces' and column_name = 'excluded'")).first() or not connection.execute(text("select to_regclass('recognizer_settings')")).scalar():
                 print("waiting for the app to update the database", flush=True)
                 return
             if not connection.execute(text("select 1 from recognizer_settings where name = 'second_look'")).first():
@@ -556,6 +556,8 @@ def run():
             if pack:
                 print(f"set aside faces in photos with {MANY_DOGS} or more dogs count={pack}", flush=True)
             pair_up(connection, refs)
+            waiting = connection.execute(text("select count(*), count(distinct f.upload_id) from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.group_key is null and cardinality(f.candidates) = 2 and u.archived_at is null")).one()
+            print(f"swipe now faces={waiting[0]} photos={waiting[1]}", flush=True)
             regroup(connection)
             global diagnosed
             if not diagnosed:

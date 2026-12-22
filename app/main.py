@@ -48,6 +48,8 @@ SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
 MANY_DOGS = int(os.environ.get("MANY_DOGS", "3"))
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
+EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand"}
+MAMBA_MAUI = {"mamba": 16, "maui": 40, "mamba_others": [2642, 2653, 2693, 2743], "maui_others": [3037], "maui_groups": [2371, 2372, 2373, 2376, 2377], "maui_copies": [3080, 3083, 3096, 3099]}
 ARCHIVE_REASONS = {"blurry": "Out of focus", "duplicate": "Look-alikes", "no_dog": "No dog or person", "hard": "Hard to tell", "by_hand": "Archived by hand"}
 LOCAL_TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
 RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
@@ -76,6 +78,7 @@ with engine.begin() as connection:
     for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
+    connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS excluded VARCHAR(20) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on_at TIMESTAMP WITH TIME ZONE"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
@@ -1042,6 +1045,16 @@ def reassign_photo(photo_id: int, target: str = Form(""), next: str = Form(""), 
     return RedirectResponse(back, status_code=303)
 
 
+@app.post("/faces/{face_id}/include", dependencies=[Depends(require_admin)])
+def include_face(face_id: int, db: Session = Depends(get_db)):
+    face = db.get(Face, face_id)
+    if face:
+        face.excluded = ""
+        db.commit()
+        MIXED_CACHE.update(key=None)
+    return RedirectResponse("/cleanup#left-out", status_code=303)
+
+
 @app.get("/cleanup", dependencies=[Depends(require_staff)])
 def cleanup_page(request: Request, db: Session = Depends(get_db)):
     everyone = db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), Dog.name)).all()
@@ -1052,7 +1065,15 @@ def cleanup_page(request: Request, db: Session = Depends(get_db)):
         for face in db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.review.is_(True), Face.dog_id.is_not(None)).order_by(Face.checked_at.desc()).limit(40)):
             ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
             conflicts.append({"face": face, "chosen": names.get(face.dog_id, ""), "model": next((names.get(dog_id, "") for dog_id, _ in ranked if dog_id != face.dog_id), "")})
-    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending, "conflicts": conflicts, "pairs": mixed_pairs(db)})
+    names = {dog.id: dog.name for dog in everyone}
+    left_out = []
+    if request.session.get("admin"):
+        for face in db.scalars(select(Face).options(selectinload(Face.upload)).where(Face.excluded != "", Face.dog_id.is_not(None)).order_by(Face.dog_id, Face.id).limit(120)):
+            thumb = face.upload.thumb_key if face.upload else db.scalar(select(Photo.thumb_key).where(Photo.id == face.photo_id))
+            if thumb:
+                left_out.append({"face": face, "thumb": thumb, "dog": names.get(face.dog_id, ""), "reason": EXCLUDE_REASONS.get(face.excluded, face.excluded)})
+    total_left_out = db.scalar(select(func.count(Face.id)).where(Face.excluded != "", Face.dog_id.is_not(None)))
+    return templates.TemplateResponse(request, "cleanup.html", {"everyone": everyone, "pending": pending, "conflicts": conflicts, "pairs": mixed_pairs(db), "left_out": left_out, "total_left_out": total_left_out})
 
 
 def cleanup_pair(dogs: list[int], db: Session):
@@ -1714,7 +1735,7 @@ def album_reveal(album: Album, view: str, db: Session):
 
 
 def dog_scores(face: Face, db: Session, only: list[int] | None = None):
-    query = select(Face.dog_id, Face.vector).where(Face.dog_id.is_not(None), Face.review.is_(False), Face.id != face.id)
+    query = select(Face.dog_id, Face.vector).where(Face.dog_id.is_not(None), Face.review.is_(False), Face.excluded == "", Face.id != face.id)
     rows = db.execute(query.where(Face.dog_id.in_(only)) if only else query.where(Face.dog_id.not_in(face.not_dogs or [-1]))).all()
     if not rows:
         return {}
@@ -1734,7 +1755,7 @@ def mixed_pairs(db: Session):
     key = tuple(db.execute(select(func.count(Face.id), func.max(Face.id), func.max(Face.checked_at)).where(Face.dog_id.is_not(None))).one())
     if MIXED_CACHE["key"] == key and datetime.now(UTC).timestamp() - MIXED_CACHE["at"] < 600:
         return MIXED_CACHE["pairs"]
-    rows = db.execute(select(Face.dog_id, Face.vector, Face.confirmed, Face.review, Face.predicted_dog_id).where(Face.dog_id.is_not(None))).all()
+    rows = db.execute(select(Face.dog_id, Face.vector, Face.confirmed, Face.review, Face.predicted_dog_id).where(Face.dog_id.is_not(None), Face.excluded == "")).all()
     pairs = []
     labels = np.array([row.dog_id for row in rows])
     ids, counts = np.unique(labels, return_counts=True) if rows else (np.array([]), np.array([]))
@@ -1855,4 +1876,74 @@ def recheck_loose_matches():
         db.add(AppSetting(name="recheck_loose_dec20", value=datetime.now(UTC).isoformat()))
         db.commit()
         print(f"sent back to the swipe faces={len(faces)} of {len(LOOSE_MATCHES)}", flush=True)
+
+
+@app.on_event("startup")
+def audit_examples():
+    with SessionLocal() as db:
+        if setting("audit_dec22", db):
+            return
+        mamba, maui = (MAMBA_MAUI["mamba"], MAMBA_MAUI["maui"]) if db.get(Dog, MAMBA_MAUI["mamba"]) and db.get(Dog, MAMBA_MAUI["maui"]) else (-1, -1)
+        moved = 0
+        for photo in db.scalars(select(Photo).where(Photo.id.in_(MAMBA_MAUI["maui_copies"]), Photo.dog_id == mamba)).all():
+            faces = db.scalars(select(Face).where((Face.photo_id == photo.id) | ((Face.upload_id == photo.upload_id) & (Face.dog_id == mamba) & Face.upload_id.is_not(None)))).all()
+            for face in faces:
+                face.dog_id, face.photo_id = maui, None
+            db.flush()
+            twin = db.scalar(select(Photo.id).where(Photo.dog_id == maui, Photo.original_key == photo.original_key))
+            if twin:
+                db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=twin))
+                db.delete(photo)
+            else:
+                photo.dog_id = maui
+            moved += 1
+        db.flush()
+        unnamed = 0
+        for dog_id, ids in ((mamba, MAMBA_MAUI["mamba_others"]), (maui, MAMBA_MAUI["maui_others"])):
+            for photo in db.scalars(select(Photo).where(Photo.id.in_(ids), Photo.dog_id == dog_id)).all():
+                upload = db.get(Upload, photo.upload_id) if photo.upload_id else None
+                if not upload:
+                    upload = Upload(filename=photo.filename, content_type=photo.content_type, original_key=photo.original_key, web_key=photo.web_key, thumb_key=photo.thumb_key, width=photo.width, height=photo.height, size_bytes=photo.size_bytes, sha256="", taken_at=photo.taken_at, camera_taken_at=photo.camera_taken_at, status="done")
+                    db.add(upload)
+                    db.flush()
+                for face in db.scalars(select(Face).where((Face.photo_id == photo.id) | ((Face.upload_id == upload.id) & (Face.dog_id == dog_id)))).all():
+                    face.dog_id, face.photo_id, face.upload_id, face.confirmed, face.predicted_dog_id = None, None, upload.id, False, None
+                    face.not_dogs = sorted(set(face.not_dogs or []) | {dog_id})
+                    face.group_key = face.id
+                if db.get(Dog, dog_id).cover_photo_id == photo.id:
+                    db.get(Dog, dog_id).cover_photo_id = None
+                db.execute(update(AlbumItem).where(AlbumItem.photo_id == photo.id).values(photo_id=None, upload_id=upload.id))
+                db.flush()
+                db.delete(photo)
+                unnamed += 1
+        db.flush()
+        groups = db.execute(update(Face).where(Face.dog_id == maui, (Face.photo_id.in_(MAMBA_MAUI["maui_groups"])) | Face.upload_id.in_(select(Photo.upload_id).where(Photo.id.in_(MAMBA_MAUI["maui_groups"]), Photo.upload_id.is_not(None)))).values(excluded="by_hand")).rowcount
+        db.flush()
+        rows = db.execute(select(Face.id, Face.dog_id, Face.vector).where(Face.dog_id.is_not(None), Face.review.is_(False), Face.excluded == "")).all()
+        twins = stray = 0
+        if len(rows) > 20:
+            ids = np.array([row.id for row in rows])
+            labels = np.array([row.dog_id for row in rows])
+            vectors = np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows])
+            sims = vectors @ vectors.T
+            same = (sims >= 0.995) & (labels[:, None] != labels[None, :])
+            twin_ids = set(ids[same.any(axis=1)].tolist())
+            dogs, counts = np.unique(labels, return_counts=True)
+            centroids = np.stack([vectors[labels == dog_id].mean(axis=0) for dog_id in dogs])
+            centroids = centroids / np.linalg.norm(centroids, axis=1, keepdims=True)
+            to_centroid = vectors @ centroids.T
+            own_index = np.searchsorted(dogs, labels)
+            own = to_centroid[np.arange(len(rows)), own_index]
+            rival = to_centroid.copy()
+            rival[np.arange(len(rows)), own_index] = -2.0
+            closer = rival.max(axis=1) - own > 0.03
+            stray_ids = set(ids[closer & (counts[own_index] >= 5)].tolist()) - twin_ids
+            db.execute(update(Face).where(Face.id.in_(twin_ids or {-1})).values(excluded="twin"))
+            db.execute(update(Face).where(Face.id.in_(stray_ids or {-1})).values(excluded="stray"))
+            twins, stray = len(twin_ids), len(stray_ids)
+        db.add(AppSetting(name="audit_dec22", value=datetime.now(UTC).isoformat()))
+        db.commit()
+        MIXED_CACHE.update(key=None)
+        print(f"audit moved_to_maui={moved} sent_to_unnamed={unnamed} maui_group_faces_left_out={groups} twins_left_out={twins} strays_left_out={stray} examples={len(rows)}", flush=True)
+    start_recognizer()
 

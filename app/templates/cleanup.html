@@ -21,6 +21,22 @@
 </section>
 {% endif %}
 
+{% if left_out %}
+<section class="card" id="left-out">
+  <h2>Photos the app stopped learning from <span class="muted">({{ total_left_out }})</span></h2>
+  <p class="muted small-text">They stay on the dog's page. The app just doesn't use them to recognize that dog, because the same photo was saved under two dogs or it looks more like another dog. Bring one back if it's a good example.</p>
+  <ul class="left-out">
+    {% for entry in left_out %}
+    <li>
+      <img src="{{ small_url(entry.thumb) }}" alt="" loading="lazy">
+      <small><strong>{{ entry.dog }}</strong> · {{ entry.reason }}</small>
+      <form method="post" action="/faces/{{ entry.face.id }}/include"><button class="quiet" type="submit">Use again</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {% if conflicts %}
 <section class="card" id="review">
   <h2>Answers to double-check <span class="muted">({{ conflicts|length }})</span></h2>

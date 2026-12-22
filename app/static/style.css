@@ -826,3 +826,9 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .sync-devices li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .sync-devices li > div { display: grid; gap: 2px; flex: 1 1 200px; min-width: 0; }
 .sync-devices form { margin: 0; }
+
+.left-out { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+.left-out li { display: grid; gap: 4px; min-width: 0; }
+.left-out img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; }
+.left-out small { overflow-wrap: anywhere; }
+.left-out form { margin: 0; }
