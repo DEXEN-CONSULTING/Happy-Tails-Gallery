@@ -108,11 +108,6 @@
   </section>
   {% endif %}
 
-  <label class="search">
-    <span class="sr-only">Find a dog</span>
-    <input type="search" placeholder="Find a dog on the board" data-search autocomplete="off">
-  </label>
-
   <div class="steel">
     {% for lane in board.zones %}{% set eating = lane.cards|selectattr("eats_now")|list %}{% if eating %}
     <section class="zone" data-section>
