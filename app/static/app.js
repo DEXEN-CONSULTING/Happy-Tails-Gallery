@@ -1550,7 +1550,29 @@ document.querySelectorAll("[data-who-pick]").forEach((pick) => {
   const names = crew ? [...crew.options].map((option) => option.value) : [];
   const required = pick.dataset.whoPick === "required";
   let active = -1;
-  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
+  const place = (event) => {
+    if (list.hidden || (event && event.target === list)) return;
+    const box = input.getBoundingClientRect();
+    const view = window.visualViewport ? visualViewport.height : innerHeight;
+    const below = view - box.bottom - 12;
+    const above = box.top - 12;
+    const up = below < 180 && above > below;
+    Object.assign(list.style, { position: "fixed", left: "0px", top: "0px", right: "auto", bottom: "auto", width: `${box.width}px`, maxHeight: `${Math.max(120, Math.min(260, up ? above : below))}px` });
+    const origin = list.getBoundingClientRect();
+    list.style.left = `${box.left - origin.left}px`;
+    list.style.top = `${(up ? box.top - 4 - list.offsetHeight : box.bottom + 4) - origin.top}px`;
+  };
+  const close = () => {
+    list.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    active = -1;
+    removeEventListener("scroll", place, true);
+    removeEventListener("resize", place);
+  };
+  pick.closest("dialog")?.addEventListener("animationend", () => place());
+  list.addEventListener("mousedown", (event) => event.preventDefault());
+  list.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
+  list.addEventListener("touchmove", (event) => event.stopPropagation(), { passive: true });
   const choose = (value) => {
     input.value = value;
     close();
@@ -1573,10 +1595,10 @@ document.querySelectorAll("[data-who-pick]").forEach((pick) => {
       return item;
     }));
     if (!options.length) { close(); return; }
-    const frame = pick.closest("dialog");
-    const room = (frame ? frame.getBoundingClientRect().bottom : innerHeight) - input.getBoundingClientRect().bottom;
-    pick.classList.toggle("who-up", room < 200);
     list.hidden = false;
+    place();
+    addEventListener("scroll", place, true);
+    addEventListener("resize", place);
     input.setAttribute("aria-expanded", "true");
     active = -1;
   };

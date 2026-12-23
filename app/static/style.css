@@ -1517,8 +1517,7 @@ dialog { overscroll-behavior: contain; }
 
 .who-pick { position: relative; display: block; flex: 1; min-width: 0; }
 .who-pick input { width: 100%; }
-.who-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; margin: 0; padding: 4px; list-style: none; max-height: 190px; overflow-y: auto; background: #fff; border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
-.who-up .who-list { top: auto; bottom: calc(100% + 4px); }
+.who-list { position: fixed; z-index: 1000; margin: 0; padding: 4px; list-style: none; max-height: 240px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; background: #fff; border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .14); }
 .who-list li { padding: 9px 12px; border-radius: 8px; cursor: pointer; }
 .who-list li:hover, .who-list li.is-active { background: var(--sand); }
 .who-quiet { color: var(--muted); }
