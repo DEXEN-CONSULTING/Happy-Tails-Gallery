@@ -252,47 +252,63 @@
   {% elif tab == "shifts" %}
   <datalist id="crew">{% for name in crew %}<option value="{{ name }}">{% endfor %}</datalist>
   {% if request.query_params.get("error") == "name" %}<p class="error">Write the volunteer's name to add them to a shift.</p>{% endif %}
-  {% for group in shift_days %}
-  <section class="shift-day">
-    <h2>{{ group.label }} <span class="muted">{{ group.date }}</span></h2>
-    <div class="shift-grid">
+  <div class="cal" style="--cal-days: {{ shift_days|length }}">
+    {% for group in shift_days %}{% set day_value = group.day %}
+    <section class="cal-day{% if loop.first %} cal-today{% endif %}" aria-label="{{ group.label }} {{ group.date }}">
+      <h2 class="cal-date"><span class="cal-weekday">{{ group.label if loop.index <= 2 else group.label[:3] }}</span><span class="cal-num">{{ group.date.split(" ")[-1] }}</span><span class="cal-month">{{ group.date.split(" ")[0] }}</span></h2>
       {% for shift in group.shifts %}
-      <article class="shift{% if shift.now %} shift-now{% endif %}">
-        <header><strong>{{ shift.name }}</strong><span class="muted">{{ shift.starts }} – {{ shift.ends }}</span>{% if shift.now %}<span class="shift-live">On now</span>{% endif %}</header>
+      {% set here = shift.people|selectattr("checked_in")|rejectattr("checked_out")|list %}
+      <button type="button" class="cal-slot{% if shift.now %} cal-now{% endif %}{% if not shift.people %} cal-empty{% endif %}" data-card-open="shift-{{ day_value }}-{{ loop.index }}" aria-label="{{ shift.name }} {{ group.label }}: {{ shift.people|length }} signed up">
+        <span class="cal-slot-head"><strong>{{ shift.name }}</strong><span>{{ shift.starts.replace(":00", "") }}–{{ shift.ends.replace(":00", "") }}</span>{% if shift.now %}<em>Now</em>{% endif %}</span>
         {% if shift.people %}
-        <ul class="shift-people">
-          {% for person in shift.people %}
-          <li class="{% if person.checked_in and not person.checked_out %}is-in{% elif person.checked_out %}is-out{% endif %}">
-            <div class="shift-person">
-              <span class="shift-name">{{ person.name }}</span>
-              <span class="muted small-text">{% if person.checked_out %}Left at {{ person.checked_out }}{% elif person.checked_in %}Here since {{ person.checked_in }}{% else %}Signed up{% endif %}</span>
-            </div>
-            {% if can_edit %}
-            <div class="shift-actions">
-              {% if not person.checked_in %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="in"><button type="submit" class="chip-button">Check in</button></form>
-              {% elif not person.checked_out %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="out"><button type="submit" class="chip-button chip-quiet">Check out</button></form>{% endif %}
-              {% if not person.checked_in %}<form method="post" action="/board/shifts" data-confirm="Take {{ person.name }} off this shift?"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="leave"><button type="submit" class="bround" aria-label="Take {{ person.name }} off" title="Take off"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>{% endif %}
-            </div>
-            {% endif %}
-            {% if person.tasks %}<ul class="shift-tasks">{% for task in person.tasks %}<li>{{ task.title }}{% if task.column == "doing" %} <span class="muted">· doing</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
-          </li>
-          {% endfor %}
-        </ul>
-        {% else %}<p class="muted small-text">Nobody yet.</p>{% endif %}
-        {% if can_edit %}
-        <form method="post" action="/board/shifts" class="add-row shift-join">
-          <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
-          <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
-          <span class="who-pick" data-who-pick="required"><input id="join-{{ group.day }}-{{ loop.index }}" name="person" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" required><ul class="who-list" role="listbox" hidden></ul></span>
-          <button type="submit" class="button">Add</button>
-        </form>
-        {% endif %}
-      </article>
+        <span class="cal-people">{% for person in shift.people %}<span class="cal-person{% if person.checked_in and not person.checked_out %} is-in{% elif person.checked_out %} is-out{% endif %}"><span class="cal-initial" aria-hidden="true">{{ person.name[:1] }}</span><span class="cal-name">{{ person.name }}</span></span>{% endfor %}</span>
+        {% else %}<span class="cal-nobody"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Nobody yet</span>{% endif %}
+      </button>
       {% endfor %}
+    </section>
+    {% endfor %}
+  </div>
+  <p class="muted small-text board-next">Tap a shift to sign up, check in or check out. Shift names and times come from the SHIFTS setting.</p>
+
+  {% for group in shift_days %}{% for shift in group.shifts %}
+  <dialog class="card-sheet" id="shift-{{ group.day }}-{{ loop.index }}" aria-labelledby="shift-{{ group.day }}-{{ loop.index }}-name">
+    <div class="sheet-top">
+      <div>
+        <p class="muted">{{ group.label }}, {{ group.date }} · {{ shift.starts }} – {{ shift.ends }}</p>
+        <h2 id="shift-{{ group.day }}-{{ loop.index }}-name">{{ shift.name }}{% if shift.now %} <span class="shift-live">On now</span>{% endif %}</h2>
+      </div>
+      <button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-  </section>
-  {% endfor %}
-  <p class="muted small-text">Shift names and times come from the SHIFTS setting. Kanban tasks with someone's name show under them here.</p>
+    {% if shift.people %}
+    <ul class="shift-people">
+      {% for person in shift.people %}
+      <li class="{% if person.checked_in and not person.checked_out %}is-in{% elif person.checked_out %}is-out{% endif %}">
+        <div class="shift-person">
+          <span class="shift-name">{{ person.name }}</span>
+          <span class="muted small-text">{% if person.checked_out %}Left at {{ person.checked_out }}{% elif person.checked_in %}Here since {{ person.checked_in }}{% else %}Signed up{% endif %}</span>
+        </div>
+        {% if can_edit %}
+        <div class="shift-actions">
+          {% if not person.checked_in %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="in"><button type="submit" class="chip-button">Check in</button></form>
+          {% elif not person.checked_out %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="out"><button type="submit" class="chip-button chip-quiet">Check out</button></form>{% endif %}
+          {% if not person.checked_in %}<form method="post" action="/board/shifts" data-confirm="Take {{ person.name }} off this shift?"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="leave"><button type="submit" class="bround" aria-label="Take {{ person.name }} off" title="Take off"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>{% endif %}
+        </div>
+        {% endif %}
+        {% if person.tasks %}<ul class="shift-tasks">{% for task in person.tasks %}<li>{{ task.title }}{% if task.column == "doing" %} <span class="muted">· doing</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">Nobody signed up yet.</p>{% endif %}
+    {% if can_edit %}
+    <form method="post" action="/board/shifts" class="add-row shift-join">
+      <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
+      <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
+      <input id="join-{{ group.day }}-{{ loop.index }}" name="person" list="crew" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off">
+      <button type="submit" class="button">Add</button>
+    </form>
+    {% endif %}
+  </dialog>
+  {% endfor %}{% endfor %}
   {% else %}
   <datalist id="crew">{% for name in crew %}<option value="{{ name }}">{% endfor %}</datalist>
   <datalist id="zones-list">{% for lane in board.zones %}<option value="{{ lane.name }}">{% endfor %}</datalist>
