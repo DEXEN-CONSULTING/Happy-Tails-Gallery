@@ -888,6 +888,8 @@ def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), 
 @app.post("/board/shifts", dependencies=[Depends(require_board_writer)])
 def board_shift(request: Request, day: str = Form(...), shift: str = Form(...), action: str = Form("join"), person: str = Form(""), next: str = Form("/?tab=shifts")):
     name = person.strip() or request.session.get("person") or ""
+    if not request.session.get("admin") and name.lower() != (request.session.get("person") or "").lower():
+        raise HTTPException(status_code=403, detail="Volunteers can only add or remove themselves")
     if not name:
         return RedirectResponse("/?tab=shifts&error=name", status_code=303)
     with engine.begin() as conn:
