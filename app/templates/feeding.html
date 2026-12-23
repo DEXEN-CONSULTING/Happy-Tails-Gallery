@@ -21,7 +21,7 @@
   <section class="card">
     <h2>On the board</h2>
     <label for="zone">Spot</label>
-    <input id="zone" name="zone" value="{{ dog.board_zone }}" list="zones" placeholder="Holiday Room, #2, Husky Yard" autocomplete="off">
+    <input id="zone" name="zone" value="{{ dog.section }}" list="zones" placeholder="Holiday Room, #2, Husky Yard" autocomplete="off">
     <datalist id="zones">{% for zone in zones %}<option value="{{ zone }}">{% endfor %}</datalist>
     <p class="small-text"><strong>Card flags</strong></p>
     <div class="flag-picker">{% for flag in flag_colors %}<label><input type="checkbox" name="flags" value="{{ flag }}"{% if flag in flags %} checked{% endif %}><span class="flag-dot flag-{{ flag }}" aria-hidden="true"></span>{{ flag|capitalize }}</label>{% endfor %}</div>

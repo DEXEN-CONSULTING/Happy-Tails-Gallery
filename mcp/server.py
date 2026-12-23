@@ -599,9 +599,9 @@ async def get_feeding_sheet(dog: str) -> dict:
     """What one dog eats, every line with its meal, amount for that meal, where it's kept and anything still to confirm, plus its spot, flags, go-home date and what to always remember."""
     def work(connection):
         dog_id = board.find_dog(connection, dog)
-        info = board.rows(connection, "SELECT id, name, board_zone, flags, feed_note, eats_last, arrival, departure, present FROM dogs WHERE id = :id", id=dog_id)[0]
+        info = board.rows(connection, "SELECT id, name, section, flags, feed_note, eats_last, arrival, departure, present FROM dogs WHERE id = :id", id=dog_id)[0]
         return {
-            "dog_id": info["id"], "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]),
+            "dog_id": info["id"], "name": info["name"], "zone": info["section"] or None, "flags": board.flag_list(info["flags"]),
             "always_remember": info["feed_note"], "eats_last": bool(info["eats_last"]), "checked_in": bool(info["present"]),
             "arrived": str(info["arrival"]) if info["arrival"] else None, "goes_home": str(info["departure"]) if info["departure"] else None,
             "lines": [{key: item[key] for key in ("meal", "kind", "spot", "amount", "what", "note", "unsure")} for item in board.sheet(connection, dog_id)],
@@ -629,8 +629,8 @@ async def update_board_card(dog: str, zone: str | None = None, flags: list[str] 
     def work(connection):
         dog_id = board.find_dog(connection, dog)
         board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in, arrival_time=arrives_at, departure_time=goes_home_at, arrival_spot=goes_to, by="Claude")
-        info = board.rows(connection, "SELECT name, board_zone, flags, arrival, arrival_time, departure, departure_time, present FROM dogs WHERE id = :id", id=dog_id)[0]
-        return {"dog_id": dog_id, "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]), "arrived": str(info["arrival"]) if info["arrival"] else None, "arrives_at": board.clock(info["arrival_time"]), "goes_home": str(info["departure"]) if info["departure"] else None, "goes_home_at": board.clock(info["departure_time"]), "checked_in": bool(info["present"])}
+        info = board.rows(connection, "SELECT name, section, flags, arrival, arrival_time, departure, departure_time, present FROM dogs WHERE id = :id", id=dog_id)[0]
+        return {"dog_id": dog_id, "name": info["name"], "zone": info["section"] or None, "flags": board.flag_list(info["flags"]), "arrived": str(info["arrival"]) if info["arrival"] else None, "arrives_at": board.clock(info["arrival_time"]), "goes_home": str(info["departure"]) if info["departure"] else None, "goes_home_at": board.clock(info["departure_time"]), "checked_in": bool(info["present"])}
     return await on_board(work)
 
 

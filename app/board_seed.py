@@ -132,3 +132,28 @@ def seed_times(engine):
             core.update_dog(conn, dog_id, arrival_time=arrives if arrives and not current["arrival_time"] else None, departure_time=leaves if leaves and not current["departure_time"] else None)
         conn.execute(text("DELETE FROM app_settings WHERE name = :name"), {"name": TIMES_KEY})
         conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": TIMES_KEY, "value": TIMES_VERSION})
+
+
+ZONES_KEY = "zones_merged"
+
+
+def merge_zones(engine):
+    with engine.begin() as conn:
+        if core.rows(conn, "SELECT 1 FROM app_settings WHERE name = :name", name=ZONES_KEY):
+            return
+        sections = [row["name"] for row in core.rows(conn, "SELECT name FROM sections ORDER BY position, id")]
+        for name in sections:
+            short = "#" + name[len("Section "):].strip() if name.startswith("Section ") else None
+            if short and short not in sections:
+                conn.execute(text("UPDATE sections SET name = :short WHERE name = :name"), {"short": short, "name": name})
+                conn.execute(text("UPDATE dogs SET section = :short WHERE section = :name"), {"short": short, "name": name})
+                conn.execute(text("UPDATE board_tasks SET zone = :short WHERE zone = :name"), {"short": short, "name": name})
+        zones = [row["name"] for row in core.rows(conn, "SELECT name FROM board_zones ORDER BY position, id")]
+        rest = [row["name"] for row in core.rows(conn, "SELECT name FROM sections ORDER BY position, id") if row["name"] not in zones]
+        for position, name in enumerate(zones + rest, start=1):
+            if core.rows(conn, "SELECT 1 FROM sections WHERE name = :name", name=name):
+                conn.execute(text("UPDATE sections SET position = :position WHERE name = :name"), {"name": name, "position": position})
+            else:
+                conn.execute(text("INSERT INTO sections (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
+        conn.execute(text("UPDATE dogs SET section = board_zone WHERE board_zone != ''"))
+        conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": ZONES_KEY, "value": "2026-12-23"})

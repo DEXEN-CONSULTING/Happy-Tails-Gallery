@@ -35,14 +35,14 @@ The MCP server (`mcp/`) reads and writes the board with the same code as the app
 | Table | Columns |
 | --- | --- |
 | `feed_items` | `dog_id`, `meal` (am, pm), `kind` (food, medicine, extra), `spot`, `amount` (for that meal), `what`, `note`, `unsure`, `position` |
-| `board_zones` | `name`, `position` |
+| `sections` | `name`, `position`: the spots, in board order, for the gallery and the board alike. `board_zones` and `dogs.board_zone` are no longer used |
 | `board_cards` | `day`, `meal`, `dog_id`, `status` (pending, ready, fed), `note`, `restocked`, `updated_by`, `updated_at` |
 | `board_tasks` | `title`, `note`, `column` (todo, doing, done), `color`, `dog_id`, `zone`, `due`, `position`, `created_by`, `repeat` (am, pm, both), `round_day` and `round_meal` (the round it belongs to) |
 | `board_task_done` | one row each time a task moves to Done, for the round history |
 | `board_changes` | `at`, `by_name`, `area` (feeding, tasks, in_out, shifts), `what`, `target` (dog, task, zone, shift), `target_id`, `dog_id`, `routine` |
 | `people` | a name typed in Who does it or a shift that isn't a user yet adds one with no PIN (`pin_hash` empty); they can't sign in and don't show on the sign-in page until an admin sets a PIN on People |
 | `board_change_seen` | `change_id`, `viewer`, `seen_at`: who reviewed each change |
-| `dogs` | adds `board_zone`, `flags`, `feed_note`, `eats_last` |
+| `dogs` | `section` is the dog's spot, shared by the gallery and the board (the `sections` table is the one list of spots); adds `flags`, `feed_note`, `eats_last` |
 
 `app/board_seed.py` filled the first board once, from the kennel cards of Dec 22, 2026.
 

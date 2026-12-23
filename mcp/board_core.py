@@ -121,7 +121,7 @@ KANBAN_DONE_ROUNDS = max(1, int(os.getenv("KANBAN_DONE_ROUNDS", "1")))
 KANBAN_LATE_TAGS = os.getenv("KANBAN_LATE_TAGS", "on").strip().lower() not in ("off", "false", "0", "no")
 REPEATS = {"": "Doesn't repeat", "am": "Every morning", "pm": "Every evening", "both": "Every round"}
 CHANGE_LISTENERS = []
-DOG_FIELDS = {"board_zone": "Spot", "flags": "Tags", "arrival": "Arrives", "arrival_time": "Arrives at", "arrival_spot": "Goes to on arrival", "departure": "Goes home", "departure_time": "Goes home at", "feed_note": "Always remember", "eats_last": "Eats last", "present": "Checked in"}
+DOG_FIELDS = {"section": "Spot", "flags": "Tags", "arrival": "Arrives", "arrival_time": "Arrives at", "arrival_spot": "Goes to on arrival", "departure": "Goes home", "departure_time": "Goes home at", "feed_note": "Always remember", "eats_last": "Eats last", "present": "Checked in"}
 TASK_FIELDS = {"title": "Title", "note": "Note", "dog": "Dog", "zone": "Spot", "due": "Due", "color": "Color", "assignee": "Assigned to", "planned_at": "At"}
 
 
@@ -199,7 +199,7 @@ def find_dog(conn, ref):
     loose = exact or rows(conn, "SELECT id, name, present FROM dogs WHERE lower(name) LIKE :start ORDER BY present DESC, id", start=f"{name}%")
     here = [dog for dog in loose if dog["present"]] or loose
     if len(here) > 1:
-        placed = [dog for dog in here if rows(conn, "SELECT 1 FROM dogs WHERE id = :id AND (board_zone != '' OR EXISTS (SELECT 1 FROM feed_items f WHERE f.dog_id = dogs.id))", id=dog["id"])]
+        placed = [dog for dog in here if rows(conn, "SELECT 1 FROM dogs WHERE id = :id AND (section != '' OR EXISTS (SELECT 1 FROM feed_items f WHERE f.dog_id = dogs.id))", id=dog["id"])]
         here = placed if len(placed) == 1 else here
     if len(here) == 1:
         return here[0]["id"]
@@ -209,14 +209,14 @@ def find_dog(conn, ref):
 
 
 def zone_names(conn):
-    return [row["name"] for row in rows(conn, "SELECT name FROM board_zones ORDER BY position, id")]
+    return [row["name"] for row in rows(conn, "SELECT name FROM sections ORDER BY position, id")]
 
 
 def ensure_zone(conn, name: str):
     name = name.strip()
     if name and name != NO_ZONE and name not in zone_names(conn):
-        position = rows(conn, "SELECT coalesce(max(position), 0) AS top FROM board_zones")[0]["top"] + 1
-        conn.execute(text("INSERT INTO board_zones (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
+        position = rows(conn, "SELECT coalesce(max(position), 0) AS top FROM sections")[0]["top"] + 1
+        conn.execute(text("INSERT INTO sections (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
     return name
 
 
@@ -224,9 +224,9 @@ def set_zones(conn, names: list[str], by: str = ""):
     known = zone_names(conn)
     for position, name in enumerate([name.strip() for name in names if name.strip()], start=1):
         if name in known:
-            conn.execute(text("UPDATE board_zones SET position = :position WHERE name = :name"), {"name": name, "position": position})
+            conn.execute(text("UPDATE sections SET position = :position WHERE name = :name"), {"name": name, "position": position})
         else:
-            conn.execute(text("INSERT INTO board_zones (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
+            conn.execute(text("INSERT INTO sections (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
     if zone_names(conn) != known:
         record_change(conn, by, "feeding", "Spots now: " + ", ".join(zone_names(conn)), "zone")
     return zone_names(conn)
@@ -238,15 +238,15 @@ def rename_zone(conn, old: str, new: str, by: str = ""):
         raise ValueError("The new name is empty")
     if new in zone_names(conn):
         raise ValueError(f"There is already a zone called {new}")
-    conn.execute(text("UPDATE board_zones SET name = :new WHERE name = :old"), {"old": old, "new": new})
-    conn.execute(text("UPDATE dogs SET board_zone = :new WHERE board_zone = :old"), {"old": old, "new": new})
+    conn.execute(text("UPDATE sections SET name = :new WHERE name = :old"), {"old": old, "new": new})
+    conn.execute(text("UPDATE dogs SET section = :new WHERE section = :old"), {"old": old, "new": new})
     conn.execute(text("UPDATE board_tasks SET zone = :new WHERE zone = :old"), {"old": old, "new": new})
     record_change(conn, by, "feeding", f"Renamed spot {old} to {new}", "zone")
 
 
 def remove_zone(conn, name: str):
-    conn.execute(text("DELETE FROM board_zones WHERE name = :name"), {"name": name})
-    conn.execute(text("UPDATE dogs SET board_zone = '' WHERE board_zone = :name"), {"name": name})
+    conn.execute(text("DELETE FROM sections WHERE name = :name"), {"name": name})
+    conn.execute(text("UPDATE dogs SET section = '' WHERE section = :name"), {"name": name})
 
 
 def sheet(conn, dog_id: int):
@@ -294,7 +294,7 @@ def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | No
     if departure_time is not None:
         changes["departure_time"] = parse_time(departure_time)
     if zone is not None:
-        changes["board_zone"] = ensure_zone(conn, zone) if zone.strip() != NO_ZONE else ""
+        changes["section"] = ensure_zone(conn, zone) if zone.strip() != NO_ZONE else ""
     if flags is not None:
         changes["flags"] = ",".join(flag for flag in dict.fromkeys(flag.strip().lower() for flag in flags) if flag in FLAG_COLORS)
     if departure is not None:
@@ -321,8 +321,8 @@ def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str =
     if not name:
         raise ValueError("A dog needs a name")
     arrives = date.fromisoformat(arrival) if arrival else None
-    conn.execute(text("""INSERT INTO dogs (name, section, size, owner_name, owner_phone, owner_email, notes, share_token, cover_key, cover_crop, present, board_zone, flags, feed_note, eats_last, arrival, departure)
-        VALUES (:name, '', '', '', '', '', '', :token, '', '', :present, :zone, '', :feed_note, false, :arrival, :departure)"""), {
+    conn.execute(text("""INSERT INTO dogs (name, section, size, owner_name, owner_phone, owner_email, notes, share_token, cover_key, cover_crop, present, flags, feed_note, eats_last, arrival, departure)
+        VALUES (:name, :zone, '', '', '', '', '', :token, '', '', :present, '', :feed_note, false, :arrival, :departure)"""), {
         "present": not arrives or not today or arrives <= today,
         "name": name,
         "token": secrets.token_urlsafe(16),
@@ -366,7 +366,7 @@ def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str
 
 
 def build_board(conn, day: date, meal: str, cover=None):
-    dogs = rows(conn, """SELECT d.id, d.name, d.board_zone, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
+    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
         FROM dogs d WHERE d.present OR d.arrival = :day ORDER BY lower(d.name), d.id""", day=day)
@@ -379,7 +379,7 @@ def build_board(conn, day: date, meal: str, cover=None):
     placed, unplaced = {}, []
     for dog in dogs:
         dog_items = items.get(dog["id"], [])
-        if not dog["board_zone"] and not dog_items:
+        if not dog["section"] and not dog_items:
             unplaced.append({"dog_id": dog["id"], "name": dog["name"]})
             continue
         now_items = [item for item in dog_items if item["meal"] == meal]
@@ -392,7 +392,7 @@ def build_board(conn, day: date, meal: str, cover=None):
         card = {
             "dog_id": dog["id"],
             "name": dog["name"],
-            "zone": dog["board_zone"] or NO_ZONE,
+            "zone": dog["section"] or NO_ZONE,
             "flags": flags,
             "leaving_today": leaving,
             "arrived_today": dog["arrival"] == day,
@@ -588,7 +588,7 @@ def delete_task(conn, task_id: int, by: str = ""):
 
 def movements(conn, start: date, days: int = 7):
     end = start + timedelta(days=max(1, days) - 1)
-    found = rows(conn, """SELECT id, name, board_zone, arrival_spot, present, arrival, departure, arrival_time, departure_time, feed_note FROM dogs
+    found = rows(conn, """SELECT id, name, section, arrival_spot, present, arrival, departure, arrival_time, departure_time, feed_note FROM dogs
         WHERE (arrival BETWEEN :start AND :end) OR (departure BETWEEN :start AND :end) ORDER BY lower(name), id""", start=start, end=end)
     notes = {}
     for note in rows(conn, "SELECT id, dog_id, kind, text, author, created_at FROM move_notes WHERE dog_id = ANY(:ids) ORDER BY created_at, id", ids=[dog["id"] for dog in found] or [0]):
@@ -599,8 +599,8 @@ def movements(conn, start: date, days: int = 7):
             if day and start <= day <= end:
                 events.append({
                     "day": day.isoformat(), "kind": kind, "time": clock(moment), "sort": moment or time(23, 59, 59), "dog_id": dog["id"], "name": dog["name"],
-                    "zone": dog["board_zone"] or None, "goes_to": (dog["arrival_spot"] or dog["board_zone"] or None) if kind == "arrives" else None,
-                    "is_in": (dog["board_zone"] or None) if kind == "leaves" else None, "checked_in": bool(dog["present"]),
+                    "zone": dog["section"] or None, "goes_to": (dog["arrival_spot"] or dog["section"] or None) if kind == "arrives" else None,
+                    "is_in": (dog["section"] or None) if kind == "leaves" else None, "checked_in": bool(dog["present"]),
                     "notes": [note for note in notes.get(dog["id"], []) if note["kind"] in ("any", kind)],
                 })
     events.sort(key=lambda event: (event["day"], event["sort"], event["kind"] != "leaves", event["name"].lower()))

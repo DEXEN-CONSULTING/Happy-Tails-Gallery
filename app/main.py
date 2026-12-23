@@ -128,6 +128,7 @@ with engine.begin() as connection:
         connection.execute(text("UPDATE faces SET confirmed = true WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND predicted_dog_id IS NULL"))
 board_seed.seed(engine)
 board_seed.seed_times(engine)
+board_seed.merge_zones(engine)
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
