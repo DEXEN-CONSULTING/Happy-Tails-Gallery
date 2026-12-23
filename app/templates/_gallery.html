@@ -1,4 +1,5 @@
 {% set collect = (request.session.admin or request.session.staff) and not request.url.path.startswith("/p/") %}
+{% set likes = like_map() if collect else {} %}
 {% if dog.photos %}
 {% set bulk_dogs = others if others is defined else everyone if everyone is defined else [] %}
 {% if collect %}<p class="muted small-text select-hint">Press and hold a photo to select several.</p>{% endif %}
@@ -6,10 +7,11 @@
 <h3 class="photo-day" data-day="{{ day }}">{{ day }}{% if collect %} <button type="button" class="quiet select-day" data-select-day hidden>Select all</button>{% endif %}</h3>
 <ul class="photo-grid">
   {% for photo in photos %}
+  {% set liked_by = likes.get(('photo', photo.id) if photo.dog_id is defined and not photo.upload_id else ('upload', photo.upload_id if photo.dog_id is defined else photo.id), []) %}
   <li data-home-day="{{ photo|day_label }}">
-    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-preview="{{ photo_url(photo.thumb_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-liked="{{ '1' if photo.liked else '' }}"{% if references is defined %} data-reference="{{ '1' if references.get(('upload', photo.upload_id) if photo.upload_id else ('photo', photo.id)) == 'pinned' else '' }}"{% endif %} data-public="{{ '1' if photo.public else '' }}"{% if collect %} data-ref="{{ 'photo' if photo.dog_id is defined else 'upload' }}:{{ photo.id }}"{% endif %}{% if ((request.session.admin or request.session.staff) and not public) or mine %} data-id="{{ photo.id }}"{% endif %}>
+    <button type="button" class="photo" data-full="{{ photo_url(photo.web_key) }}" data-preview="{{ photo_url(photo.thumb_key) }}" data-download="{{ photo_url(photo.original_key, photo.filename) }}" data-liked="{{ '1' if (request.session.person in liked_by if collect else photo.liked) else '' }}" data-likes="{{ liked_by|join(', ') }}"{% if references is defined %} data-reference="{{ '1' if references.get(('upload', photo.upload_id) if photo.upload_id else ('photo', photo.id)) == 'pinned' else '' }}"{% endif %} data-public="{{ '1' if photo.public else '' }}"{% if collect %} data-ref="{{ 'photo' if photo.dog_id is defined else 'upload' }}:{{ photo.id }}"{% endif %}{% if ((request.session.admin or request.session.staff) and not public) or mine %} data-id="{{ photo.id }}"{% endif %}>
       <img src="{{ photo_url(photo.thumb_key) }}" alt="Photo of {{ photo.names if photo.names is defined else dog.name }}" loading="lazy" width="{{ photo.width }}" height="{{ photo.height }}">
-      {% if collect %}<span class="photo-flags"><svg class="flag-liked" viewBox="0 0 24 24" aria-label="Liked"{% if not photo.liked %} hidden{% endif %}><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><svg class="flag-reference" viewBox="0 0 24 24" aria-label="Reference photo" hidden><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><svg class="flag-public" viewBox="0 0 24 24" aria-label="Public"{% if not photo.public %} hidden{% endif %}><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg></span>{% endif %}
+      {% if collect %}<span class="photo-flags"><svg class="flag-liked" viewBox="0 0 24 24" aria-label="You liked this"{% if request.session.person not in liked_by %} hidden{% endif %}><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><svg class="flag-reference" viewBox="0 0 24 24" aria-label="Reference photo" hidden><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><svg class="flag-public" viewBox="0 0 24 24" aria-label="Public"{% if not photo.public %} hidden{% endif %}><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c3 3 3 13 0 16M12 4c-3 3-3 13 0 16"/></svg></span>{% endif %}
     </button>
     {% if references is defined and references.get(('upload', photo.upload_id) if photo.upload_id else ('photo', photo.id)) and (request.session.admin or request.session.staff) %}<button type="button" class="reference-star" data-reference-remove="{{ photo.id }}" aria-label="Stop using as reference" title="Reference photo. Tap to stop using it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg></button>{% endif %}
     {% if photo.names is defined and photo.names %}<span class="photo-age">{{ photo.names }}</span>{% endif %}
@@ -64,21 +66,24 @@
 </div>
 <div class="select-toast" data-select-toast hidden><span data-select-message></span><button type="button" class="quiet" data-select-undo>Undo</button><button type="button" class="quiet" data-select-done>OK</button></div>
 {% endif %}
+{% set has_menu = collect or mine or ((request.session.admin or request.session.staff) and not public) %}
 <dialog class="viewer">
   <img alt="">
+  <button type="button" class="round close viewer-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-    <a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>
-    {% if collect or mine or ((request.session.admin or request.session.staff) and not public) %}
+    {% if collect %}<button type="button" class="round like-button" data-flag="liked" data-on="Liked" data-off="Like" aria-pressed="false" title="Like"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="sr-only" data-label>Like</span></button><span class="viewer-likes" data-likes-line data-me="{{ request.session.person }}" hidden></span>{% endif %}
+    {% if not has_menu %}<a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>{% endif %}
+    {% if has_menu %}
     <div class="viewer-menu" data-viewer-menu>
       <button type="button" class="round" data-viewer-menu-toggle aria-expanded="false" aria-label="More options" title="More options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
       <div class="viewer-menu-panel sheet" data-viewer-menu-panel hidden>
         <span class="sheet-handle" aria-hidden="true"></span>
         <div class="sheet-page" data-sheet-page="main">
+          <a class="sheet-row" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span></a>
           {% if collect or references is defined %}
           <div class="sheet-quick">
-            {% if collect %}<button type="button" data-flag="liked" data-on="Liked" data-off="Like" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span data-label>Like</span></button>
-            <button type="button" data-flag="public" data-on="Public" data-off="Make public" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span data-label>Make public</span></button>
+            {% if collect %}<button type="button" data-flag="public" data-on="Public" data-off="Make public" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg><span data-label>Make public</span></button>
             <button type="button" data-collect-open><svg class="icon" aria-hidden="true"><use href="#i-album"/></svg><span>Add to album</span></button>{% endif %}
             {% if references is defined and (request.session.admin or request.session.staff) and not public %}<button type="button" data-reference-toggle data-on="Reference" data-off="Use as reference" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg><span data-label>Use as reference</span></button>{% endif %}
           </div>
@@ -110,7 +115,6 @@
     </div>
     {% endif %}
     <button type="button" class="round" data-next aria-label="Next photo" title="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-    <button type="button" class="round close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <p class="viewer-note" data-collect-note aria-live="polite" hidden></p>
 </dialog>

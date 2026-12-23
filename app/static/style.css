@@ -1588,3 +1588,13 @@ dialog { overscroll-behavior: contain; }
 .tcard-late { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-weight: 600; font-size: .78rem; }
 .tcard-repeat { color: var(--muted); font-size: .78rem; }
 .task-repeat select { width: 100%; }
+
+[data-flag].is-popping .icon { animation: like-pop 0.35s ease-out; }
+[data-flag="liked"][aria-pressed="true"] .icon { fill: currentColor; }
+@keyframes like-pop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { [data-flag].is-popping .icon { animation: none; } }
+.viewer-close { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); z-index: 3; }
+.like-button[aria-pressed="true"] svg { fill: #ff6b81; stroke: #ff6b81; }
+.like-button.is-popping svg { animation: like-pop 0.35s ease-out; }
+@media (prefers-reduced-motion: reduce) { .like-button.is-popping svg { animation: none; } }
+.viewer-likes { color: rgba(255, 255, 255, 0.85); font-size: 0.85rem; max-width: 40vw; }

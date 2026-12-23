@@ -43,7 +43,7 @@ SHEET_COLUMNS = 6
 TILE = 256
 LABEL_HEIGHT = 30
 OTHER_PHOTOS = "SELECT id, filename, content_type, original_key, web_key, thumb_key, width, height, coalesce(taken_at, created_at) AS taken FROM uploads"
-DOG_PHOTOS = "SELECT p.id, p.dog_id, d.name AS dog, p.filename, p.content_type, p.original_key, p.web_key, p.thumb_key, p.width, p.height, coalesce(p.taken_at, p.created_at) AS taken FROM dog_photos p JOIN dogs d ON d.id = p.dog_id"
+DOG_PHOTOS = "SELECT p.id, p.dog_id, d.name AS dog, p.liked, p.filename, p.content_type, p.original_key, p.web_key, p.thumb_key, p.width, p.height, coalesce(p.taken_at, p.created_at) AS taken FROM dog_photos p JOIN dogs d ON d.id = p.dog_id"
 ORIENTATIONS = {
     "landscape": "{p}width > {p}height * 1.1",
     "portrait": "{p}height > {p}width * 1.1",
@@ -291,7 +291,7 @@ def taken_on(value):
 def photo_item(row: dict, prefix: str):
     item = {"ref": f"{prefix}{row['id']}"}
     if "dog_id" in row:
-        item.update(dog_id=row["dog_id"], dog=row["dog"])
+        item.update(dog_id=row["dog_id"], dog=row["dog"], preferred=row.get("liked", False))
     return {
         **item,
         "taken": taken_on(row["taken"]),
@@ -403,15 +403,18 @@ async def get_dog(dog_id: int) -> dict:
 
 
 @mcp.tool(annotations=read_only("List dog photos"))
-async def list_photos(dog_id: int | None = None, checked_in: bool | None = None, since: str = "", until: str = "", orientation: str = "", limit: int = 40, offset: int = 0) -> dict:
+async def list_photos(dog_id: int | None = None, checked_in: bool | None = None, preferred: bool | None = None, since: str = "", until: str = "", orientation: str = "", limit: int = 40, offset: int = 0) -> dict:
     """List dog photos, newest first, with a fast preview_url (720 px) and full quality links (web_url 2048 px, full_url original).
 
-    dog_id limits to one dog; checked_in true limits to dogs here now. since and until are dates (YYYY-MM-DD) on the day the photo was taken.
+    dog_id limits to one dog; checked_in true limits to dogs here now. preferred true limits to photos liked by the owner or an admin (use these first in designs and posts). since and until are dates (YYYY-MM-DD) on the day the photo was taken.
     orientation is landscape, portrait or square. Use limit (up to 100) and offset to page. To look at the photos, pass their refs to view_photos."""
     clauses, params = photo_filters("p", since, until, orientation)
     if dog_id is not None:
         clauses.append("p.dog_id = :dog_id")
         params["dog_id"] = dog_id
+    if preferred is not None:
+        clauses.append("p.liked = :preferred")
+        params["preferred"] = preferred
     if checked_in is not None:
         clauses.append("d.present = :present")
         params["present"] = checked_in

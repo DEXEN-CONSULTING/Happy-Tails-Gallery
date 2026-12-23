@@ -108,6 +108,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const panel = viewer.querySelector("[data-viewer-menu-panel]");
   const flags = [...viewer.querySelectorAll("[data-flag]")];
   const referenceToggle = viewer.querySelector("[data-reference-toggle]");
+  const likesLine = viewer.querySelector("[data-likes-line]");
   const mark = (button, on) => { button.querySelector("[data-label]").textContent = on ? button.dataset.on : button.dataset.off; button.setAttribute("aria-pressed", String(Boolean(on))); };
   const warm = new Map();
   const strip = document.createElement("div");
@@ -160,6 +161,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     download.href = photo.download;
     if (age) age.textContent = photo.age || "";
     flags.forEach((button) => mark(button, photo[button.dataset.flag]));
+    if (likesLine) { likesLine.textContent = photo.likes ? `Liked by ${photo.likes}` : ""; likesLine.hidden = !photo.likes; }
     if (referenceToggle) mark(referenceToggle, photo.reference);
     if (cover) cover.action = `/photos/${photo.id}/cover`;
     if (remove) remove.action = `/photos/${photo.id}/delete`;
@@ -188,19 +190,32 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
       if (note) note.textContent = "That didn't save. Please try again.";
     }
   });
+  const showLikes = (source) => { if (!likesLine || source !== photos[current]) return; likesLine.textContent = source.dataset.likes ? `Liked by ${source.dataset.likes}` : ""; likesLine.hidden = !source.dataset.likes; };
+  const setFlag = (source, button, name, value, likes) => {
+    source.dataset[name] = value;
+    source.querySelector(`.flag-${name}`)?.toggleAttribute("hidden", !value);
+    if (likes !== undefined) { source.dataset.likes = likes; showLikes(source); }
+    if (source === photos[current]) mark(button, value);
+  };
   flags.forEach((button) => button.addEventListener("click", async () => {
     const source = photos[current];
     const name = button.dataset.flag;
     const value = source.dataset[name] ? "" : "1";
+    const before = { value: source.dataset[name] || "", likes: source.dataset.likes || "" };
+    const me = likesLine?.dataset.me || "";
+    const names = before.likes ? before.likes.split(", ").filter((person) => person !== me) : [];
+    setFlag(source, button, name, value, name === "liked" ? (value && me ? [...names, me] : names).join(", ") : undefined);
+    button.classList.remove("is-popping");
+    void button.offsetWidth;
+    if (value) button.classList.add("is-popping");
     const body = new FormData();
     body.append("ref", source.dataset.ref);
     body.append("name", name);
     body.append("value", value);
     const response = await fetch("/flags", { method: "POST", body }).catch(() => null);
-    if (!response || !response.ok) return;
-    source.dataset[name] = value;
-    source.querySelector(`.flag-${name}`)?.toggleAttribute("hidden", !value);
-    mark(button, value);
+    if (!response || !response.ok) { setFlag(source, button, name, before.value, name === "liked" ? before.likes : undefined); return; }
+    const result = await response.json().catch(() => ({}));
+    if (result.likes) { source.dataset.likes = result.likes.join(", "); showLikes(source); }
   }));
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
   viewer.querySelector("[data-next]").addEventListener("click", () => show(current + 1));

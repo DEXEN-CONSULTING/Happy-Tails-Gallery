@@ -50,6 +50,7 @@ GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
 SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
 MANY_DOGS = int(os.environ.get("MANY_DOGS", "2"))
+LIKE_PRIORITY_ROLES = [role.strip() for role in os.environ.get("LIKE_PRIORITY_ROLES", "owner,admin").split(",") if role.strip()]
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
@@ -88,6 +89,12 @@ with engine.begin() as connection:
     for table in ("uploads", "dog_photos"):
         for column in ("liked", "public"):
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} BOOLEAN NOT NULL DEFAULT false"))
+    fresh_likes = not connection.execute(text("SELECT to_regclass('photo_likes')")).scalar()
+    connection.execute(text("CREATE TABLE IF NOT EXISTS photo_likes (id SERIAL PRIMARY KEY, upload_id INTEGER, photo_id INTEGER, person VARCHAR(120) NOT NULL, role VARCHAR(20) NOT NULL DEFAULT '', created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now())"))
+    connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_photo_likes ON photo_likes (coalesce(upload_id, 0), coalesce(photo_id, 0), person)"))
+    if fresh_likes:
+        connection.execute(text("INSERT INTO photo_likes (upload_id, person, role) SELECT id, 'Earlier likes', 'owner' FROM uploads WHERE liked"))
+        connection.execute(text("INSERT INTO photo_likes (photo_id, person, role) SELECT id, 'Earlier likes', 'owner' FROM dog_photos WHERE liked AND upload_id IS NULL"))
     for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
@@ -1104,6 +1111,15 @@ def other_photos(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "everyone": dog_choices(db)})
 
 
+@app.get("/likes", dependencies=[Depends(require_staff)])
+def my_likes(request: Request, db: Session = Depends(get_db)):
+    person = request.session.get("person", "")
+    uploads = db.scalars(select(Upload).where(Upload.id.in_(text("SELECT upload_id FROM photo_likes WHERE person = :person AND upload_id IS NOT NULL")), Upload.archived_at.is_(None)).params(person=person)).all()
+    loose = db.scalars(select(Photo).where(Photo.id.in_(text("SELECT photo_id FROM photo_likes WHERE person = :person AND photo_id IS NOT NULL")), Photo.archived_at.is_(None)).params(person=person)).all()
+    photos = sorted([*uploads, *loose], key=lambda photo: photo.when, reverse=True)
+    return templates.TemplateResponse(request, "likes.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "everyone": dog_choices(db), "like_roles": " and ".join(role.title() for role in LIKE_PRIORITY_ROLES)})
+
+
 @app.get("/group-photos", dependencies=[Depends(require_viewer)])
 def group_photos(request: Request, db: Session = Depends(get_db)):
     many = select(Face.upload_id).where(Face.upload_id.is_not(None), Face.excluded == "").group_by(Face.upload_id).having(func.count(Face.id) >= MANY_DOGS)
@@ -2052,13 +2068,46 @@ def notices(db: Session = Depends(get_db)):
     return JSONResponse({"items": items})
 
 
+def set_like(request: Request, db: Session, upload_id: int | None, photo_id: int | None, on: bool):
+    person, role = request.session.get("person", ""), request.session.get("role") or ("owner" if request.session.get("admin") else "")
+    image = {"upload": upload_id, "photo": None if upload_id else photo_id}
+    same = "coalesce(upload_id, 0) = coalesce(CAST(:upload AS INTEGER), 0) AND coalesce(photo_id, 0) = coalesce(CAST(:photo AS INTEGER), 0)"
+    if on:
+        db.execute(text("INSERT INTO photo_likes (upload_id, photo_id, person, role) VALUES (:upload, :photo, :person, :role) ON CONFLICT DO NOTHING"), {**image, "person": person, "role": role})
+    else:
+        db.execute(text(f"DELETE FROM photo_likes WHERE {same} AND person = ANY(:people)"), {**image, "people": [person, "Earlier likes"] if role in LIKE_PRIORITY_ROLES else [person]})
+    preferred = bool(db.scalar(text(f"SELECT count(*) FROM photo_likes WHERE {same} AND role = ANY(:roles)"), {**image, "roles": LIKE_PRIORITY_ROLES}))
+    if upload_id:
+        db.execute(update(Upload).where(Upload.id == upload_id).values(liked=preferred))
+        db.execute(update(Photo).where(Photo.upload_id == upload_id).values(liked=preferred))
+    else:
+        db.execute(update(Photo).where(Photo.id == photo_id).values(liked=preferred))
+    return db.scalars(text(f"SELECT person FROM photo_likes WHERE {same} AND person <> 'Earlier likes' ORDER BY created_at"), image).all()
+
+
+def like_map():
+    with engine.connect() as conn:
+        found = conn.execute(text("SELECT upload_id, photo_id, person FROM photo_likes WHERE person <> 'Earlier likes' ORDER BY created_at")).all()
+    likes = {}
+    for row in found:
+        likes.setdefault(("upload", row.upload_id) if row.upload_id else ("photo", row.photo_id), []).append(row.person)
+    return likes
+
+
+templates.env.globals["like_map"] = like_map
+
+
 @app.post("/flags", dependencies=[Depends(require_staff)])
-def set_flag(ref: str = Form(...), name: str = Form(...), value: str = Form(...), db: Session = Depends(get_db)):
+def set_flag(request: Request, ref: str = Form(...), name: str = Form(...), value: str = Form(""), db: Session = Depends(get_db)):
     kind, _, number = ref.partition(":")
     image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() and name in ("liked", "public") else None
     if not image:
         raise HTTPException(status_code=404)
     upload_id = image.upload_id if kind == "photo" else image.id
+    if name == "liked":
+        likes = set_like(request, db, upload_id, image.id, value == "1")
+        db.commit()
+        return JSONResponse({"ok": True, "liked": value == "1", "likes": likes})
     if upload_id:
         db.execute(update(Upload).where(Upload.id == upload_id).values({name: value == "1"}))
         db.execute(update(Photo).where(Photo.upload_id == upload_id).values({name: value == "1"}))
@@ -2243,7 +2292,16 @@ def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db:
     dogs = {}
     for photo in db.scalars(select(Photo).where(Photo.upload_id.in_([upload.id for upload in uploads] or [-1]), Photo.archived_at.is_(None))):
         dogs.setdefault(photo.upload_id, []).append(photo.dog_id)
-    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+
+
+@app.get("/api/liked-photos", dependencies=[Depends(require_studio)])
+def liked_photos(limit: int = 100, db: Session = Depends(get_db)):
+    rows = db.execute(text("SELECT u.id, u.web_key, u.original_key, coalesce(u.taken_at, u.created_at) AS taken, array_agg(l.person ORDER BY l.created_at) FILTER (WHERE l.person <> 'Earlier likes') AS liked_by, bool_or(l.role = ANY(:roles)) AS preferred FROM photo_likes l JOIN uploads u ON u.id = l.upload_id WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY bool_or(l.role = ANY(:roles)) DESC, count(*) DESC, max(l.created_at) DESC LIMIT :limit"), {"roles": LIKE_PRIORITY_ROLES, "limit": min(max(limit, 1), 500)}).all()
+    dogs = {}
+    for photo in db.scalars(select(Photo).where(Photo.upload_id.in_([row.id for row in rows] or [-1]), Photo.archived_at.is_(None))):
+        dogs.setdefault(photo.upload_id, []).append(photo.dog_id)
+    return {"priority_roles": LIKE_PRIORITY_ROLES, "photos": [{"upload_id": row.id, "dogs": dogs.get(row.id, []), "preferred": row.preferred, "liked_by": row.liked_by or [], "taken": row.taken.isoformat(), "web_url": storage.url(row.web_key), "full_url": storage.url(row.original_key)} for row in rows]}
 
 
 @app.post("/api/decisions", dependencies=[Depends(require_studio)])
@@ -2545,10 +2603,11 @@ def bulk_photos(request: Request, refs: list[str] = Form([]), action: str = Form
                 db.delete(image)
         elif action in ("move", "tag"):
             link_photo(upload, dog.id, db)
-        elif action in ("like", "unlike", "public", "private"):
-            name, value = ("liked", action == "like") if action in ("like", "unlike") else ("public", action == "public")
-            setattr(upload, name, value)
-            db.execute(update(Photo).where(Photo.upload_id == upload.id).values({name: value}))
+        elif action in ("like", "unlike"):
+            set_like(request, db, upload.id, None, action == "like")
+        elif action in ("public", "private"):
+            upload.public = action == "public"
+            db.execute(update(Photo).where(Photo.upload_id == upload.id).values(public=upload.public))
         elif action == "delete":
             archive_upload(upload, "bad", db)
         elif action == "album":

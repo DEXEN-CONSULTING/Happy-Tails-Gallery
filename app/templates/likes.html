@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}My likes · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/photos"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All photos</a>
+<h1>My likes</h1>
+<p class="muted">The photos you liked. Everyone can like photos; likes from {{ like_roles }} put a photo first for posts and other picks.</p>
+<section class="card">
+  {% if dog.photos %}{% include "_gallery.html" %}{% else %}<p class="muted">No likes yet. Open a photo, tap the menu and choose Like.</p>{% endif %}
+</section>
+{% endblock %}
