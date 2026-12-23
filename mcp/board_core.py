@@ -369,7 +369,7 @@ def build_board(conn, day: date, meal: str, cover=None):
     dogs = rows(conn, """SELECT d.id, d.name, d.section, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
-        FROM dogs d WHERE d.present OR d.arrival = :day ORDER BY lower(d.name), d.id""", day=day)
+        FROM dogs d WHERE d.present OR (d.arrival = :day AND (d.left_at IS NULL OR (d.left_at AT TIME ZONE :tz)::date < :day)) ORDER BY lower(d.name), d.id""", day=day, tz=TZ.key)
     dogs = [dog for dog in dogs if in_round(dog, day, meal)]
     items = {}
     for item in rows(conn, "SELECT dog_id, id, meal, kind, spot, amount, what, note, unsure, position FROM feed_items ORDER BY position, id"):
