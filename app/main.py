@@ -196,6 +196,7 @@ templates.env.filters["board_date"] = lambda value: (date.fromisoformat(value) i
 templates.env.globals["stay_range"] = stay_range
 templates.env.filters["board_time"] = lambda value: datetime.fromisoformat(value).astimezone(LOCAL_TZ).strftime("%-I:%M %p")
 templates.env.filters["board_time_any"] = lambda value: value.astimezone(LOCAL_TZ).strftime("%-I:%M:%S %p")
+templates.env.filters["board_time_any_day"] = lambda value: value.astimezone(LOCAL_TZ).strftime("%b %-d at %-I:%M %p")
 templates.env.filters["day_label"] = lambda photo: by_day([photo])[0][0]
 
 
@@ -2277,8 +2278,54 @@ def sync_report(request: Request, have: int = Form(0), failed: int = Form(0), db
 
 
 def require_studio(request: Request):
-    if not STUDIO_TOKEN or not secrets.compare_digest(request.headers.get("authorization", ""), f"Bearer {STUDIO_TOKEN}"):
-        raise HTTPException(status_code=401)
+    sent = request.headers.get("authorization", "")
+    if STUDIO_TOKEN and secrets.compare_digest(sent, f"Bearer {STUDIO_TOKEN}"):
+        return
+    with SessionLocal() as db:
+        saved = setting("instagot_key_hash", db)
+        if not saved or not sent.startswith("Bearer ") or not secrets.compare_digest(hashlib.sha256(sent[7:].encode()).hexdigest(), saved):
+            raise HTTPException(status_code=401)
+        used = db.get(AppSetting, "instagot_key_used") or AppSetting(name="instagot_key_used")
+        now = datetime.now(UTC)
+        if not used.value or now - datetime.fromisoformat(used.value) > timedelta(minutes=1):
+            used.value = now.isoformat()
+            db.merge(used)
+            db.commit()
+
+
+def instagot_page(request: Request, db: Session, key: str = ""):
+    made, used = setting("instagot_key_at", db), setting("instagot_key_used", db)
+    return templates.TemplateResponse(request, "integrations.html", {
+        "base": PUBLIC_URL or str(request.base_url).rstrip("/"), "key": key,
+        "made": datetime.fromisoformat(made) if made else None, "used": datetime.fromisoformat(used) if used and made and used >= made else None,
+    })
+
+
+@app.get("/integrations", dependencies=[Depends(require_admin)])
+def integrations(request: Request, db: Session = Depends(get_db)):
+    return instagot_page(request, db)
+
+
+@app.get("/integrations/status", dependencies=[Depends(require_admin)])
+def integrations_status(db: Session = Depends(get_db)):
+    made, used = setting("instagot_key_at", db), setting("instagot_key_used", db)
+    return {"connected": bool(made and used and used >= made), "used": datetime.fromisoformat(used).astimezone(LOCAL_TZ).strftime("%b %-d at %-I:%M %p") if made and used and used >= made else None}
+
+
+@app.post("/integrations/instagot", dependencies=[Depends(require_admin)])
+def instagot_key(request: Request, action: str = Form("make"), db: Session = Depends(get_db)):
+    for name in ("instagot_key_hash", "instagot_key_at", "instagot_key_used"):
+        row = db.get(AppSetting, name)
+        if row:
+            db.delete(row)
+    db.flush()
+    key = ""
+    if action == "make":
+        key = "ht_" + secrets.token_urlsafe(32)
+        db.add(AppSetting(name="instagot_key_hash", value=hashlib.sha256(key.encode()).hexdigest()))
+        db.add(AppSetting(name="instagot_key_at", value=datetime.now(UTC).isoformat()))
+    db.commit()
+    return instagot_page(request, db, key)
 
 
 @app.get("/api/best-photos", dependencies=[Depends(require_studio)])

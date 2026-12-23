@@ -15,7 +15,7 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
     await navigator.clipboard.writeText(button.dataset.copy);
     const text = button.querySelector("span") || button;
     const label = text.textContent;
-    text.textContent = "Link copied";
+    text.textContent = button.dataset.copied || "Link copied";
     setTimeout(() => { text.textContent = label; }, 2000);
   });
 });
@@ -1635,4 +1635,21 @@ document.querySelectorAll("[data-who-pick]").forEach((pick) => {
       close();
     }
   });
+});
+
+document.querySelectorAll("[data-connect][data-status-url]").forEach((steps) => {
+  const status = steps.querySelector("[data-connect-status]");
+  if (!status || status.classList.contains("is-on")) return;
+  const check = async () => {
+    const response = await fetch(steps.dataset.statusUrl, { headers: { accept: "application/json" }, cache: "no-store" }).catch(() => null);
+    if (!response || !response.ok) return;
+    const result = await response.json();
+    if (!result.connected) return;
+    clearInterval(timer);
+    status.classList.add("is-on");
+    status.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>';
+    status.append(`Connected. Instagot read photos ${result.used}.`);
+    status.closest(".connect-step").classList.add("is-done");
+  };
+  const timer = setInterval(check, 5000);
 });

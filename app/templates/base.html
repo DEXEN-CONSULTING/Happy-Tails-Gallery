@@ -117,7 +117,8 @@
           <a class="sheet-row" href="/crew"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg><span>Crew in photos</span></a>
           {% if request.session.person and request.session.person != "Owner" %}<a class="sheet-row" href="/me"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>My profile</span></a>{% endif %}
           {% if request.session.admin %}<a class="sheet-row" href="/people"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg><span>People</span></a>
-          <a class="sheet-row" href="/sync"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Mac sync</span></a>{% endif %}
+          <a class="sheet-row" href="/sync"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Mac sync</span></a>
+          <a class="sheet-row" href="/integrations"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Connect Instagot</span></a>{% endif %}
         </div>
         {% endif %}
       </nav>
