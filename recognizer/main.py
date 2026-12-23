@@ -693,8 +693,22 @@ def people_apart(connection):
     kept = connection.execute(text("update uploads u set status = 'kept' where u.people > 0 and u.status = 'done' and u.archived_at is null and not exists (select 1 from dog_photos p where p.upload_id = u.id) returning id")).scalars().all()
     for upload_id in kept:
         note(connection, upload_id, "other_photos", "a person is in it with the dogs, kept with the people's photos and not sorted to a dog")
-    sorted_before = connection.execute(text("select count(distinct p.upload_id), count(*) from dog_photos p join uploads u on u.id = p.upload_id where u.people > 0 and u.archived_at is null")).one()
-    print(f"photos with people set apart faces={len(faces)} kept_with_people={len(kept)} already_with_a_dog photos={sorted_before[0]} dog_links={sorted_before[1]}", flush=True)
+    uploads = connection.execute(text("select distinct p.upload_id from dog_photos p join uploads u on u.id = p.upload_id where u.people > 0 and not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id) order by p.upload_id")).scalars().all()
+    steps, items = [], []
+    for upload_id in uploads:
+        step = upload_step(connection, upload_id)
+        connection.execute(text("delete from dog_photos p where p.upload_id = :upload and not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"), {"upload": upload_id})
+        connection.execute(text("update faces set excluded = 'person', group_key = -1, candidates = '{}', dog_id = null, predicted_dog_id = null where upload_id = :upload and not confirmed"), {"upload": upload_id})
+        left = sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": upload_id}).scalars().all())
+        if not left:
+            connection.execute(text("update uploads set status = 'kept' where id = :id and status = 'done'"), {"id": upload_id})
+        note(connection, upload_id, "other_photos", "a person is in it, taken out of the dogs' photos and kept with the people's photos")
+        steps.append(step)
+        items.append({"upload": upload_id, "before": step["dogs"], "after": left, "note": "Photo with a person: taken out of the dogs' photos"})
+    if items:
+        connection.execute(text("insert into change_log (actor, source, kind, title, count, steps, items) values ('People rule', 'script', 'people', :title, :count, :steps, :items)"), {"title": f"Took {len(items)} photo{'' if len(items) == 1 else 's'} with people out of the dogs' photos", "count": len(items), "steps": json.dumps(steps), "items": json.dumps(items)})
+    staying = connection.execute(text("select count(distinct p.upload_id) from dog_photos p join uploads u on u.id = p.upload_id where u.people > 0")).scalar()
+    print(f"photos with people set apart faces={len(faces)} kept_with_people={len(kept)} taken_out_of_dogs={len(items)} still_with_a_dog_in_albums_or_covers={staying}", flush=True)
 
 
 def refs_from(connection):
