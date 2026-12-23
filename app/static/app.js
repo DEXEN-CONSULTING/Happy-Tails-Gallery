@@ -1116,7 +1116,13 @@ document.querySelectorAll(".sheet").forEach((sheet) => {
 document.querySelectorAll("[data-card-open]").forEach((button) => {
   button.addEventListener("click", () => {
     const sheet = document.getElementById(button.dataset.cardOpen);
-    if (sheet) sheet.showModal();
+    if (!sheet) return;
+    sheet.showModal();
+    const field = sheet.querySelector("[data-open-focus]");
+    if (field) {
+      field.focus({ preventScroll: true });
+      field.select();
+    }
   });
 });
 
