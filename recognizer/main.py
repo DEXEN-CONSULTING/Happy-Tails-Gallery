@@ -58,6 +58,8 @@ TIDY_ARCHIVE = os.getenv("TIDY_ARCHIVE", "on") == "on"
 SECOND_DOG = float(os.getenv("SECOND_DOG", "0.75"))
 EDGE_DOG = float(os.getenv("EDGE_DOG", "0.08"))
 TINY_DOG = float(os.getenv("TINY_DOG", "0.012"))
+SMALL_DOG = float(os.getenv("SMALL_DOG", "0.1"))
+MAIN_DOG_FOCUS = float(os.getenv("MAIN_DOG_FOCUS", "0.35"))
 LOOKALIKE_GAP = float(os.getenv("LOOKALIKE_GAP", "0.12"))
 LOOKALIKE_SIM = float(os.getenv("LOOKALIKE_SIM", "0.9"))
 TIE_GAP = float(os.getenv("TIE_GAP", "0.05"))
@@ -312,6 +314,14 @@ def upload_step(connection, upload_id):
     return json.loads(json.dumps({"upload": upload_id, **upload, "faces": {str(row["id"]): {name: value for name, value in row.items() if name != "id"} for row in saved}, "dogs": sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": upload_id}).scalars().all())}, default=str))
 
 
+def focus_of(region):
+    low, high = np.percentile(region, (1, 99))
+    region = np.clip((region.astype(np.float32) - low) * (255.0 / max(high - low, 1.0)), 0, 255).astype(np.uint8)
+    scale = min(1.0, 256 / max(region.shape))
+    region = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
+    return float(cv2.Laplacian(region, cv2.CV_64F).var())
+
+
 def background_faces(engine):
     with engine.begin() as connection:
         connection.execute(text("create table if not exists face_backgrounds (face_id integer primary key, area real, sharpness real, background boolean not null default false, checked_at timestamptz not null default now())"))
@@ -322,6 +332,10 @@ def background_faces(engine):
             again = connection.execute(text("update face_backgrounds b set area = null from faces f where f.id = b.face_id and not b.background and not f.confirmed and not f.review")).rowcount
             connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('background_v2', 1, now())"))
             print(f"main dog check queued again faces={again}", flush=True)
+        if not connection.execute(text("select 1 from recognizer_settings where name = 'background_v3'")).first():
+            again = connection.execute(text("update face_backgrounds b set area = null from faces f where f.id = b.face_id and not b.background and not f.confirmed and not f.review and f.dog_id is null")).rowcount
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('background_v3', 1, now())"))
+            print(f"main dog check with focus queued again faces={again}", flush=True)
         uploads = connection.execute(text("select u.id, u.web_key from uploads u where u.archived_at is null and u.status = 'done' and exists (select 1 from faces f where f.upload_id = u.id and cardinality(f.box) = 4 and not f.confirmed and not f.review and f.id not in (select face_id from face_backgrounds where area is not null)) order by u.id desc limit :limit"), {"limit": BACKGROUND_BATCH}).all()
     found = {"swipe": 0, "waiting": 0, "sorted": 0}
     steps, items = [], []
@@ -334,6 +348,8 @@ def background_faces(engine):
             print(f"background check failed upload={upload.id} {error}", flush=True)
             continue
         height, width = gray.shape
+        tiles = [focus_of(gray[row * height // 4:(row + 1) * height // 4, column * width // 4:(column + 1) * width // 4]) for row in range(4) for column in range(4)]
+        in_focus = max(tiles) or 1.0
         measures = {}
         for face in faces:
             if not face.box or len(face.box) != 4:
@@ -343,11 +359,7 @@ def background_faces(engine):
             if region.size < 16:
                 measures[face.id] = ((right - left) * (bottom - top), 0.0, (left + right) / 2, (top + bottom) / 2, True)
                 continue
-            low, high = np.percentile(region, (1, 99))
-            region = np.clip((region.astype(np.float32) - low) * (255.0 / max(high - low, 1.0)), 0, 255).astype(np.uint8)
-            scale = min(1.0, 256 / max(region.shape))
-            region = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
-            measures[face.id] = ((right - left) * (bottom - top), float(cv2.Laplacian(region, cv2.CV_64F).var()), (left + right) / 2, (top + bottom) / 2, min(left, top) <= 0.01 or max(right, bottom) >= 0.99)
+            measures[face.id] = ((right - left) * (bottom - top), focus_of(region), (left + right) / 2, (top + bottom) / 2, min(left, top) <= 0.01 or max(right, bottom) >= 0.99)
         largest = max((value[0] for value in measures.values()), default=0.0) or 1.0
         sharpest = max((value[1] for value in measures.values()), default=0.0) or 1.0
         prominence = {face_id: (area / largest) ** 0.5 * (sharpness / sharpest) ** 0.5 * (1.0 - 0.5 * min(1.0, ((x - 0.5) ** 2 + (y - 0.5) ** 2) ** 0.5 / 0.7071)) * (0.6 if cut and area < 0.25 else 1.0) for face_id, (area, sharpness, x, y, cut) in measures.items()}
@@ -361,7 +373,7 @@ def background_faces(engine):
                 if face.checked or face.confirmed or face.review or face.id not in measures:
                     continue
                 area, sharpness = measures[face.id][:2]
-                background = len(measures) > 1 and face.id not in main or measures[face.id][0] < TINY_DOG or measures[face.id][4] and measures[face.id][0] < EDGE_DOG
+                background = len(measures) > 1 and face.id not in main or area < TINY_DOG or measures[face.id][4] and area < EDGE_DOG or area < SMALL_DOG and sharpness < MAIN_DOG_FOCUS * in_focus
                 connection.execute(text("insert into face_backgrounds (face_id, area, sharpness, background) values (:id, :area, :sharpness, :background) on conflict (face_id) do update set area = excluded.area, sharpness = excluded.sharpness, background = excluded.background, checked_at = now()"), {"id": face.id, "area": area, "sharpness": sharpness, "background": background})
                 if not background:
                     continue
@@ -672,8 +684,17 @@ def link(connection, upload_id: int, dog_id: int):
         insert into dog_photos (dog_id, upload_id, filename, content_type, original_key, web_key, thumb_key, width, height, size_bytes, taken_at, camera_taken_at, indexed, created_at)
         select :dog_id, u.id, u.filename, u.content_type, u.original_key, u.web_key, u.thumb_key, u.width, u.height, u.size_bytes, u.taken_at, u.camera_taken_at, true, now()
         from uploads u
-        where u.id = :upload_id and not exists (select 1 from dog_photos p where p.upload_id = u.id and p.dog_id = :dog_id)
+        where u.id = :upload_id and coalesce(u.people, 0) = 0 and not exists (select 1 from dog_photos p where p.upload_id = u.id and p.dog_id = :dog_id)
     """), {"dog_id": dog_id, "upload_id": upload_id})
+
+
+def people_apart(connection):
+    faces = connection.execute(text("update faces f set excluded = 'person', group_key = -1, candidates = '{}', predicted_dog_id = null from uploads u where u.id = f.upload_id and u.people > 0 and f.dog_id is null and f.excluded = '' returning f.upload_id")).scalars().all()
+    kept = connection.execute(text("update uploads u set status = 'kept' where u.people > 0 and u.status = 'done' and u.archived_at is null and not exists (select 1 from dog_photos p where p.upload_id = u.id) returning id")).scalars().all()
+    for upload_id in kept:
+        note(connection, upload_id, "other_photos", "a person is in it with the dogs, kept with the people's photos and not sorted to a dog")
+    sorted_before = connection.execute(text("select count(distinct p.upload_id), count(*) from dog_photos p join uploads u on u.id = p.upload_id where u.people > 0 and u.archived_at is null")).one()
+    print(f"photos with people set apart faces={len(faces)} kept_with_people={len(kept)} already_with_a_dog photos={sorted_before[0]} dog_links={sorted_before[1]}", flush=True)
 
 
 def refs_from(connection):
@@ -891,7 +912,9 @@ def run():
                 twins = look_alikes(connection, refs)
                 unnamed = [(row.group_key, np.frombuffer(row.vector, dtype=np.float32)) for row in connection.execute(text("select group_key, vector from faces where dog_id is null and group_key > 0"))]
                 matched = []
-                for vector, box in zip(vectors, boxes):
+                for vector, box in zip(vectors if people else [], boxes):
+                    connection.execute(text("insert into faces (upload_id, group_key, excluded, score, box, vector, created_at) values (:upload_id, -1, 'person', 0, :box, :vector, now())"), {"upload_id": upload.id, "box": box, "vector": vector.astype(np.float32).tobytes()})
+                for vector, box in zip(vectors if not people else [], boxes):
                     dog_id, score, candidates = best_dog(vector, refs, match, margin, twins)
                     group_key = None
                     if dog_id is None and not candidates:
@@ -909,7 +932,10 @@ def run():
                     else:
                         link(connection, upload.id, dog_id)
                         matched.append(f"{dog_id}:{score:.2f}")
-                connection.execute(text("update uploads set status = :status, people = :people where id = :id"), {"status": "done" if vectors else "no_dog", "people": people, "id": upload.id})
+                connection.execute(text("update uploads set status = :status, people = :people where id = :id"), {"status": "kept" if vectors and people else "done" if vectors else "no_dog", "people": people, "id": upload.id})
+                if vectors and people:
+                    note(connection, upload.id, "other_photos", f"{len(vectors)} dog{'' if len(vectors) == 1 else 's'} with {people} {'person' if people == 1 else 'people'}, kept with the people's photos and not sorted to a dog")
+                    continue
                 names = dict(connection.execute(text("select id, name from dogs where id = any(:ids)"), {"ids": [int(item.split(":")[0]) for item in matched if item != "ask"]}).all())
                 found = [f"{names.get(int(item.split(':')[0]), 'dog')} ({float(item.split(':')[1]):.0%})" for item in matched if item != "ask"]
                 asking, waiting = matched.count("ask"), len(vectors) - len(matched)
@@ -923,6 +949,8 @@ def run():
                 connection.execute(text("update dog_photos set people = null where people > 0"))
                 connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('people_mode', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": PEOPLE_MODES.index(PEOPLE_MODE)})
         more = clean_people(engine)
+        with engine.begin() as connection:
+            people_apart(connection)
         more = find_people(engine) or more
         more = tidy(engine) or more
         more = background_faces(engine) or more
