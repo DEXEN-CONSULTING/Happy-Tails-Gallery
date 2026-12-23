@@ -43,6 +43,20 @@
   {% else %}<p class="muted">None found yet. New and older photos are checked in the background, so come back in a while.</p>{% endif %}
 </section>
 {% endif %}
+{% if person.role in ("admin", "owner") %}
+<section class="card">
+  <h2>Sign in with your email</h2>
+  <p class="muted">As {{ "the owner" if person.role == "owner" else "an admin" }}, you can sign in with your email and your own password instead of your PIN.</p>
+  {% set email_note = request.query_params.get("email") %}
+  {% if email_note == "saved" %}<p class="muted">Saved. You can now sign in with {{ person.email }}.</p>{% elif email_note == "taken" %}<p class="error">That email isn't valid or someone else already uses it.</p>{% elif email_note == "password" %}<p class="error">The password needs at least 10 characters, typed the same both times.</p>{% endif %}
+  <form method="post" action="/me/email" class="stack">
+    <label>Email<input type="email" name="email" value="{{ person.email or '' }}" autocomplete="username" required></label>
+    <label>{{ "New password (leave empty to keep it)" if person.password_hash else "Password" }}<input type="password" name="password" autocomplete="new-password" minlength="10"{% if not person.password_hash %} required{% endif %}></label>
+    <label>Same password again<input type="password" name="again" autocomplete="new-password"></label>
+    <button class="primary" type="submit">Save</button>
+  </form>
+</section>
+{% endif %}
 <p><a href="/crew">See the crew in photos</a></p>
 {% endif %}
 {% endblock %}

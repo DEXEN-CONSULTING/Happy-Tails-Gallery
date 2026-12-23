@@ -67,11 +67,12 @@
   <h2>Everyone</h2>
   {% if people %}
   <table class="people-table">
-    <thead><tr><th>Name</th><th>Role</th><th>New PIN</th><th>Can sign in</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Email sign-in</th><th>Role</th><th>New PIN</th><th>Can sign in</th><th></th></tr></thead>
     <tbody>
       {% for person in people %}
       <tr>
         <td><strong>{{ person.name }}</strong></td>
+        <td class="muted small-text">{{ person.email or "—" }}</td>
         <td><select name="role" form="person-{{ person.id }}">{% for key, label in roles.items() %}<option value="{{ key }}"{% if person.role == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
         <td><input name="pin" form="person-{{ person.id }}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="{{ 'Keep current' if person.pin_hash else 'No PIN yet: set one' }}"></td>
         <td><label class="check"><input type="checkbox" name="active" form="person-{{ person.id }}"{% if person.active %} checked{% endif %}> Yes</label></td>

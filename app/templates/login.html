@@ -22,6 +22,15 @@
     <button class="primary" type="submit">Sign in</button>
   </form>
   {% if people %}</details>{% endif %}
+  <details class="owner-login"{% if email_error %} open{% endif %}>
+    <summary>Admins: sign in with your email</summary>
+    <form method="post" action="/login/email" class="stack">
+      <label>Email<input type="email" name="email" autocomplete="username" required></label>
+      <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+      {% if email_error %}<p class="error">That email or password didn't work. After 5 tries it waits 5 minutes.</p>{% endif %}
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+  </details>
   {% if guest_on %}
   <form method="post" action="/login/guest" class="guest-enter">
     <button class="button block" type="submit">Enter as guest</button>

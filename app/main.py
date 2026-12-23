@@ -38,7 +38,7 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")
 VARIANT_SIZES = {"web": 2048, "thumb": 720}
 SIZES = ["Small", "Medium", "Large"]
-ROLES = {"staff": "Volunteer or staff", "admin": "Admin"}
+ROLES = {"staff": "Volunteer or staff", "admin": "Admin", "owner": "Owner (main admin)"}
 ACTIONS = {"check_in": "Check dogs in", "check_out": "Check dogs out"}
 PIN_TRIES = 5
 PIN_LOCK = timedelta(minutes=5)
@@ -93,6 +93,8 @@ with engine.begin() as connection:
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
     connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS excluded VARCHAR(20) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
+    connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS email VARCHAR(200) UNIQUE"))
+    connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS password_hash VARCHAR(200) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_zone VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS flags VARCHAR(80) NOT NULL DEFAULT ''"))
@@ -265,7 +267,7 @@ def permissions(request: Request, db: Session, role: str = ""):
         return {action: False for action in ACTIONS}
     role = role or ("admin" if request.session.get("admin") else "staff")
     saved = {row.action: row.allowed for row in db.scalars(select(RolePermission).where(RolePermission.role == role))}
-    return {action: role == "admin" or saved.get(action, True) for action in ACTIONS}
+    return {action: role in ("admin", "owner") or saved.get(action, True) for action in ACTIONS}
 
 
 def get_dog(dog_id: int, db: Session):
@@ -473,6 +475,31 @@ def login(request: Request, password: str = Form(...), db: Session = Depends(get
     return templates.TemplateResponse(request, "login.html", {"error": True, "people": people, "guest_on": bool(setting("guest_token", db))}, status_code=401)
 
 
+@app.post("/login/email")
+def email_login(request: Request, email: str = Form(...), password: str = Form(...), db: Session = Depends(get_db)):
+    person = db.scalar(select(Person).where(func.lower(Person.email) == email.strip().lower(), Person.active.is_(True), Person.role.in_(("admin", "owner"))))
+    now = datetime.now(UTC)
+    locked = person and person.locked_until and person.locked_until.replace(tzinfo=person.locked_until.tzinfo or UTC) > now
+    if person and not locked and check_pin(password, person.password_hash):
+        person.failed_attempts = 0
+        person.locked_until = None
+        db.commit()
+        request.session.clear()
+        request.session["admin"] = True
+        request.session["person"] = person.name
+        request.session["person_id"] = person.id
+        request.session["role"] = person.role
+        return RedirectResponse("/", status_code=303)
+    if person and not locked:
+        person.failed_attempts += 1
+        if person.failed_attempts >= PIN_TRIES:
+            person.failed_attempts = 0
+            person.locked_until = now + PIN_LOCK
+        db.commit()
+    people = db.scalars(select(Person).where(Person.active.is_(True), Person.pin_hash != "").order_by(Person.name)).all()
+    return templates.TemplateResponse(request, "login.html", {"email_error": True, "people": people, "guest_on": bool(setting("guest_token", db))}, status_code=401)
+
+
 @app.get("/login/{person_id}")
 def pin_form(request: Request, person_id: int, db: Session = Depends(get_db)):
     person = db.get(Person, person_id)
@@ -493,9 +520,10 @@ def pin_login(request: Request, person_id: int, pin: str = Form(...), db: Sessio
         person.locked_until = None
         db.commit()
         request.session.clear()
-        request.session["admin" if person.role == "admin" else "staff"] = True
+        request.session["admin" if person.role in ("admin", "owner") else "staff"] = True
         request.session["person"] = person.name
         request.session["person_id"] = person.id
+        request.session["role"] = person.role
         return RedirectResponse("/", status_code=303)
     if not locked:
         person.failed_attempts += 1
@@ -661,6 +689,23 @@ def my_profile(request: Request, db: Session = Depends(get_db)):
     photos = photos_of(person, db) if person and person.faces_on else []
     refs = person.refs if person else []
     return templates.TemplateResponse(request, "me.html", {"person": person, "photos": photos, "ready": sum(ref.found is True for ref in refs), "waiting": sum(ref.found is None for ref in refs), "no_face": sum(ref.found is False for ref in refs)})
+
+
+@app.post("/me/email", dependencies=[Depends(require_admin)])
+def set_email_login(request: Request, email: str = Form(...), password: str = Form(""), again: str = Form(""), db: Session = Depends(get_db)):
+    person = signed_in_person(request, db)
+    email = email.strip().lower()
+    if not person or person.role not in ("admin", "owner"):
+        return RedirectResponse("/me?email=admin", status_code=303)
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or db.scalar(select(Person.id).where(func.lower(Person.email) == email, Person.id != person.id)):
+        return RedirectResponse("/me?email=taken", status_code=303)
+    if (password or not person.password_hash) and (len(password) < 10 or password != again):
+        return RedirectResponse("/me?email=password", status_code=303)
+    person.email = email
+    if password:
+        person.password_hash = hash_pin(password)
+    db.commit()
+    return RedirectResponse("/me?email=saved", status_code=303)
 
 
 @app.post("/me/faces", dependencies=[Depends(require_staff)])
