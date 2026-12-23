@@ -72,7 +72,7 @@
   <button type="button" class="round close viewer-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <div class="viewer-bar">
     <button type="button" class="round" data-prev aria-label="Previous photo" title="Previous photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-    {% if collect %}<button type="button" class="round like-button" data-flag="liked" data-on="Liked" data-off="Like" aria-pressed="false" title="Like"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="sr-only" data-label>Like</span></button><span class="viewer-likes" data-likes-line data-me="{{ request.session.person }}" hidden></span>{% endif %}
+    {% if collect %}<button type="button" class="round like-button" data-flag="liked" data-on="Liked" data-off="Like" aria-pressed="false" title="Like"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="sr-only" data-label>Like</span></button>{% endif %}
     {% if not has_menu %}<a class="button" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download</a>{% endif %}
     {% if has_menu %}
     <div class="viewer-menu" data-viewer-menu>
@@ -80,6 +80,7 @@
       <div class="viewer-menu-panel sheet" data-viewer-menu-panel hidden>
         <span class="sheet-handle" aria-hidden="true"></span>
         <div class="sheet-page" data-sheet-page="main">
+          {% if collect %}<p class="muted small-text" data-likes-line data-me="{{ request.session.person }}" hidden></p>{% endif %}
           <a class="sheet-row" data-download-link download><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download</span></a>
           {% if collect or references is defined %}
           <div class="sheet-quick">

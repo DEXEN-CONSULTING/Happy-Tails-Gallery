@@ -1600,7 +1600,6 @@ dialog { overscroll-behavior: contain; }
 .like-button[aria-pressed="true"] svg { fill: #ff6b81; stroke: #ff6b81; }
 .like-button.is-popping svg { animation: like-pop 0.35s ease-out; }
 @media (prefers-reduced-motion: reduce) { .like-button.is-popping svg { animation: none; } }
-.viewer-likes { color: rgba(255, 255, 255, 0.85); font-size: 0.85rem; max-width: 40vw; }
 
 /* Mac sync: each choice is a card, radio on the left, the whole card selectable */
 .stack .sync-modes label, .sync-modes label { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: start; gap: 12px; padding: 14px 16px; border: 1.5px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); font-weight: 400; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
