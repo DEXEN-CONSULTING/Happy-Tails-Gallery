@@ -1575,3 +1575,8 @@ dialog { overscroll-behavior: contain; }
 .kc-grid .kc-slip > span + span::before { content: " · "; }
 .kc-grid .kc:has(.kc-alert) .kc-slip { left: 52%; max-width: 36%; margin: 0; }
 .kc-grid .kc-body { height: 100%; }
+.tcard-who { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 9px 1px 6px; border-radius: 999px; background: var(--lake-tint); color: var(--lake-dark); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcard-who .icon { width: 15px; height: 15px; }
+.tcard-who-all { background: rgba(0, 0, 0, 0.05); color: var(--muted); font-weight: 600; }
+.lane-task-todo .tcard-open, .lane-task-doing .tcard-open { min-height: 124px; }
+.tcard-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }

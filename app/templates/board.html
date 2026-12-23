@@ -345,10 +345,11 @@
             {% if key == "done" %}<span class="task-rank tcard-done" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>{% else %}<span class="task-rank" aria-hidden="true">{{ task.rank }}</span>{% endif %}
             <span class="tcard-main">
               <span class="tcard-title">{{ task.title }}</span>
-              {% if task.at or task.dog %}<span class="tcard-meta">
+              <span class="tcard-meta">
                 {% if task.at %}<span class="tcard-at"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>{{ task.at }}</span>{% endif %}
                 {% if task.dog %}<span class="tcard-dog">{% if tthumbs.get(task.dog_id) %}<img src="{{ small_url(tthumbs[task.dog_id]) }}" alt="" loading="lazy">{% else %}<svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>{% endif %}{{ task.dog }}</span>{% endif %}
-              </span>{% endif %}
+                <span class="tcard-who{% if not task.assignee %} tcard-who-all{% endif %}"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg>{{ task.assignee or "Everyone" }}</span>
+              </span>
               {% if task.zone %}<span class="tcard-zone">{{ task.zone }}</span>{% endif %}
               {% if found %}<span class="change-pip">{{ found[0].by }} changed this</span>{% endif %}
             </span>
@@ -383,7 +384,7 @@
       {% if task.at %}<div><dt>Time</dt><dd>{{ task.at }}</dd></div>{% endif %}
       {% if task.zone %}<div><dt>Spot</dt><dd>{{ task.zone }}</dd></div>{% endif %}
       {% if task.dog %}<div><dt>Dog</dt><dd><a class="link" href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a></dd></div>{% endif %}
-      <div><dt>Who</dt><dd>{{ task.assignee or "Anyone" }}</dd></div>
+      <div><dt>Who</dt><dd>{{ task.assignee or "Everyone" }}</dd></div>
       {% if task.due %}<div><dt>Due</dt><dd>{{ task.due|board_date }}</dd></div>{% endif %}
       {% if task.by %}<div><dt>Added by</dt><dd>{{ task.by }}</dd></div>{% endif %}
     </dl>
