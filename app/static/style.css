@@ -1417,6 +1417,11 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .mv-open:focus-visible { outline: none; }
 .mv-open:focus-visible .mv-body { outline: 3px solid var(--lake); outline-offset: 3px; }
 .mv-sheet-where { margin: 0 0 6px; font-size: 1.05rem; }
+.mv:has(.mv-quick) .mv-body { padding-bottom: 60px; }
+.mv-quick { position: absolute; right: 10px; bottom: 10px; z-index: 2; margin: 0; }
+.mv-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 10px 0 14px; }
+.mv-mark p.mv-state { margin: 0; font-size: 1rem; }
+.mv-mark .primary .icon { width: 18px; height: 18px; stroke-width: 3; }
 .mv-note-form { display: grid; gap: 10px; margin: 14px 0; }
 .mv-note-form label { display: grid; gap: 4px; font-weight: 600; }
 .card-sheet .move-notes { margin: 0; }

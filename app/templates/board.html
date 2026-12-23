@@ -196,7 +196,7 @@
         <ul class="kc-grid mv-grid">
           {% for event in list %}
           {% set found = changed.get("dog:" ~ event.dog_id, [])|selectattr("area", "equalto", "in_out")|list %}
-          {% set done = event.past or (today_group and ((kind == "arrives" and event.checked_in) or (kind == "leaves" and not event.checked_in))) %}
+          {% set done = event.done %}
           {% set spot = event.goes_to if kind == "arrives" else event.is_in %}
           <li class="mv mv-{{ kind }}{% if done %} mv-done{% endif %}{% if found %} is-changed{% endif %}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
             <button type="button" class="mv-open" data-card-open="mv-{{ kind }}-{{ event.dog_id }}-{{ event.day }}" aria-label="{{ event.name }}, {{ 'arrives' if kind == 'arrives' else 'goes home' }} {{ event.time or 'with no time set' }}">
@@ -206,12 +206,17 @@
                 {% if mthumbs.get(event.dog_id) %}<img class="kc-photo" src="{{ small_url(mthumbs[event.dog_id]) }}" alt="" loading="lazy">{% else %}<span class="kc-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
                 <span class="mv-text">
                   <strong>{{ event.name }}</strong>
-                  {% if done %}<span class="mv-state"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{{ "Here" if kind == "arrives" else "Gone home" }}</span>{% endif %}
+                  {% if done %}<span class="mv-state"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{{ "Here" if kind == "arrives" else "Gone home" }}{% if event.done_at %} {{ event.done_at }}{% endif %}</span>{% endif %}
                   {% if found %}<span class="change-pip">{{ found[0].by }} changed this</span>{% endif %}
                 </span>
                 <span class="mv-spot{% if not spot %} mv-spot-none{% endif %}">{% if spot %}{{ spot }}{% else %}{{ "No spot yet" if kind == "arrives" else "" }}{% endif %}</span>
               </span>
             </button>
+            {% if can_edit and today_group and not done %}
+            <form method="post" action="/board/in-out" class="mv-quick"><input type="hidden" name="dog_id" value="{{ event.dog_id }}"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="done" value="1"><input type="hidden" name="next" value="/?tab=moves">
+              <button type="submit" class="kc-next{% if kind == 'arrives' %} kc-next-done{% endif %}" aria-label="{{ event.name }} {{ 'arrived' if kind == 'arrives' else 'went home' }}">{{ "Arrived" if kind == "arrives" else "Gone home" }}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></button>
+            </form>
+            {% endif %}
           </li>
           {% endfor %}
         </ul>
@@ -233,6 +238,17 @@
     </div>
     {% if found %}<div class="sheet-changes">{{ change_lines(found) }}{{ seen_form(found) }}</div>{% endif %}
     <p class="mv-sheet-where"><span class="muted">{{ "Goes to" if event.kind == "arrives" else "Is in" }}</span> <strong>{{ (event.goes_to if event.kind == "arrives" else event.is_in) or ("No spot yet" if event.kind == "arrives" else "No spot on the board") }}</strong></p>
+    {% if can_edit %}
+    <form method="post" action="/board/in-out" class="mv-mark">
+      <input type="hidden" name="dog_id" value="{{ event.dog_id }}"><input type="hidden" name="kind" value="{{ event.kind }}"><input type="hidden" name="next" value="/?tab=moves">
+      {% if event.done %}
+      <p class="mv-state"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{{ "Arrived" if event.kind == "arrives" else "Gone home" }}{% if event.done_at %} at {{ event.done_at }}{% endif %}</p>
+      <input type="hidden" name="done" value="0"><button type="submit">{{ "Not here yet" if event.kind == "arrives" else "Still here" }}</button>
+      {% else %}
+      <input type="hidden" name="done" value="1"><button type="submit" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{{ "Arrived" if event.kind == "arrives" else "Gone home" }}</button>
+      {% endif %}
+    </form>
+    {% endif %}
     <h3>Notes</h3>
     {% if event.notes %}<ul class="move-notes">{% for note in event.notes %}<li><span>{{ note.text }}</span><span class="muted small-text">{{ note.by }}</span>{% if can_edit %}<form method="post" action="/board/move-notes/{{ note.id }}/delete" data-confirm="Delete this note?"><input type="hidden" name="next" value="/?tab=moves"><button type="submit" class="bround" aria-label="Delete note" title="Delete"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>{% endif %}</li>{% endfor %}</ul>
     {% else %}<p class="muted">No notes yet.</p>{% endif %}

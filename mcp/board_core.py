@@ -586,9 +586,58 @@ def delete_task(conn, task_id: int, by: str = ""):
     conn.execute(text("DELETE FROM board_tasks WHERE id = :id"), {"id": task_id})
 
 
+def stamp_local(value):
+    return value.astimezone(TZ).time() if value else None
+
+
+def move_done(dog, kind: str, day: date, today: date):
+    if kind == "arrives":
+        return bool(dog["arrived_at"]) and dog["arrived_at"].astimezone(TZ).date() >= day
+    if dog["left_at"] and dog["left_at"].astimezone(TZ).date() >= day:
+        return not dog["present"]
+    return day == today and not dog["present"]
+
+
+def mark_move(conn, dog_id: int, kind: str, done: bool = True, by: str = "", now: datetime | None = None):
+    if kind not in ("arrives", "leaves"):
+        raise ValueError("kind is arrives or leaves")
+    now = now or local_now(TZ)
+    today = now.astimezone(TZ).date()
+    found = rows(conn, "SELECT id, name, present, arrival, departure, arrived_at, left_at FROM dogs WHERE id = :id", id=dog_id)
+    if not found:
+        raise ValueError("No such dog")
+    dog = found[0]
+    changes, what = {}, ""
+    if kind == "arrives" and done:
+        changes = {"arrived_at": now, "present": True, "left_at": None}
+        if not dog["arrival"] or dog["arrival"] > today:
+            changes["arrival"] = today
+        what = f"Arrived at {clock(now.astimezone(TZ).time())}" + (f" (was due {shown(dog['arrival'])})" if "arrival" in changes and dog["arrival"] else "")
+    elif kind == "arrives":
+        if not dog["arrived_at"]:
+            return dog_id
+        changes = {"arrived_at": None}
+        what = "Arrival mark taken off (not here yet)"
+    elif done:
+        changes = {"left_at": now, "present": False}
+        if not dog["departure"] or dog["departure"] > today:
+            changes["departure"] = today
+        what = f"Went home at {clock(now.astimezone(TZ).time())}" + (f" (was due {shown(dog['departure'])})" if "departure" in changes and dog["departure"] else "")
+    else:
+        if dog["present"] and not dog["left_at"]:
+            return dog_id
+        changes = {"left_at": None, "present": True}
+        what = "Still here (gone home mark taken off)"
+    conn.execute(text(f"UPDATE dogs SET {', '.join(f'{key} = :{key}' for key in changes)} WHERE id = :id"), {**changes, "id": dog_id})
+    if done:
+        conn.execute(text("INSERT INTO dog_visits (dog_id, action, person) VALUES (:id, :action, :person)"), {"id": dog_id, "action": "check_in" if kind == "arrives" else "check_out", "person": (by or "")[:120]})
+    record_change(conn, by, "in_out", what, "dog", dog_id, dog_id)
+    return dog_id
+
+
 def movements(conn, start: date, days: int = 7):
     end = start + timedelta(days=max(1, days) - 1)
-    found = rows(conn, """SELECT id, name, section, arrival_spot, present, arrival, departure, arrival_time, departure_time, feed_note FROM dogs
+    found = rows(conn, """SELECT id, name, section, arrival_spot, present, arrival, departure, arrival_time, departure_time, feed_note, arrived_at, left_at FROM dogs
         WHERE (arrival BETWEEN :start AND :end) OR (departure BETWEEN :start AND :end) ORDER BY lower(name), id""", start=start, end=end)
     notes = {}
     for note in rows(conn, "SELECT id, dog_id, kind, text, author, created_at FROM move_notes WHERE dog_id = ANY(:ids) ORDER BY created_at, id", ids=[dog["id"] for dog in found] or [0]):
@@ -601,6 +650,7 @@ def movements(conn, start: date, days: int = 7):
                     "day": day.isoformat(), "kind": kind, "time": clock(moment), "sort": moment or time(23, 59, 59), "dog_id": dog["id"], "name": dog["name"],
                     "zone": dog["section"] or None, "goes_to": (dog["arrival_spot"] or dog["section"] or None) if kind == "arrives" else None,
                     "is_in": (dog["section"] or None) if kind == "leaves" else None, "checked_in": bool(dog["present"]),
+                    "done": move_done(dog, kind, day, start), "done_at": clock(stamp_local(dog["arrived_at"] if kind == "arrives" else dog["left_at"])) if move_done(dog, kind, day, start) else None,
                     "notes": [note for note in notes.get(dog["id"], []) if note["kind"] in ("any", kind)],
                 })
     events.sort(key=lambda event: (event["day"], event["sort"], event["kind"] != "leaves", event["name"].lower()))

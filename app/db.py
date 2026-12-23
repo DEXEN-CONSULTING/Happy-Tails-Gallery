@@ -82,6 +82,8 @@ class Dog(Base):
     arrival_time: Mapped[dt_time | None] = mapped_column(Time)
     arrival_spot: Mapped[str] = mapped_column(String(80), default="", server_default="")
     departure_time: Mapped[dt_time | None] = mapped_column(Time)
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     flags: Mapped[str] = mapped_column(String(80), default="", server_default="")
     feed_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     eats_last: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

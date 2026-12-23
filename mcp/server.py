@@ -94,6 +94,8 @@ with engine.begin() as connection:
     connection.execute(text("CREATE TABLE IF NOT EXISTS mcp_clients (client_id VARCHAR(200) PRIMARY KEY, data TEXT NOT NULL)"))
     connection.execute(text("CREATE TABLE IF NOT EXISTS mcp_grants (token_hash VARCHAR(64) PRIMARY KEY, kind VARCHAR(20) NOT NULL, client_id VARCHAR(200) NOT NULL, data TEXT NOT NULL, expires_at DOUBLE PRECISION NOT NULL)"))
     connection.execute(text("DELETE FROM mcp_grants WHERE expires_at < :now"), {"now": time.time()})
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS left_at TIMESTAMP WITH TIME ZONE"))
 
 
 def query(sql: str, **params):
@@ -682,6 +684,17 @@ async def add_dog(name: str, zone: str = "", arrived: str = "", arrives_at: str 
 async def get_in_out(days: int = 0) -> dict:
     """Who arrives and who goes home, day by day from today, in order of time (dogs with no time last that day). days defaults to IN_OUT_DAYS (7)."""
     return {"days": await on_board(lambda connection: board.movements(connection, board.local_now(LOCAL_TZ).date(), days or board.MOVES_DAYS))}
+
+
+@mcp.tool(annotations=writes("Mark arrived or gone home", destructive=False))
+async def mark_in_out(dog: str, kind: str, done: bool = True) -> dict:
+    """Mark in In & out that a dog arrived (kind arrives) or went home (kind leaves), as the crew says it. It takes the time now. Going home takes the dog off the feeding board and keeps its record; arriving puts it on. done false takes the mark off (not here yet, or still here)."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog)
+        board.mark_move(connection, dog_id, kind, done, by=acting.get()["by"])
+        info = board.rows(connection, "SELECT name, present, arrived_at, left_at FROM dogs WHERE id = :id", id=dog_id)[0]
+        return {"dog_id": dog_id, "name": info["name"], "checked_in": bool(info["present"]), "arrived_at": info["arrived_at"].isoformat(timespec="minutes") if info["arrived_at"] else None, "went_home_at": info["left_at"].isoformat(timespec="minutes") if info["left_at"] else None}
+    return await on_board(work)
 
 
 @mcp.tool(annotations=writes("Add an In & out note", destructive=False))

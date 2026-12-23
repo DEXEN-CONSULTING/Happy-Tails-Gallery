@@ -121,6 +121,8 @@ with engine.begin() as connection:
     connection.execute(text("INSERT INTO board_task_done (task_id, title, assignee, done_at) SELECT id, title, assignee, done_at FROM board_tasks WHERE done_at IS NOT NULL ON CONFLICT DO NOTHING"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_time TIME"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_time TIME"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS left_at TIMESTAMP WITH TIME ZONE"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
     if "box" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
@@ -852,6 +854,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
             day_value = date.fromisoformat(group["day"])
             for event in group["events"]:
                 event["past"] = offset == 0 and event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()
+                event["today"] = offset == 0
             moves.append({"label": "Today" if offset == 0 else "Tomorrow" if offset == 1 else day_value.strftime("%A"), "date": day_value.strftime("%b %-d"), "events": group["events"]})
     shift_days, crew = [], []
     with engine.connect() as conn:
@@ -971,6 +974,17 @@ def board_move_note(request: Request, dog_id: int = Form(...), note: str = Form(
             board_core.update_dog(conn, dog_id, arrival_spot=goes_to, by=actor(request))
         if note.strip():
             board_core.add_move_note(conn, dog_id, note, kind, actor(request))
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=moves", status_code=303)
+
+
+@app.post("/board/in-out", dependencies=[Depends(require_board_writer)])
+def board_in_out(request: Request, dog_id: int = Form(...), kind: str = Form(...), done: str = Form("1"), next: str = Form("/?tab=moves")):
+    if kind not in ("arrives", "leaves"):
+        raise HTTPException(status_code=400)
+    with engine.begin() as conn:
+        board_core.mark_move(conn, dog_id, kind, done == "1", actor(request), datetime.now(LOCAL_TZ))
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=moves", status_code=303)
 
 
@@ -3449,7 +3463,7 @@ def display_context():
     moves = []
     for offset, group in enumerate(days):
         for event in group["events"]:
-            past = offset == 0 and ((event["kind"] == "arrives" and event["checked_in"]) or (event["kind"] == "leaves" and not event["checked_in"]) or (event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()))
+            past = offset == 0 and (event["done"] or (event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()))
             moves.append(event | {"label": "Today" if offset == 0 else "Tomorrow", "past": bool(past)})
     upcoming = [event for event in moves if not event["past"]]
     zones = [{"name": lane["name"], "cards": [card for card in lane["cards"] if card["eats_now"]]} for lane in board["zones"]]
