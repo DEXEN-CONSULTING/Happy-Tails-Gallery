@@ -129,6 +129,7 @@ with engine.begin() as connection:
 board_seed.seed(engine)
 board_seed.seed_times(engine)
 board_seed.merge_zones(engine)
+board_seed.board_spots_only(engine)
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0

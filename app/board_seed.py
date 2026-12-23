@@ -157,3 +157,17 @@ def merge_zones(engine):
                 conn.execute(text("INSERT INTO sections (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
         conn.execute(text("UPDATE dogs SET section = board_zone WHERE board_zone != ''"))
         conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": ZONES_KEY, "value": "2026-12-23"})
+
+
+BOARD_ONLY_KEY = "zones_board_only"
+
+
+def board_spots_only(engine):
+    with engine.begin() as conn:
+        if core.rows(conn, "SELECT 1 FROM app_settings WHERE name = :name", name=BOARD_ONLY_KEY):
+            return
+        conn.execute(text("""UPDATE dogs SET section = '' WHERE board_zone = '' AND section != ''
+            AND id NOT IN (SELECT dog_id FROM board_changes WHERE dog_id IS NOT NULL AND what LIKE 'Spot:%')"""))
+        conn.execute(text("""DELETE FROM sections WHERE name NOT IN (SELECT name FROM board_zones)
+            AND name NOT IN (SELECT section FROM dogs) AND name NOT IN (SELECT zone FROM board_tasks)"""))
+        conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": BOARD_ONLY_KEY, "value": "2026-12-23"})
