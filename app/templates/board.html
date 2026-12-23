@@ -52,8 +52,8 @@
 <div class="board-page wide">
   <header class="board-head">
     <div>
-      {% if tab == "feed" %}<p class="board-kicker">{{ meals[meal] }} round · {{ day.strftime("%A, %b %-d") }}</p>{% elif tab == "moves" %}<p class="board-kicker">Who arrives and who goes home, by time</p>{% else %}<p class="board-kicker">Responsibilities, most important first</p>{% endif %}
-      <h1>{{ "Feeding" if tab == "feed" else "In & out" if tab == "moves" else "Kanban" }}</h1>
+      {% if tab == "feed" %}<p class="board-kicker">{{ meals[meal] }} round · {{ day.strftime("%A, %b %-d") }}</p>{% elif tab == "moves" %}<p class="board-kicker">Who arrives and who goes home, by time</p>{% elif tab == "shifts" %}<p class="board-kicker">Who helps when, and what they're on</p>{% else %}<p class="board-kicker">Responsibilities, most important first</p>{% endif %}
+      <h1>{{ "Feeding" if tab == "feed" else "In & out" if tab == "moves" else "Shifts" if tab == "shifts" else "Kanban" }}</h1>
     </div>
   </header>
 
@@ -61,6 +61,7 @@
     <a href="/"{% if tab == "feed" %} aria-current="page"{% endif %}>Feeding</a>
     <a href="/?tab=tasks"{% if tab == "tasks" %} aria-current="page"{% endif %}>Kanban{% if tasks.todo or tasks.doing %} <span class="tab-count">{{ tasks.todo|length + tasks.doing|length }}</span>{% endif %}</a>
     <a href="/?tab=moves"{% if tab == "moves" %} aria-current="page"{% endif %}>In &amp; out</a>
+    <a href="/?tab=shifts"{% if tab == "shifts" %} aria-current="page"{% endif %}>Shifts</a>
   </nav>
 
   {% if tab == "feed" %}
@@ -172,6 +173,50 @@
   </section>
   {% endfor %}
   <p class="muted small-text">Times come from the kennel cards. Tell Claude a time, or set it on the dog's feeding sheet.</p>
+  {% elif tab == "shifts" %}
+  <datalist id="crew">{% for name in crew %}<option value="{{ name }}">{% endfor %}</datalist>
+  {% if request.query_params.get("error") == "name" %}<p class="error">Write the volunteer's name to add them to a shift.</p>{% endif %}
+  {% for group in shift_days %}
+  <section class="shift-day">
+    <h2>{{ group.label }} <span class="muted">{{ group.date }}</span></h2>
+    <div class="shift-grid">
+      {% for shift in group.shifts %}
+      <article class="shift{% if shift.now %} shift-now{% endif %}">
+        <header><strong>{{ shift.name }}</strong><span class="muted">{{ shift.starts }} – {{ shift.ends }}</span>{% if shift.now %}<span class="shift-live">On now</span>{% endif %}</header>
+        {% if shift.people %}
+        <ul class="shift-people">
+          {% for person in shift.people %}
+          <li class="{% if person.checked_in and not person.checked_out %}is-in{% elif person.checked_out %}is-out{% endif %}">
+            <div class="shift-person">
+              <span class="shift-name">{{ person.name }}</span>
+              <span class="muted small-text">{% if person.checked_out %}Left at {{ person.checked_out }}{% elif person.checked_in %}Here since {{ person.checked_in }}{% else %}Signed up{% endif %}</span>
+            </div>
+            {% if not request.session.guest %}
+            <div class="shift-actions">
+              {% if not person.checked_in %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="in"><button type="submit" class="chip-button">Check in</button></form>
+              {% elif not person.checked_out %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="out"><button type="submit" class="chip-button chip-quiet">Check out</button></form>{% endif %}
+              {% if not person.checked_in %}<form method="post" action="/board/shifts" data-confirm="Take {{ person.name }} off this shift?"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="leave"><button type="submit" class="bround" aria-label="Take {{ person.name }} off" title="Take off"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>{% endif %}
+            </div>
+            {% endif %}
+            {% if person.tasks %}<ul class="shift-tasks">{% for task in person.tasks %}<li>{{ task.title }}{% if task.column == "doing" %} <span class="muted">· doing</span>{% endif %}</li>{% endfor %}</ul>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}<p class="muted small-text">Nobody yet.</p>{% endif %}
+        {% if not request.session.guest %}
+        <form method="post" action="/board/shifts" class="add-row shift-join">
+          <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
+          <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
+          <input id="join-{{ group.day }}-{{ loop.index }}" name="person" list="crew" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off">
+          <button type="submit" class="button">Add</button>
+        </form>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  <p class="muted small-text">Shift names and times come from the SHIFTS setting. Kanban tasks with someone's name show under them here.</p>
   {% else %}
   {% if not request.session.guest %}
   <form method="post" action="/board/tasks" class="card task-add">
@@ -185,11 +230,13 @@
         <label>Due<input type="date" name="due"></label>
         <label>Color<select name="color"><option value="">White</option>{% for flag in flag_colors %}<option value="{{ flag }}">{{ flag|capitalize }}</option>{% endfor %}</select></label>
         <label>Why it matters<input name="note" placeholder="Before the owner comes at 4" autocomplete="off"></label>
+        <label>Who<input name="assignee" list="crew" placeholder="Anyone" autocomplete="off"></label>
       </div>
     </details>
   </form>
   <p class="muted small-text kanban-hint">Drag a task by its handle to another column, or up and down to change what goes first.</p>
   {% endif %}
+  <datalist id="crew">{% for name in crew %}<option value="{{ name }}">{% endfor %}</datalist>
   <div class="kanban" data-kanban>
     {% for key, label in columns.items() %}
     <section class="lane lane-task-{{ key }}">
@@ -203,7 +250,7 @@
             <div class="task-main">
               <p class="task-title">{{ task.title }}</p>
               {% if task.note %}<p class="muted small-text">{{ task.note }}</p>{% endif %}
-              <p class="task-meta">{% if task.dog %}<a href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a>{% endif %}{% if task.zone %}<span>{{ task.zone }}</span>{% endif %}{% if task.due %}<span>Due {{ task.due|board_date }}</span>{% endif %}{% if task.by %}<span>{{ task.by }}</span>{% endif %}</p>
+              <p class="task-meta">{% if task.assignee %}<span class="task-who">{{ task.assignee }}</span>{% endif %}{% if task.dog %}<a href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a>{% endif %}{% if task.zone %}<span>{{ task.zone }}</span>{% endif %}{% if task.due %}<span>Due {{ task.due|board_date }}</span>{% endif %}{% if task.by %}<span>{{ task.by }}</span>{% endif %}</p>
             </div>
           </div>
           {% if not request.session.guest %}
@@ -211,6 +258,9 @@
             {% if task.rank > 1 %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="/?tab=tasks"><input type="hidden" name="column" value="{{ key }}"><input type="hidden" name="position" value="{{ task.rank - 1 }}"><button type="submit" class="bround" aria-label="Do {{ task.title }} sooner" title="Sooner"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button></form>{% endif %}
             {% if key != "todo" %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="/?tab=tasks"><input type="hidden" name="column" value="{{ 'todo' if key == 'doing' else 'doing' }}"><button type="submit" class="bround" aria-label="Move back to {{ columns['todo' if key == 'doing' else 'doing'] }}" title="Move back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button></form>{% endif %}
             {% if key != "done" %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="/?tab=tasks"><input type="hidden" name="column" value="{{ 'doing' if key == 'todo' else 'done' }}"><button type="submit" class="bround" aria-label="Move to {{ columns['doing' if key == 'todo' else 'done'] }}" title="Move on"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button></form>{% endif %}
+            <details class="task-assign"><summary class="bround" aria-label="Assign {{ task.title }}" title="Assign"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg></summary>
+              <form method="post" action="/board/tasks/{{ task.id }}/assign" class="add-row"><input type="hidden" name="next" value="/?tab=tasks"><input name="assignee" list="crew" value="{{ task.assignee or '' }}" placeholder="Name, or empty for anyone" aria-label="Who does it" autocomplete="off"><button type="submit" class="button">Save</button></form>
+            </details>
             <form method="post" action="/board/tasks/{{ task.id }}/delete" data-confirm="Delete this task?"><input type="hidden" name="next" value="/?tab=tasks"><button type="submit" class="bround" aria-label="Delete task" title="Delete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button></form>
           </div>
           {% endif %}

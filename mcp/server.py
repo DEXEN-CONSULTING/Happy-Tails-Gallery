@@ -67,6 +67,7 @@ It also runs the feeding board, the app's main screen, and the crew's Kanban of 
 - set_feeding_sheet keeps what each dog eats with the amount for ONE meal and the meal (am or pm) on every line. Never store "x2": "1 patty x2" is one full patty each meal; "2 cups x2" is read as the day's total, so 1 cup each meal, until Lisa confirms. Put anything not yet confirmed in unsure, so the card shows Check with Lisa.
 - Blue flags show by themselves on the day a dog goes home. Other flag colors copy the paper tabs on the cards.
 - get_in_out lists arrivals and departures by time; set times with update_board_card (arrives_at, goes_home_at).
+- get_shifts and set_shift run the volunteer schedule (sign up, check in, check out). A Kanban task can carry an assignee, the volunteer's name.
 - The Kanban has three columns, todo, doing and done, each in priority order (rank 1 goes first). Put what has to happen first at the top, with the reason in its note: list_tasks, add_task, update_task (column and position), delete_task.
 Dog arguments take an id or a name. When a name matches two dogs, the error lists them; ask which one before you go on."""
 
@@ -646,6 +647,29 @@ async def get_in_out(days: int = 0) -> dict:
     return {"days": await on_board(lambda connection: board.movements(connection, board.local_now(LOCAL_TZ).date(), days or board.MOVES_DAYS))}
 
 
+@mcp.tool(annotations=read_only("Get volunteer shifts"))
+async def get_shifts(days: int = 0) -> dict:
+    """Volunteer shifts day by day from today (names and times from the SHIFTS setting), who signed up, who checked in or out and when, the open Kanban tasks assigned to each person, and on_shift_now: who is checked in to the shift happening now."""
+    def work(connection):
+        now = board.local_now(LOCAL_TZ)
+        return {"days": board.shifts(connection, now.date(), days or board.MOVES_DAYS, now), "on_shift_now": board.on_shift(connection, now)}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Change a volunteer's shift"))
+async def set_shift(person: str, shift: str, action: str = "join", day: str = "") -> dict:
+    """Put a volunteer on a shift (action join), check them in (in) or out (out), or take them off (leave). shift is a shift name like Morning or Afternoon; day is YYYY-MM-DD, today or tomorrow (default today). Returns that day's shifts."""
+    def work(connection):
+        chosen = board.as_day(day, LOCAL_TZ) if day else board.local_now(LOCAL_TZ).date()
+        if action == "join":
+            board.join_shift(connection, chosen, shift, person)
+        else:
+            board.mark_shift(connection, chosen, shift, person, action)
+        now = board.local_now(LOCAL_TZ)
+        return {"day": chosen.isoformat(), "shifts": board.shifts(connection, chosen, 1, now)[0]["shifts"]}
+    return await on_board(work)
+
+
 @mcp.tool(annotations=writes("Set the board's spots"))
 async def set_board_zones(names: list[str]) -> dict:
     """Put the board's spots in this order (adding any new ones). Spots left out keep their place after these."""
@@ -668,21 +692,21 @@ async def list_tasks() -> dict:
 
 
 @mcp.tool(annotations=writes("Add a task", destructive=False))
-async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "", position: int | None = None) -> dict:
-    """Add a task to the crew's Kanban. column is todo, doing or done; position is its priority in that column (1 = first, default last); note says why it matters or why it goes first; dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
+async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "", position: int | None = None, assignee: str = "") -> dict:
+    """Add a task to the crew's Kanban. column is todo, doing or done; position is its priority in that column (1 = first, default last); note says why it matters or why it goes first; assignee is the volunteer's name (empty for anyone); dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude", position)
+        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude", position, assignee)
         return {"task_id": task_id, "tasks": board.tasks(connection)}
     return await on_board(work)
 
 
 @mcp.tool(annotations=writes("Update a task"))
-async def update_task(task_id: int, column: str | None = None, position: int | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
-    """Move a task to another column (todo, doing or done) or to another priority (position 1 = first in its column), or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
+async def update_task(task_id: int, column: str | None = None, position: int | None = None, assignee: str | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
+    """Move a task to another column (todo, doing or done) or to another priority (position 1 = first in its column), assign it to a volunteer by name (empty string for anyone), or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position)
+        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position, assignee=assignee)
         return board.tasks(connection)
     return await on_board(work)
 

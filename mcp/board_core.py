@@ -351,7 +351,7 @@ def build_board(conn, day: date, meal: str, cover=None):
 
 def tasks(conn, include_done_days: int = 2):
     since = datetime.now().astimezone() - timedelta(days=include_done_days)
-    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.updated_at
+    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.assignee, t.updated_at
         FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id
         WHERE t."column" != 'done' OR t.updated_at >= :since
         ORDER BY t.position, t.id""", since=since)
@@ -366,6 +366,7 @@ def tasks(conn, include_done_days: int = 2):
         "zone": task["zone"],
         "due": task["due"].isoformat() if task["due"] else None,
         "by": task["created_by"],
+        "assignee": task["assignee"] or None,
     } for rank, task in enumerate([task for task in found if task["col"] == key], start=1)] for key in COLUMNS}
 
 
@@ -377,15 +378,16 @@ def place_task(conn, task_id: int, column: str, index: int | None):
         conn.execute(text('UPDATE board_tasks SET position = :position, "column" = :col WHERE id = :id'), {"position": position, "col": column, "id": other})
 
 
-def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None):
+def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None, assignee: str = ""):
     title = title.strip()
     if not title:
         raise ValueError("A task needs a title")
     if column not in COLUMNS:
         raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
     last = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
-    conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, created_at, updated_at)
-        VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :now, :now)"""), {
+    conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, assignee, created_at, updated_at)
+        VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :assignee, :now, :now)"""), {
+        "assignee": assignee.strip()[:120],
         "title": title[:200], "note": note.strip(), "col": column, "color": color if color in FLAG_COLORS else "", "dog_id": dog_id,
         "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": last, "by": by, "now": datetime.now().astimezone(),
     })
@@ -395,7 +397,7 @@ def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int
     return task_id
 
 
-def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None):
+def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None):
     found = rows(conn, 'SELECT "column" AS col FROM board_tasks WHERE id = :id', id=task_id)
     if not found:
         raise ValueError(f"No task with id {task_id}")
@@ -417,6 +419,8 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
         changes["due"] = date.fromisoformat(due) if due else None
     if color is not None:
         changes["color"] = color if color in FLAG_COLORS else ""
+    if assignee is not None:
+        changes["assignee"] = assignee.strip()[:120]
     changes["updated_at"] = datetime.now().astimezone()
     params = {key.strip('"'): value for key, value in changes.items()}
     conn.execute(text(f"UPDATE board_tasks SET {', '.join(f'{key} = :{key.strip(chr(34))}' for key in changes)} WHERE id = :id"), {**params, "id": task_id})
@@ -441,3 +445,76 @@ def movements(conn, start: date, days: int = 7):
         event.pop("sort")
         by_day.setdefault(event["day"], []).append(event)
     return [{"day": (start + timedelta(days=offset)).isoformat(), "events": by_day.get((start + timedelta(days=offset)).isoformat(), [])} for offset in range((end - start).days + 1)]
+
+
+
+def shift_plan():
+    plan = []
+    for part in os.getenv("SHIFTS", "Morning 7:00-12:00, Afternoon 13:00-18:00").split(","):
+        found = re.fullmatch(r"\s*(.+?)\s+(\S+)\s*-\s*(\S+)\s*", part)
+        if found:
+            plan.append({"name": found.group(1), "starts": parse_time(found.group(2)), "ends": parse_time(found.group(3))})
+    return plan
+
+
+def shift_named(name: str):
+    for shift in shift_plan():
+        if shift["name"].lower() == (name or "").strip().lower():
+            return shift
+    raise ValueError("No shift called " + repr(name) + ". Shifts: " + ", ".join(shift["name"] for shift in shift_plan()))
+
+
+def crew_names(conn):
+    return [row["name"] for row in rows(conn, "SELECT name FROM people WHERE active ORDER BY lower(name)")]
+
+
+def shifts(conn, start: date, days: int = 7, now: datetime | None = None):
+    end = start + timedelta(days=max(1, days) - 1)
+    people = rows(conn, "SELECT id, day, shift, person, checked_in_at, checked_out_at, note FROM shift_people WHERE day BETWEEN :start AND :end ORDER BY lower(person)", start=start, end=end)
+    open_tasks = rows(conn, """SELECT t.id, t.title, t."column" AS col, t.assignee, d.name AS dog FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t."column" != 'done' AND t.assignee != '' ORDER BY t.position, t.id""")
+    plan = shift_plan()
+    result = []
+    for offset in range((end - start).days + 1):
+        day = start + timedelta(days=offset)
+        day_shifts = []
+        for shift in plan:
+            here = [person for person in people if person["day"] == day and person["shift"] == shift["name"]]
+            live = bool(now and now.date() == day and shift["starts"] <= now.time() < shift["ends"])
+            day_shifts.append({
+                "name": shift["name"], "starts": clock(shift["starts"]), "ends": clock(shift["ends"]), "now": live,
+                "people": [{
+                    "id": person["id"], "name": person["person"], "note": person["note"],
+                    "checked_in": clock(person["checked_in_at"].astimezone(now.tzinfo).time()) if person["checked_in_at"] and now else (str(person["checked_in_at"]) if person["checked_in_at"] else None),
+                    "checked_out": clock(person["checked_out_at"].astimezone(now.tzinfo).time()) if person["checked_out_at"] and now else (str(person["checked_out_at"]) if person["checked_out_at"] else None),
+                    "tasks": [{"id": task["id"], "title": task["title"], "column": task["col"], "dog": task["dog"]} for task in open_tasks if task["assignee"].lower() == person["person"].lower()],
+                } for person in here],
+            })
+        result.append({"day": day.isoformat(), "shifts": day_shifts})
+    return result
+
+
+def on_shift(conn, now: datetime):
+    today = [shift for shift in shifts(conn, now.date(), 1, now)[0]["shifts"] if shift["now"]]
+    return [{"shift": shift["name"], "name": person["name"], "checked_in": person["checked_in"]} for shift in today for person in shift["people"] if person["checked_in"] and not person["checked_out"]]
+
+
+def join_shift(conn, day: date, shift: str, person: str, note: str = ""):
+    name, person = shift_named(shift)["name"], person.strip()
+    if not person:
+        raise ValueError("Who is helping? Give a name")
+    found = rows(conn, "SELECT id FROM shift_people WHERE day = :day AND shift = :shift AND lower(person) = lower(:person)", day=day, shift=name, person=person)
+    if found:
+        return found[0]["id"]
+    conn.execute(text("INSERT INTO shift_people (day, shift, person, note, created_at) VALUES (:day, :shift, :person, :note, :now)"), {"day": day, "shift": name, "person": person[:120], "note": note.strip(), "now": datetime.now().astimezone()})
+    return rows(conn, "SELECT max(id) AS id FROM shift_people")[0]["id"]
+
+
+def mark_shift(conn, day: date, shift: str, person: str, action: str):
+    entry = join_shift(conn, day, shift, person)
+    column = {"in": "checked_in_at", "out": "checked_out_at"}.get(action)
+    if action == "leave":
+        conn.execute(text("DELETE FROM shift_people WHERE id = :id"), {"id": entry})
+    elif column:
+        conn.execute(text(f"UPDATE shift_people SET {column} = :now WHERE id = :id"), {"now": datetime.now().astimezone(), "id": entry})
+    else:
+        raise ValueError("action must be in, out or leave")

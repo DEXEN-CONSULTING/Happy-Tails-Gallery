@@ -98,6 +98,7 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS flags VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feed_note TEXT NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS eats_last BOOLEAN NOT NULL DEFAULT false"))
+    connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS assignee VARCHAR(120) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_time TIME"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_time TIME"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
@@ -729,7 +730,7 @@ def board_args(request: Request, day: str, meal: str):
 
 def board_back(day: date, meal: str, tab: str = ""):
     params = [] if (day, meal) == board_core.current_round(LOCAL_TZ) else [f"day={day.isoformat()}", f"meal={meal}"]
-    if tab in ("tasks", "moves"):
+    if tab in ("tasks", "moves", "shifts"):
         params.append(f"tab={tab}")
     return "/" + ("?" + "&".join(params) if params else "")
 
@@ -756,8 +757,17 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
             for event in group["events"]:
                 event["past"] = offset == 0 and event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()
             moves.append({"label": "Today" if offset == 0 else "Tomorrow" if offset == 1 else day_value.strftime("%A"), "date": day_value.strftime("%b %-d"), "events": group["events"]})
+    shift_days, crew = [], []
+    with engine.connect() as conn:
+        crew = board_core.crew_names(conn)
+        if tab == "shifts":
+            shift_days = board_core.shifts(conn, now.date(), board_core.MOVES_DAYS, now)
+    for offset, group in enumerate(shift_days):
+        day_value = date.fromisoformat(group["day"])
+        group.update(label="Today" if offset == 0 else "Tomorrow" if offset == 1 else day_value.strftime("%A"), date=day_value.strftime("%b %-d"))
     return templates.TemplateResponse(request, "board.html", {
-        "board": board, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
+        "shift_days": shift_days, "crew": crew, "me": request.session.get("person") or "",
+        "board": board, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
@@ -799,10 +809,30 @@ def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), 
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
 
 
-@app.post("/board/tasks", dependencies=[Depends(require_staff)])
-def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), next: str = Form("/?tab=tasks")):
+@app.post("/board/shifts", dependencies=[Depends(require_staff)])
+def board_shift(request: Request, day: str = Form(...), shift: str = Form(...), action: str = Form("join"), person: str = Form(""), next: str = Form("/?tab=shifts")):
+    name = person.strip() or request.session.get("person") or ""
+    if not name:
+        return RedirectResponse("/?tab=shifts&error=name", status_code=303)
     with engine.begin() as conn:
-        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, "", due, color, actor(request))
+        if action == "join":
+            board_core.join_shift(conn, date.fromisoformat(day), shift, name)
+        else:
+            board_core.mark_shift(conn, date.fromisoformat(day), shift, name, action)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=shifts", status_code=303)
+
+
+@app.post("/board/tasks/{task_id}/assign", dependencies=[Depends(require_staff)])
+def board_assign_task(task_id: int, assignee: str = Form(""), next: str = Form("/?tab=tasks")):
+    with engine.begin() as conn:
+        board_core.update_task(conn, task_id, assignee=assignee)
+    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
+
+
+@app.post("/board/tasks", dependencies=[Depends(require_staff)])
+def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), assignee: str = Form(""), next: str = Form("/?tab=tasks")):
+    with engine.begin() as conn:
+        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, "", due, color, actor(request), assignee=assignee)
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 
