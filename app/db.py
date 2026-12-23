@@ -419,6 +419,9 @@ class BoardTask(Base):
     assignee: Mapped[str] = mapped_column(String(120), default="", server_default="")
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     planned_at: Mapped[dt_time | None] = mapped_column(Time)
+    repeat: Mapped[str] = mapped_column(String(4), default="", server_default="")
+    round_day: Mapped[date | None] = mapped_column(Date)
+    round_meal: Mapped[str | None] = mapped_column(String(2))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -446,6 +449,17 @@ class MoveNote(Base):
     text: Mapped[str] = mapped_column(Text)
     author: Mapped[str] = mapped_column(String(120), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BoardTaskDone(Base):
+    __tablename__ = "board_task_done"
+    __table_args__ = (UniqueConstraint("task_id", "done_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(Integer, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    assignee: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    done_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class BoardChange(Base):

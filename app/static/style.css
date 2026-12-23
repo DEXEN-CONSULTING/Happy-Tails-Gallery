@@ -1584,3 +1584,7 @@ dialog { overscroll-behavior: contain; }
 .task-empty[hidden] { display: none; }
 .shift-join-me { display: block; margin-top: 8px; }
 .shift-join-me .primary { width: 100%; min-height: 52px; }
+
+.tcard-late { padding: 1px 8px; border-radius: 999px; background: #fdecea; color: var(--danger); font-weight: 600; font-size: .78rem; }
+.tcard-repeat { color: var(--muted); font-size: .78rem; }
+.task-repeat select { width: 100%; }

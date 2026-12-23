@@ -16,7 +16,7 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 - Every change on the boards (a card's spot, tags, dates or sheet, a round note, Kanban tasks added, edited, reprioritized or deleted, In & out notes, spots) goes through one log, `board_core.record_change`, with who made it. Each person sees what others changed in the last `CHANGES_HOURS` outlined in blue, with "Lisa changed this: …" on hover, until they mark it reviewed; reviewing only clears it for that person. Everyday ticks (Ready, Fed, portions moved, tasks moved between columns, shift check-ins) are logged too but not outlined. Functions in `board_core.CHANGE_LISTENERS` get every change, ready for notifications. Admins can also step back through the last `HISTORY_ROUNDS` feeding rounds, with the Kanban tasks done in each.
 - `/display` (admins): **Live screen** for a phone, tablet or TV that nobody touches. No buttons: it shows dogs here, the feeding round by spot, who comes and goes, what the crew is doing, who is on shift and the latest changes, and checks the server every `DISPLAY_REFRESH_SECONDS` (default 30), flipping the cards that changed. It reloads itself every `DISPLAY_RELOAD_HOURS` (default 6), at each new round and after a deploy, and keeps the screen awake where the browser allows it.
 - `/?tab=shifts`: **Shifts**: each day's volunteer shifts; volunteers add themselves, check in and check out, and see the Kanban tasks with their name. Who is checked in now is ready for future notifications.
-- `/?tab=tasks`: **Kanban** of responsibilities (walk a dog, feed one after its pill…): To do, Doing and Done, each in priority order, number 1 first. Drag a task by its handle to another column or up and down.
+- `/?tab=tasks`: **Kanban** of responsibilities (walk a dog, feed one after its pill…): To do, Doing and Done, each in priority order, number 1 first. Drag a task by its handle to another column or up and down. It turns over with the feeding rounds: Done only shows the current round, a task set to repeat every morning, every evening or every round comes back to To do by itself when its round starts, and a task not finished in its round carries a tag like From this morning or From yesterday.
 - `/dogs/{id}/feeding`: the dog's feeding sheet: one line per thing per meal, with the amount for that meal (never "x2"), where it's kept (FR, F1 to F6), medicine, and anything still to confirm, plus its spot, flags, go-home date and what to always remember.
 - `/dogs`: all dogs grouped by section, with search, **Upload photos** and **Add a dog**.
 - `/upload`: pick the dog, then choose photos from the phone. They upload one by one with progress.
@@ -37,7 +37,8 @@ The MCP server (`mcp/`) reads and writes the board with the same code as the app
 | `feed_items` | `dog_id`, `meal` (am, pm), `kind` (food, medicine, extra), `spot`, `amount` (for that meal), `what`, `note`, `unsure`, `position` |
 | `board_zones` | `name`, `position` |
 | `board_cards` | `day`, `meal`, `dog_id`, `status` (pending, ready, fed), `note`, `restocked`, `updated_by`, `updated_at` |
-| `board_tasks` | `title`, `note`, `column` (todo, doing, done), `color`, `dog_id`, `zone`, `due`, `position`, `created_by` |
+| `board_tasks` | `title`, `note`, `column` (todo, doing, done), `color`, `dog_id`, `zone`, `due`, `position`, `created_by`, `repeat` (am, pm, both), `round_day` and `round_meal` (the round it belongs to) |
+| `board_task_done` | one row each time a task moves to Done, for the round history |
 | `board_changes` | `at`, `by_name`, `area` (feeding, tasks, in_out, shifts), `what`, `target` (dog, task, zone, shift), `target_id`, `dog_id`, `routine` |
 | `people` | a name typed in Who does it or a shift that isn't a user yet adds one with no PIN (`pin_hash` empty); they can't sign in and don't show on the sign-in page until an admin sets a PIN on People |
 | `board_change_seen` | `change_id`, `viewer`, `seen_at`: who reviewed each change |
@@ -74,6 +75,8 @@ Each crew member can turn this on in My profile, for themselves only, after a sh
 | `FEEDING_MORNING_START`, `FEEDING_EVENING_START` | When the morning and evening feeding rounds start and the board starts over, like `5:00` and `13:00` (defaults). Before the morning start the board still shows the night before's evening round. Set them on the app and the MCP server |
 | `FEEDING_MORNING_IF_ARRIVING_BEFORE`, `FEEDING_EVENING_IF_LEAVING_FROM` | On an arrival day the dog shows in the morning round only if it arrives before this time (default `13:00`); on a go-home day it shows in the evening round only if it leaves at or after this time (default `17:00`). Dogs with no time show in both |
 | `IN_OUT_DAYS` | How many days In & out and Shifts list, from today. Default 7 |
+| `KANBAN_DONE_ROUNDS` | How many feeding rounds the Kanban's Done column shows, counting the current one. Default 1: Done starts empty at each round, and what was finished stays in the admin's round history |
+| `KANBAN_LATE_TAGS` | `off` stops tagging unfinished tasks with the round they come from (From this morning, From yesterday…). Default on |
 | `CHANGES_HOURS` | How far back changes stay outlined for review on the boards. Default 24 |
 | `HISTORY_ROUNDS` | How many past feeding rounds admins can look back at (read only). Older rounds are deleted. Default 5 |
 | `SHIFTS` | The volunteer shifts each day, as `Name start-end` separated by commas. Default `Morning 7:00-12:00, Afternoon 13:00-18:00`. Set it on the app and the MCP server |

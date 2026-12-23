@@ -102,6 +102,10 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_spot VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS done_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS planned_at TIME"))
+    connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS repeat VARCHAR(4) NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS round_day DATE"))
+    connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS round_meal VARCHAR(2)"))
+    connection.execute(text("INSERT INTO board_task_done (task_id, title, assignee, done_at) SELECT id, title, assignee, done_at FROM board_tasks WHERE done_at IS NOT NULL ON CONFLICT DO NOTHING"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_time TIME"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_time TIME"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
@@ -760,6 +764,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         return RedirectResponse("/" + (f"?tab={tab}" if tab in ("tasks", "moves", "shifts") else ""), status_code=303)
     with engine.begin() as conn:
         board_core.prune_rounds(conn, LOCAL_TZ)
+        board_core.roll_tasks(conn, *board_core.current_round(LOCAL_TZ))
     history = None
     if request.session.get("admin"):
         place = allowed.index((chosen, meal))
@@ -804,7 +809,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         "shift_days": shift_days, "crew": crew, "me": request.session.get("person") or "", "history": history,
         "can_edit": can_edit_board(request), "changes": pending, "changed": changed,
         "board": board, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
-        "meals": board_core.MEALS, "statuses": board_core.STATUSES, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
+        "meals": board_core.MEALS, "statuses": board_core.STATUSES, "repeats": board_core.REPEATS, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
     })
@@ -918,16 +923,16 @@ def board_delete_move_note(request: Request, note_id: int, next: str = Form("/?t
 
 
 @app.post("/board/tasks/{task_id}/assign", dependencies=[Depends(require_board_writer)])
-def board_assign_task(request: Request, task_id: int, assignee: str = Form(""), next: str = Form("/?tab=tasks")):
+def board_assign_task(request: Request, task_id: int, assignee: str | None = Form(None), repeat: str | None = Form(None), next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.update_task(conn, task_id, assignee=assignee, by=actor(request))
+        board_core.update_task(conn, task_id, assignee=assignee, repeat=repeat if repeat in board_core.REPEATS else None, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 
 @app.post("/board/tasks", dependencies=[Depends(require_board_writer)])
-def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), assignee: str = Form(""), planned_at: str = Form(""), zone: str = Form(""), next: str = Form("/?tab=tasks")):
+def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), assignee: str = Form(""), planned_at: str = Form(""), zone: str = Form(""), repeat: str = Form(""), next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, zone, due, color, actor(request), assignee=assignee, planned_at=planned_at)
+        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, zone, due, color, actor(request), assignee=assignee, planned_at=planned_at, repeat=repeat if repeat in board_core.REPEATS else "")
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 
@@ -3226,7 +3231,7 @@ def display_context():
     day, meal = board_core.current_round(LOCAL_TZ)
     with engine.connect() as conn:
         board = board_core.build_board(conn, day, meal)
-        task_columns = board_core.tasks(conn, include_done_days=1)
+        task_columns = board_core.tasks(conn, LOCAL_TZ)
         days = board_core.movements(conn, now.date(), 2)
         working = board_core.on_shift(conn, now)
         recent = board_core.changes(conn, hours=12)[:4]

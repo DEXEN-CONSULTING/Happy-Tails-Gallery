@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
@@ -115,6 +116,10 @@ AM_ARRIVE_BEFORE = parse_time(os.getenv("FEEDING_MORNING_IF_ARRIVING_BEFORE", "1
 MOVES_DAYS = int(os.getenv("IN_OUT_DAYS", "7"))
 HISTORY_ROUNDS = int(os.getenv("HISTORY_ROUNDS", "5"))
 CHANGES_HOURS = int(os.getenv("CHANGES_HOURS", "24"))
+TZ = ZoneInfo(os.getenv("TIME_ZONE", "America/Toronto"))
+KANBAN_DONE_ROUNDS = max(1, int(os.getenv("KANBAN_DONE_ROUNDS", "1")))
+KANBAN_LATE_TAGS = os.getenv("KANBAN_LATE_TAGS", "on").strip().lower() not in ("off", "false", "0", "no")
+REPEATS = {"": "Doesn't repeat", "am": "Every morning", "pm": "Every evening", "both": "Every round"}
 CHANGE_LISTENERS = []
 DOG_FIELDS = {"board_zone": "Spot", "flags": "Tags", "arrival": "Arrives", "arrival_time": "Arrives at", "arrival_spot": "Goes to on arrival", "departure": "Goes home", "departure_time": "Goes home at", "feed_note": "Always remember", "eats_last": "Eats last", "present": "Checked in"}
 TASK_FIELDS = {"title": "Title", "note": "Note", "dog": "Dog", "zone": "Spot", "due": "Due", "color": "Color", "assignee": "Assigned to", "planned_at": "At"}
@@ -440,11 +445,32 @@ def build_board(conn, day: date, meal: str, cover=None):
     return board
 
 
-def tasks(conn, include_done_days: int = 2):
-    since = datetime.now().astimezone() - timedelta(days=include_done_days)
-    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.assignee, t.planned_at, t.updated_at
+def roll_tasks(conn, day: date, meal: str):
+    conn.execute(text("UPDATE board_tasks SET round_day = :day, round_meal = :meal WHERE round_day IS NULL"), {"day": day, "meal": meal})
+    again = rows(conn, """SELECT id FROM board_tasks WHERE "column" = 'done' AND repeat IN (:meal, 'both')
+        AND (round_day < :day OR (round_day = :day AND round_meal = 'am' AND :meal = 'pm')) ORDER BY position, id""", day=day, meal=meal)
+    for task in again:
+        place_task(conn, task["id"], "todo", None)
+        conn.execute(text("UPDATE board_tasks SET round_day = :day, round_meal = :meal, done_at = NULL, updated_at = :now WHERE id = :id"), {"day": day, "meal": meal, "now": datetime.now().astimezone(), "id": task["id"]})
+
+
+def carried(round_day: date | None, round_meal: str | None, day: date, meal: str):
+    if not KANBAN_LATE_TAGS or not round_day or (round_day, round_meal == "pm") >= (day, meal == "pm"):
+        return None
+    if round_day == day:
+        return "From this morning"
+    if round_day == day - timedelta(days=1):
+        return "From last night" if round_meal == "pm" and meal == "am" else "From yesterday"
+    return f"From {round_day:%b %-d}"
+
+
+def tasks(conn, tz=None):
+    day, meal = current_round(tz or TZ)
+    roll_tasks(conn, day, meal)
+    since = round_window(*recent_rounds(tz or TZ, KANBAN_DONE_ROUNDS - 1)[-1], tz or TZ)[0]
+    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.assignee, t.planned_at, t.updated_at, t.repeat, t.round_day, t.round_meal
         FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id
-        WHERE t."column" != 'done' OR t.updated_at >= :since
+        WHERE t."column" != 'done' OR t.done_at >= :since
         ORDER BY t.position, t.id""", since=since)
     return {key: [{
         "rank": rank,
@@ -459,6 +485,9 @@ def tasks(conn, include_done_days: int = 2):
         "by": task["created_by"],
         "assignee": task["assignee"] or None,
         "at": clock(task["planned_at"]),
+        "repeat": task["repeat"] or None,
+        "repeat_label": REPEATS[task["repeat"]] if task["repeat"] else None,
+        "carried": carried(task["round_day"], task["round_meal"], day, meal) if task["col"] != "done" else None,
     } for rank, task in enumerate([task for task in found if task["col"] == key], start=1)] for key in COLUMNS}
 
 
@@ -470,16 +499,20 @@ def place_task(conn, task_id: int, column: str, index: int | None):
         conn.execute(text('UPDATE board_tasks SET position = :position, "column" = :col WHERE id = :id'), {"position": position, "col": column, "id": other})
 
 
-def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None, assignee: str = "", planned_at: str = ""):
+def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None, assignee: str = "", planned_at: str = "", repeat: str = ""):
     title = title.strip()
     if not title:
         raise ValueError("A task needs a title")
     if column not in COLUMNS:
         raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+    if repeat not in REPEATS:
+        raise ValueError("repeat must be am, pm, both or empty")
     assignee = ensure_person(conn, assignee, by)
+    day, meal = current_round(TZ)
     last = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
-    conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, assignee, created_at, updated_at)
-        VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :assignee, :now, :now)"""), {
+    conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, assignee, created_at, updated_at, repeat, round_day, round_meal, done_at)
+        VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :assignee, :now, :now, :repeat, :day, :meal, :done_at)"""), {
+        "repeat": repeat, "day": day, "meal": meal, "done_at": datetime.now().astimezone() if column == "done" else None,
         "assignee": assignee,
         "title": title[:200], "note": note.strip(), "col": column, "color": color if color in FLAG_COLORS else "", "dog_id": dog_id,
         "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": last, "by": by, "now": datetime.now().astimezone(),
@@ -489,18 +522,25 @@ def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int
         conn.execute(text("UPDATE board_tasks SET planned_at = :at WHERE id = :id"), {"at": parse_time(planned_at), "id": task_id})
     if position is not None:
         place_task(conn, task_id, column, position - 1)
+    if column == "done":
+        conn.execute(text("INSERT INTO board_task_done (task_id, title, assignee, done_at) SELECT id, title, assignee, done_at FROM board_tasks WHERE id = :id"), {"id": task_id})
     record_change(conn, by, "tasks", f"Added task: {title[:200]}" + (f" for {assignee.strip()}" if assignee.strip() else ""), "task", task_id, dog_id)
     return task_id
 
 
-def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None, planned_at: str | None = None, by: str = ""):
-    found = rows(conn, 'SELECT t."column" AS col, t.position, t.title, t.note, t.dog_id, d.name AS dog, t.zone, t.due, t.color, t.assignee, t.planned_at FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t.id = :id', id=task_id)
+def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None, planned_at: str | None = None, by: str = "", repeat: str | None = None):
+    roll_tasks(conn, *current_round(TZ))
+    found = rows(conn, 'SELECT t."column" AS col, t.position, t.title, t.note, t.dog_id, d.name AS dog, t.zone, t.due, t.color, t.assignee, t.planned_at, t.repeat FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t.id = :id', id=task_id)
     if not found:
         raise ValueError(f"No task with id {task_id}")
     if column is not None and column not in COLUMNS:
         raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+    if repeat is not None and repeat not in REPEATS:
+        raise ValueError("repeat must be am, pm, both or empty")
     if column is not None and column != found[0]["col"]:
         conn.execute(text("UPDATE board_tasks SET done_at = :at WHERE id = :id"), {"at": datetime.now().astimezone() if column == "done" else None, "id": task_id})
+        if column == "done":
+            conn.execute(text("INSERT INTO board_task_done (task_id, title, assignee, done_at) SELECT id, title, assignee, done_at FROM board_tasks WHERE id = :id"), {"id": task_id})
     if position is not None or (column is not None and column != found[0]["col"]):
         place_task(conn, task_id, column or found[0]["col"], position - 1 if position is not None else None)
         column = None
@@ -521,12 +561,16 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
         changes["assignee"] = ensure_person(conn, assignee, by)
     if planned_at is not None:
         changes["planned_at"] = parse_time(planned_at)
+    if repeat is not None:
+        changes["repeat"] = repeat
     changes["updated_at"] = datetime.now().astimezone()
     params = {key.strip('"'): value for key, value in changes.items()}
     conn.execute(text(f"UPDATE board_tasks SET {', '.join(f'{key} = :{key.strip(chr(34))}' for key in changes)} WHERE id = :id"), {**params, "id": task_id})
-    after = rows(conn, 'SELECT t."column" AS col, t.position, t.title, t.note, t.dog_id, d.name AS dog, t.zone, t.due, t.color, t.assignee, t.planned_at FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t.id = :id', id=task_id)[0]
+    after = rows(conn, 'SELECT t."column" AS col, t.position, t.title, t.note, t.dog_id, d.name AS dog, t.zone, t.due, t.color, t.assignee, t.planned_at, t.repeat FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t.id = :id', id=task_id)[0]
     before = found[0]
     edits = [f"{TASK_FIELDS[key]}: {shown(before[key])} → {shown(after[key])}" for key in TASK_FIELDS if (before[key] or None) != (after[key] or None)]
+    if after["repeat"] != before["repeat"]:
+        edits.append(f"Repeats: {REPEATS[before['repeat']]} → {REPEATS[after['repeat']]}")
     if after["col"] == before["col"] and after["position"] != before["position"]:
         edits.append(f"Priority: #{before['position']} → #{after['position']}")
     if edits:
@@ -673,7 +717,7 @@ def delete_move_note(conn, note_id: int, by: str = ""):
 
 
 def done_between(conn, start: datetime, end: datetime):
-    return [{"id": row["id"], "title": row["title"], "assignee": row["assignee"] or None, "done_at": row["done_at"].isoformat(timespec="minutes")} for row in rows(conn, 'SELECT id, title, assignee, done_at FROM board_tasks WHERE done_at >= :start AND done_at < :end ORDER BY done_at', start=start, end=end)]
+    return [{"id": row["task_id"], "title": row["title"], "assignee": row["assignee"] or None, "done_at": row["done_at"].isoformat(timespec="minutes")} for row in rows(conn, "SELECT task_id, title, assignee, done_at FROM board_task_done WHERE done_at >= :start AND done_at < :end ORDER BY done_at", start=start, end=end)]
 
 
 def round_window(day: date, meal: str, tz):

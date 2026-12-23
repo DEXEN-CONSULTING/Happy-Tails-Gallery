@@ -333,6 +333,7 @@
         <label>Dog<select name="dog_id"><option value="">None</option>{% for dog in dogs %}<option value="{{ dog.id }}">{{ dog.name }}</option>{% endfor %}</select></label>
         <label>Who<span class="who-pick" data-who-pick><input name="assignee" placeholder="Anyone" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><ul class="who-list" role="listbox" hidden></ul></span></label>
         <label>Due<input type="date" name="due"></label>
+        <label>Repeats<select name="repeat">{% for value, text in repeats.items() %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></label>
         <label>Color<select name="color"><option value="">White</option>{% for flag in flag_colors %}<option value="{{ flag }}">{{ flag|capitalize }}</option>{% endfor %}</select></label>
         <label class="wide-field">Why it matters<input name="note" placeholder="Before the owner comes at 4" autocomplete="off"></label>
       </div>
@@ -356,6 +357,8 @@
                 {% if task.at %}<span class="tcard-at"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>{{ task.at }}</span>{% endif %}
                 {% if task.dog %}<span class="tcard-dog">{% if tthumbs.get(task.dog_id) %}<img src="{{ small_url(tthumbs[task.dog_id]) }}" alt="" loading="lazy">{% else %}<svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>{% endif %}{{ task.dog }}</span>{% endif %}
                 <span class="tcard-who{% if not task.assignee %} tcard-who-all{% endif %}"><svg class="icon" aria-hidden="true"><use href="#i-people"/></svg>{{ task.assignee or "Everyone" }}</span>
+                {% if task.carried %}<span class="tcard-late">{{ task.carried }}</span>{% endif %}
+                {% if task.repeat %}<span class="tcard-repeat" title="{{ task.repeat_label }}">↻ {{ task.repeat_label }}</span>{% endif %}
               </span>
               {% if task.zone %}<span class="tcard-zone">{{ task.zone }}</span>{% endif %}
               {% if found %}<span class="change-pip">{{ found[0].by }} changed this</span>{% endif %}
@@ -392,6 +395,7 @@
       {% if task.zone %}<div><dt>Spot</dt><dd>{{ task.zone }}</dd></div>{% endif %}
       {% if task.dog %}<div><dt>Dog</dt><dd><a class="link" href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a></dd></div>{% endif %}
       <div><dt>Who</dt><dd>{{ task.assignee or "Everyone" }}</dd></div>
+      {% if task.carried %}<div><dt>Late</dt><dd>{{ task.carried }}</dd></div>{% endif %}
       {% if task.due %}<div><dt>Due</dt><dd>{{ task.due|board_date }}</dd></div>{% endif %}
       {% if task.by %}<div><dt>Added by</dt><dd>{{ task.by }}</dd></div>{% endif %}
     </dl>
@@ -404,6 +408,10 @@
     <form method="post" action="/board/tasks/{{ task.id }}/assign" class="note-form"><input type="hidden" name="next" value="/?tab=tasks">
       <label for="assign-{{ task.id }}">Who does it</label>
       <div class="add-row"><span class="who-pick" data-who-pick data-who-save><input id="assign-{{ task.id }}" name="assignee" value="{{ task.assignee or '' }}" placeholder="Anyone" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><ul class="who-list" role="listbox" hidden></ul></span><button type="submit" class="button">Save</button></div>
+    </form>
+    <form method="post" action="/board/tasks/{{ task.id }}/assign" class="note-form task-repeat"><input type="hidden" name="next" value="/?tab=tasks">
+      <label for="repeat-{{ task.id }}">Repeats</label>
+      <select id="repeat-{{ task.id }}" name="repeat" data-autosubmit>{% for value, text in repeats.items() %}<option value="{{ value }}"{% if (task.repeat or "") == value %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>
     </form>
     <form method="post" action="/board/tasks/{{ task.id }}/delete" data-confirm="Delete this task?" class="task-delete"><input type="hidden" name="next" value="/?tab=tasks"><button type="submit" class="button danger"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Delete task</button></form>
     {% endif %}
