@@ -375,8 +375,8 @@ async def list_dogs(search: str = "", checked_in: bool | None = None, section: s
         clauses.append("lower(d.section) = :section")
         params["section"] = section.strip().lower()
     sql = f"""SELECT d.id, d.name, d.section, d.size, d.present, d.arrival, d.departure,
-        (SELECT count(*) FROM dog_photos p WHERE p.dog_id = d.id) AS photos,
-        coalesce(d.cover_photo_id, (SELECT p.id FROM dog_photos p WHERE p.dog_id = d.id ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1)) AS cover
+        (SELECT count(*) FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL) AS photos,
+        coalesce(d.cover_photo_id, (SELECT p.id FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1)) AS cover
         FROM dogs d {'WHERE ' + ' AND '.join(clauses) if clauses else ''} ORDER BY d.present DESC, d.name"""
     rows = await anyio.to_thread.run_sync(lambda: query(sql, **params))
     return {"dogs": [{
@@ -401,8 +401,8 @@ async def get_dog(dog_id: int) -> dict:
         dogs = query("SELECT id, name, section, size, present, arrival, departure, owner_name, notes, cover_photo_id FROM dogs WHERE id = :id", id=dog_id)
         if not dogs:
             return None
-        photos = query(f"{DOG_PHOTOS} WHERE p.dog_id = :id ORDER BY taken DESC, p.id DESC LIMIT 12", id=dog_id)
-        total = query("SELECT count(*) AS total FROM dog_photos WHERE dog_id = :id", id=dog_id)[0]["total"]
+        photos = query(f"{DOG_PHOTOS} WHERE p.dog_id = :id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY taken DESC, p.id DESC LIMIT 12", id=dog_id)
+        total = query("SELECT count(*) AS total FROM dog_photos p WHERE p.dog_id = :id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL", id=dog_id)[0]["total"]
         visits = query("SELECT action, person, created_at FROM dog_visits WHERE dog_id = :id ORDER BY id DESC LIMIT 5", id=dog_id)
         return dogs[0], photos, total, visits
     loaded = await anyio.to_thread.run_sync(load)
@@ -433,6 +433,7 @@ async def list_photos(dog_id: int | None = None, checked_in: bool | None = None,
     dog_id limits to one dog; checked_in true limits to dogs here now. preferred true limits to photos liked by the owner or an admin (use these first in designs and posts). since and until are dates (YYYY-MM-DD) on the day the photo was taken.
     orientation is landscape, portrait or square. Use limit (up to 100) and offset to page. To look at the photos, pass their refs to view_photos."""
     clauses, params = photo_filters("p", since, until, orientation)
+    clauses.append("p.archived_at IS NULL AND p.quality_hidden_at IS NULL")
     if dog_id is not None:
         clauses.append("p.dog_id = :dog_id")
         params["dog_id"] = dog_id
@@ -524,7 +525,7 @@ async def view_photos(refs: list[str] | None = None, dog_id: int | None = None, 
         if refs:
             rows = [(ref, find_photos(ref)) for ref in refs[:SHEET_MAX]]
         elif dog_id is not None:
-            rows = [(f"p{row['id']}", row) for row in query(f"{DOG_PHOTOS} WHERE p.dog_id = :id ORDER BY taken DESC, p.id DESC LIMIT :limit", id=dog_id, limit=SHEET_MAX)]
+            rows = [(f"p{row['id']}", row) for row in query(f"{DOG_PHOTOS} WHERE p.dog_id = :id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY taken DESC, p.id DESC LIMIT :limit", id=dog_id, limit=SHEET_MAX)]
         elif album_id is not None:
             rows = [(ref, find_photos(ref)) for ref in album_refs(album_id)[:SHEET_MAX]]
         else:

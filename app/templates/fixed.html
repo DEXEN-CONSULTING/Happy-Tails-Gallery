@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Corrected photos · Happy Tails{% endblock %}
+{% block content %}
+<h1>Corrected photos</h1>
+<p class="muted">The app fixes the light and color of photos that came out too dark, flat or tinted. It only touches the ones that need it and always keeps the original. {{ total }} photo{{ "" if total == 1 else "s" }} corrected so far. Tap a photo to see it big, and undo any you like better as they were.</p>
+<section class="card">
+  {% if uploads %}
+  <ul class="fixed-list">
+    {% for upload in uploads %}
+    <li>
+      <div class="fixed-pair">
+        <a href="{{ photo_url(upload.plain_web_key) }}" target="_blank" rel="noopener"><img src="{{ photo_url(upload.plain_thumb_key) }}" alt="Before" loading="lazy"><span>Before</span></a>
+        <a href="{{ photo_url(upload.web_key) }}" target="_blank" rel="noopener"><img src="{{ photo_url(upload.thumb_key) }}" alt="After" loading="lazy"><span>After</span></a>
+      </div>
+      <div class="fixed-info">
+        <span class="muted small-text">Fixed {{ upload.changes|join(", ") }}</span>
+        <form method="post" action="/fixed/{{ upload.id }}/undo"><button type="submit" class="chip-button chip-quiet">Undo</button></form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No corrected photos yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

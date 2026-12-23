@@ -87,7 +87,7 @@ class Dog(Base):
     eats_last: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", primaryjoin="and_(Dog.id == Photo.dog_id, Photo.archived_at.is_(None))", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
+    photos: Mapped[list["Photo"]] = relationship(back_populates="dog", cascade="all, delete-orphan", primaryjoin="and_(Dog.id == Photo.dog_id, Photo.archived_at.is_(None), Photo.quality_hidden_at.is_(None))", order_by=lambda: (func.coalesce(Photo.taken_at, Photo.created_at).desc(), Photo.id.desc()))
     visits: Mapped[list["Visit"]] = relationship(cascade="all, delete-orphan", order_by=lambda: Visit.id.desc())
 
     @property
@@ -119,6 +119,8 @@ class Photo(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     liked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    quality_hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    quality_reason: Mapped[str] = mapped_column(String(20), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     dog: Mapped[Dog] = relationship(back_populates="photos")
@@ -154,6 +156,10 @@ class Upload(Base):
     keep_id: Mapped[int | None] = mapped_column()
     liked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fix_detail: Mapped[str] = mapped_column(Text, default="", server_default="")
+    plain_web_key: Mapped[str] = mapped_column(String(300), default="", server_default="")
+    plain_thumb_key: Mapped[str] = mapped_column(String(300), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     faces: Mapped[list["Face"]] = relationship(back_populates="upload", cascade="all, delete-orphan")

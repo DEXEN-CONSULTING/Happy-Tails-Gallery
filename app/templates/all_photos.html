@@ -1,16 +1,19 @@
 {% extends "base.html" %}
-{% block title %}All photos · Happy Tails{% endblock %}
+{% block title %}{{ chosen.name ~ " · " if chosen else "" }}All photos · Happy Tails{% endblock %}
 {% block content %}
-<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
-<h1>All photos</h1>
-<p class="muted">Every photo at Happy Tails, newest first. {{ total }} photo{{ "" if total == 1 else "s" }}.</p>
-<section class="card">
-  {% include "_gallery.html" %}
-</section>
-{% if page > 1 or more %}
+<h1>{{ chosen.name if chosen else "All photos" }}</h1>
+<p class="muted">{{ total }} photo{{ "" if total == 1 else "s" }}{% if chosen %}, every one of them{% if hidden %}. {{ hidden }} of them don't make {{ chosen.name }}'s gallery because the dog is out of focus, small or in the background{% endif %}. <a href="/dogs/{{ chosen.id }}">Open {{ chosen.name }}'s gallery</a>{% else %}, newest first{% endif %}.</p>
+{% if chips %}
+<nav class="dog-chips" aria-label="Show one dog">
+  <a href="/photos" class="dog-chip{% if not chosen %} is-on{% endif %}"{% if not chosen %} aria-current="page"{% endif %}>Everyone</a>
+  {% for chip in chips %}<a href="/photos?dog={{ chip.id }}" class="dog-chip{% if chosen and chosen.id == chip.id %} is-on{% endif %}"{% if chosen and chosen.id == chip.id %} aria-current="page"{% endif %}>{{ chip.name }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% include "_gallery.html" %}
+{% if not dog.photos %}<p class="muted">No photos yet.</p>{% endif %}
+{% if more %}
 <nav class="pager" aria-label="More photos">
-  {% if page > 1 %}<a class="button" href="/photos?page={{ page - 1 }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Newer photos</a>{% endif %}
-  {% if more %}<a class="button" href="/photos?page={{ page + 1 }}">Older photos<svg class="icon flip" aria-hidden="true"><use href="#i-back"/></svg></a>{% endif %}
+  <a class="button" href="/photos?page={{ page + 1 }}{{ '&dog=' ~ chosen.id if chosen else '' }}">Show older photos</a>
 </nav>
 {% endif %}
 {% endblock %}

@@ -98,6 +98,10 @@ with engine.begin() as connection:
     for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
+    for column in ("fix_checked_at TIMESTAMP WITH TIME ZONE", "fixed_at TIMESTAMP WITH TIME ZONE", "fix_detail TEXT NOT NULL DEFAULT ''", "plain_web_key VARCHAR(300) NOT NULL DEFAULT ''", "plain_thumb_key VARCHAR(300) NOT NULL DEFAULT ''"):
+        connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
+    for column in ("quality_hidden_at TIMESTAMP WITH TIME ZONE", "quality_reason VARCHAR(20) NOT NULL DEFAULT ''", "quality_checked_at TIMESTAMP WITH TIME ZONE", "dog_focus REAL", "dog_share REAL", "dog_area REAL"):
+        connection.execute(text(f"ALTER TABLE dog_photos ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("ALTER TABLE faces ADD COLUMN IF NOT EXISTS excluded VARCHAR(20) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS faces_on BOOLEAN NOT NULL DEFAULT false"))
     connection.execute(text("ALTER TABLE people ADD COLUMN IF NOT EXISTS email VARCHAR(200) UNIQUE"))
@@ -365,7 +369,7 @@ def set_aside(upload: Upload, keep: bool, db: Session):
     if keep or upload.liked or upload.public:
         upload.status = "kept"
         return
-    storage.delete([upload.original_key, upload.web_key, upload.thumb_key])
+    storage.delete([key for key in (upload.original_key, upload.web_key, upload.thumb_key, upload.plain_web_key, upload.plain_thumb_key) if key])
     db.delete(upload)
 
 
@@ -1078,6 +1082,28 @@ def archive_page(request: Request, reason: str = "", db: Session = Depends(get_d
     return templates.TemplateResponse(request, "archive.html", {"uploads": uploads, "kept": kept, "counts": counts, "reason": reason if reason in ARCHIVE_REASONS else "", "reasons": ARCHIVE_REASONS, "total": sum(counts.values())})
 
 
+FIX_NAMES = {"exposure": "light", "contrast": "contrast", "white_balance": "color", "shadows": "shadows", "vibrance": "color intensity"}
+
+
+@app.get("/fixed", dependencies=[Depends(require_staff)])
+def fixed_page(request: Request, db: Session = Depends(get_db)):
+    uploads = db.scalars(select(Upload).where(Upload.fixed_at.is_not(None), Upload.archived_at.is_(None)).order_by(Upload.fixed_at.desc(), Upload.id.desc()).limit(300)).all()
+    total = db.scalar(select(func.count(Upload.id)).where(Upload.fixed_at.is_not(None), Upload.archived_at.is_(None)))
+    for upload in uploads:
+        upload.changes = [FIX_NAMES.get(name, name) for name in upload.fix_detail.removeprefix("fixed: ").split(", ") if name]
+    return templates.TemplateResponse(request, "fixed.html", {"uploads": uploads, "total": total})
+
+
+@app.post("/fixed/{upload_id}/undo", dependencies=[Depends(require_staff)])
+def undo_fix(upload_id: int, db: Session = Depends(get_db)):
+    upload = db.get(Upload, upload_id)
+    if upload and upload.fixed_at and upload.plain_web_key:
+        db.execute(update(Photo).where(Photo.upload_id == upload.id, Photo.web_key == upload.web_key).values(web_key=upload.plain_web_key, thumb_key=upload.plain_thumb_key))
+        upload.web_key, upload.thumb_key, upload.fixed_at, upload.fix_detail = upload.plain_web_key, upload.plain_thumb_key, None, "undone: " + upload.fix_detail.removeprefix("fixed: ")
+        db.commit()
+    return RedirectResponse("/fixed", status_code=303)
+
+
 @app.post("/archive/{upload_id}/restore", dependencies=[Depends(require_staff)])
 def restore_upload(request: Request, upload_id: int, next: str = Form("/archive"), db: Session = Depends(get_db)):
     upload = db.get(Upload, upload_id)
@@ -1277,7 +1303,7 @@ def dog_detail(request: Request, dog_id: int, db: Session = Depends(get_db)):
     references = {("upload", row.upload_id) if row.upload_id else ("photo", row.photo_id): "pinned" if row.pinned else "auto" for row in marks}
     reference_photos = [photo for photo in dog.photos if references.get(("upload", photo.upload_id) if photo.upload_id else ("photo", photo.id))]
     photo_groups = ([("Reference photos", reference_photos)] if reference_photos else []) + by_day([photo for photo in dog.photos if photo not in reference_photos])
-    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "photo_groups": photo_groups, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == ""))})
+    return templates.TemplateResponse(request, "dog.html", {"dog": dog, "share": share_links(request, dog), "others": others, "can": permissions(request, db), "references": references, "photo_groups": photo_groups, "reference_count": sum(row.reference for row in marks), "confirmed_count": db.scalar(select(func.count(Face.id)).where(Face.dog_id == dog.id, Face.confirmed.is_(True), Face.excluded == "")), "below_standard": db.scalar(select(func.count(Photo.id)).where(Photo.dog_id == dog.id, Photo.archived_at.is_(None), Photo.quality_hidden_at.is_not(None)))})
 
 
 @app.post("/photos/{photo_id}/reference", dependencies=[Depends(require_staff)])
@@ -1302,7 +1328,7 @@ def toggle_reference(request: Request, photo_id: int, value: str = Form(""), db:
 
 @app.get("/dogs/{dog_id}/edit", dependencies=[Depends(require_staff)])
 def edit_dog(request: Request, dog_id: int, db: Session = Depends(get_db)):
-    others = db.execute(select(Dog, func.count(Photo.id)).outerjoin(Photo, (Photo.dog_id == Dog.id) & Photo.archived_at.is_(None)).where(Dog.id != dog_id).group_by(Dog.id).order_by(func.lower(Dog.name), Dog.id)).all()
+    others = db.execute(select(Dog, func.count(Photo.id)).outerjoin(Photo, (Photo.dog_id == Dog.id) & Photo.archived_at.is_(None) & Photo.quality_hidden_at.is_(None)).where(Dog.id != dog_id).group_by(Dog.id).order_by(func.lower(Dog.name), Dog.id)).all()
     merge = db.scalar(select(DogMerge).where(DogMerge.target_id == dog_id, DogMerge.undone_at.is_(None)).order_by(DogMerge.id.desc()))
     pairs = db.execute(select(LookAlike.id, Dog).join(Dog, Dog.id == (LookAlike.dog_a + LookAlike.dog_b - dog_id)).where((LookAlike.dog_a == dog_id) | (LookAlike.dog_b == dog_id)).order_by(Dog.name)).all()
     return templates.TemplateResponse(request, "edit_dog.html", {"dog": get_dog(dog_id, db), "sections": section_names(db), "sizes": SIZES, "others": others, "merge": merge, "look_alikes": pairs})
@@ -2037,14 +2063,28 @@ def add_to_album(album: Album, upload_id: int | None, photo_id: int | None, pers
 
 
 @app.get("/photos", dependencies=[Depends(require_viewer)])
-def all_photos(request: Request, page: int = 1, db: Session = Depends(get_db)):
+def all_photos(request: Request, page: int = 1, dog: int | None = None, db: Session = Depends(get_db)):
     page = max(page, 1)
     moment = func.coalesce(Upload.taken_at, Upload.created_at)
-    total = db.scalar(select(func.count(Upload.id)).where(Upload.archived_at.is_(None)))
-    uploads = db.scalars(select(Upload).where(Upload.archived_at.is_(None)).order_by(moment.desc(), Upload.id.desc()).offset((page - 1) * PHOTOS_PER_PAGE).limit(PHOTOS_PER_PAGE)).all()
-    loose = db.scalars(select(Photo).where(Photo.upload_id.is_(None), Photo.archived_at.is_(None)).order_by(func.coalesce(Photo.taken_at, Photo.created_at).desc())).all() if page == 1 else []
+    shown = [Upload.archived_at.is_(None), func.coalesce(Upload.people, 0) == 0]
+    chosen = db.get(Dog, dog) if dog else None
+    if chosen:
+        shown.append(Upload.id.in_(select(Photo.upload_id).where(Photo.dog_id == chosen.id, Photo.archived_at.is_(None))))
+    total = db.scalar(select(func.count(Upload.id)).where(*shown))
+    uploads = db.scalars(select(Upload).where(*shown).order_by(moment.desc(), Upload.id.desc()).offset((page - 1) * PHOTOS_PER_PAGE).limit(PHOTOS_PER_PAGE)).all()
+    loose_filter = [Photo.upload_id.is_(None), Photo.archived_at.is_(None), func.coalesce(Photo.people, 0) == 0] + ([Photo.dog_id == chosen.id] if chosen else [])
+    loose = db.scalars(select(Photo).options(selectinload(Photo.dog)).where(*loose_filter).order_by(func.coalesce(Photo.taken_at, Photo.created_at).desc())).all() if page == 1 else []
+    names = {}
+    for row in db.execute(text("SELECT p.upload_id, d.name FROM dog_photos p JOIN dogs d ON d.id = p.dog_id WHERE p.upload_id = ANY(:ids) AND p.archived_at IS NULL ORDER BY p.id"), {"ids": [upload.id for upload in uploads] or [-1]}):
+        names.setdefault(row.upload_id, []).append(row.name)
+    for upload in uploads:
+        upload.names = ", ".join(dict.fromkeys(names.get(upload.id, [])))
+    for photo in loose:
+        photo.names = photo.dog.name
     photos = sorted([*uploads, *loose], key=lambda photo: photo.when, reverse=True)
-    return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "everyone": dog_choices(db), "total": total + (len(loose) if page == 1 else 0), "page": page, "more": page * PHOTOS_PER_PAGE < total})
+    chips = db.execute(text("SELECT d.id, d.name, count(DISTINCT coalesce(p.upload_id, -p.id)) AS photos FROM dogs d JOIN dog_photos p ON p.dog_id = d.id AND p.archived_at IS NULL LEFT JOIN uploads u ON u.id = p.upload_id WHERE coalesce(u.people, p.people, 0) = 0 AND u.archived_at IS NULL GROUP BY d.id, d.name HAVING count(*) > 0 ORDER BY bool_or(d.present) DESC, lower(d.name)")).all()
+    hidden = db.scalar(select(func.count(Photo.id)).where(Photo.dog_id == chosen.id, Photo.archived_at.is_(None), Photo.quality_hidden_at.is_not(None))) if chosen else 0
+    return templates.TemplateResponse(request, "all_photos.html", {"dog": SimpleNamespace(name=chosen.name if chosen else "Happy Tails", photos=photos), "chosen": chosen, "chips": chips, "hidden": hidden, "public": True, "everyone": dog_choices(db) if request.session.get("admin") or request.session.get("staff") else [], "total": total + len(loose), "page": page, "more": page * PHOTOS_PER_PAGE < total})
 
 
 @app.get("/notices", dependencies=[Depends(require_staff)])
@@ -2083,6 +2123,8 @@ def set_like(request: Request, db: Session, upload_id: int | None, photo_id: int
         db.execute(update(Photo).where(Photo.upload_id == upload_id).values(liked=preferred))
     else:
         db.execute(update(Photo).where(Photo.id == photo_id).values(liked=preferred))
+    if on:
+        db.execute(update(Photo).where(Photo.upload_id == upload_id if upload_id else Photo.id == photo_id, Photo.quality_hidden_at.is_not(None)).values(quality_hidden_at=None, quality_reason="liked"))
     return db.scalars(text(f"SELECT person FROM photo_likes WHERE {same} AND person <> 'Earlier likes' ORDER BY created_at"), image).all()
 
 
@@ -2328,27 +2370,42 @@ def instagot_key(request: Request, action: str = Form("make"), db: Session = Dep
     return instagot_page(request, db, key)
 
 
+def photo_dogs(db: Session, upload_ids: list[int]):
+    dogs, names, boxes = {}, {}, {}
+    found = {}
+    for row in db.execute(text("SELECT upload_id, dog_id, box FROM faces WHERE upload_id = ANY(:ids) AND dog_id IS NOT NULL AND cardinality(box) = 4"), {"ids": upload_ids or [-1]}):
+        left, top, right, bottom = row.box
+        if (row.upload_id, row.dog_id) not in found or (right - left) * (bottom - top) > found[(row.upload_id, row.dog_id)][0]:
+            found[(row.upload_id, row.dog_id)] = ((right - left) * (bottom - top), [round(float(value), 4) for value in row.box])
+    for row in db.execute(text("SELECT p.upload_id, p.dog_id, d.name FROM dog_photos p JOIN dogs d ON d.id = p.dog_id WHERE p.upload_id = ANY(:ids) AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY p.id"), {"ids": upload_ids or [-1]}):
+        dogs.setdefault(row.upload_id, []).append(row.dog_id)
+        names.setdefault(row.upload_id, []).append(row.name)
+        boxes.setdefault(row.upload_id, []).append(found.get((row.upload_id, row.dog_id), (0, None))[1])
+    return dogs, names, boxes
+
+
+def web_size(image):
+    scale = min(1.0, VARIANT_SIZES["web"] / max(image.width or 1, image.height or 1))
+    return {"width": round((image.width or 0) * scale), "height": round((image.height or 0) * scale)}
+
+
 @app.get("/api/best-photos", dependencies=[Depends(require_studio)])
 def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db: Session = Depends(get_db)):
     query = select(Upload).where(Upload.archived_at.is_(None), Upload.appeal.is_not(None), Upload.appeal >= 0)
     if dog_id is not None:
-        query = query.where(Upload.id.in_(select(Photo.upload_id).where(Photo.dog_id == dog_id, Photo.archived_at.is_(None))))
+        query = query.where(Upload.id.in_(select(Photo.upload_id).where(Photo.dog_id == dog_id, Photo.archived_at.is_(None), Photo.quality_hidden_at.is_(None))))
     if parse_date(since):
         query = query.where(func.coalesce(Upload.taken_at, Upload.created_at) >= datetime.combine(parse_date(since), datetime.min.time(), LOCAL_TZ))
     uploads = db.scalars(query.order_by(Upload.appeal.desc(), Upload.id.desc()).limit(min(max(limit, 1), 100))).all()
-    dogs = {}
-    for photo in db.scalars(select(Photo).where(Photo.upload_id.in_([upload.id for upload in uploads] or [-1]), Photo.archived_at.is_(None))):
-        dogs.setdefault(photo.upload_id, []).append(photo.dog_id)
-    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+    dogs, names, boxes = photo_dogs(db, [upload.id for upload in uploads])
+    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "dog_names": names.get(upload.id, []), "boxes": boxes.get(upload.id, []), **web_size(upload), "auto_fixed": bool(upload.fixed_at), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
 
 
 @app.get("/api/liked-photos", dependencies=[Depends(require_studio)])
 def liked_photos(limit: int = 100, db: Session = Depends(get_db)):
-    rows = db.execute(text("SELECT u.id, u.web_key, u.original_key, coalesce(u.taken_at, u.created_at) AS taken, array_agg(l.person ORDER BY l.created_at) FILTER (WHERE l.person <> 'Earlier likes') AS liked_by, bool_or(l.role = ANY(:roles)) AS preferred FROM photo_likes l JOIN uploads u ON u.id = l.upload_id WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY bool_or(l.role = ANY(:roles)) DESC, count(*) DESC, max(l.created_at) DESC LIMIT :limit"), {"roles": LIKE_PRIORITY_ROLES, "limit": min(max(limit, 1), 500)}).all()
-    dogs = {}
-    for photo in db.scalars(select(Photo).where(Photo.upload_id.in_([row.id for row in rows] or [-1]), Photo.archived_at.is_(None))):
-        dogs.setdefault(photo.upload_id, []).append(photo.dog_id)
-    return {"priority_roles": LIKE_PRIORITY_ROLES, "photos": [{"upload_id": row.id, "dogs": dogs.get(row.id, []), "preferred": row.preferred, "liked_by": row.liked_by or [], "taken": row.taken.isoformat(), "web_url": storage.url(row.web_key), "full_url": storage.url(row.original_key)} for row in rows]}
+    rows = db.execute(text("SELECT u.id, u.web_key, u.original_key, u.width, u.height, coalesce(u.taken_at, u.created_at) AS taken, array_agg(l.person ORDER BY l.created_at) FILTER (WHERE l.person <> 'Earlier likes') AS liked_by, bool_or(l.role = ANY(:roles)) AS preferred FROM photo_likes l JOIN uploads u ON u.id = l.upload_id WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY bool_or(l.role = ANY(:roles)) DESC, count(*) DESC, max(l.created_at) DESC LIMIT :limit"), {"roles": LIKE_PRIORITY_ROLES, "limit": min(max(limit, 1), 500)}).all()
+    dogs, names, boxes = photo_dogs(db, [row.id for row in rows])
+    return {"priority_roles": LIKE_PRIORITY_ROLES, "photos": [{"upload_id": row.id, "dogs": dogs.get(row.id, []), "dog_names": names.get(row.id, []), "boxes": boxes.get(row.id, []), **web_size(row), "preferred": row.preferred, "liked_by": row.liked_by or [], "taken": row.taken.isoformat(), "web_url": storage.url(row.web_key), "full_url": storage.url(row.original_key)} for row in rows]}
 
 
 @app.post("/api/decisions", dependencies=[Depends(require_studio)])
@@ -3371,7 +3428,7 @@ def dog_thumb_map(ids):
     with engine.connect() as conn:
         found = board_core.rows(conn, """SELECT d.id, CASE WHEN d.cover_key <> '' AND d.cover_photo_id IS NOT NULL THEN d.cover_key END AS cover_key,
             (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
-            (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
+            (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
             FROM dogs d WHERE d.id = ANY(:ids)""", ids=ids)
     return {row["id"]: row["cover_key"] or row["cover_thumb"] or row["first_thumb"] for row in found}
 

@@ -1627,3 +1627,14 @@ dialog { overscroll-behavior: contain; }
 @keyframes connect-pulse { 50% { opacity: 0.3; transform: scale(0.7); } }
 @media (prefers-reduced-motion: reduce) { .connect-wait { animation: none; } }
 .connect-off { margin-top: 8px; }
+
+.dog-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; margin: 4px -2px 12px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.dog-chips::-webkit-scrollbar { display: none; }
+.dog-chip { flex: none; min-height: 40px; display: inline-flex; align-items: center; padding: 0 16px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); font-weight: 500; text-decoration: none; white-space: nowrap; }
+.dog-chip.is-on { background: var(--lake); border-color: var(--lake); color: #fff; }
+.fixed-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.fixed-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.fixed-pair a { position: relative; display: block; border-radius: var(--radius-sm); overflow: hidden; background: var(--sand); }
+.fixed-pair img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+.fixed-pair span { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 0.72rem; }
+.fixed-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }

@@ -68,6 +68,18 @@ REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))
 REFERENCE_WEIGHT = float(os.getenv("REFERENCE_WEIGHT", "0.7"))
 BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
+QUALITY_GATE = os.getenv("QUALITY_GATE", "measure")
+QUALITY_BATCH = int(os.getenv("QUALITY_BATCH", "200"))
+QUALITY_FOCUS = float(os.getenv("QUALITY_FOCUS", "40"))
+QUALITY_SHARE = float(os.getenv("QUALITY_SHARE", "0.3"))
+QUALITY_AREA = float(os.getenv("QUALITY_AREA", "0.02"))
+QUALITY_VERSION = 1
+AUTO_FIX = os.getenv("AUTO_FIX", "measure")
+FIX_BATCH = int(os.getenv("FIX_BATCH", "300"))
+FIX_VERSION = 1
+CACHE_CONTROL = "public, max-age=31536000, immutable"
+quality_reported = False
+fix_reported = False
 diagnosed = False
 events_ready = False
 lookalikes_logged = False
@@ -320,6 +332,201 @@ def focus_of(region):
     scale = min(1.0, 256 / max(region.shape))
     region = cv2.resize(region, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else region
     return float(cv2.Laplacian(region, cv2.CV_64F).var())
+
+
+def stretched(gray):
+    low, high = np.percentile(gray, (1, 99))
+    gain = min(4.0, 255.0 / max(high - low, 1.0))
+    return cv2.GaussianBlur(np.clip((gray.astype(np.float32) - np.float32(low)) * np.float32(gain), 0, 255).astype(np.float32), (3, 3), 0.8)
+
+
+def focus_grid(gray, grid):
+    height, width = gray.shape
+    edges = cv2.Laplacian(gray, cv2.CV_32F)
+    tiles = [edges[row * height // grid:(row + 1) * height // grid, column * width // grid:(column + 1) * width // grid] for row in range(grid) for column in range(grid)]
+    return max((float(tile.var()) for tile in tiles if tile.size >= 64), default=0.0)
+
+
+def photo_quality(engine):
+    global quality_reported
+    with engine.begin() as connection:
+        if connection.execute(text("select value from recognizer_settings where name = 'quality_version'")).scalar() != QUALITY_VERSION:
+            connection.execute(text("update dog_photos set quality_checked_at = null"))
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('quality_version', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": QUALITY_VERSION})
+        rows = connection.execute(text("select p.upload_id, u.web_key, array_agg(p.id order by p.id) as photos, array_agg(p.dog_id order by p.id) as dogs from dog_photos p join uploads u on u.id = p.upload_id where p.quality_checked_at is null and p.archived_at is null and u.archived_at is null group by p.upload_id, u.web_key order by p.upload_id desc limit :limit"), {"limit": QUALITY_BATCH}).all()
+    for row in rows:
+        with engine.begin() as connection:
+            boxes = {}
+            for face in connection.execute(text("select dog_id, box from faces where upload_id = :id and dog_id = any(:dogs) and cardinality(box) = 4"), {"id": row.upload_id, "dogs": row.dogs}):
+                left, top, right, bottom = face.box
+                if face.dog_id not in boxes or (right - left) * (bottom - top) > boxes[face.dog_id][0]:
+                    boxes[face.dog_id] = ((right - left) * (bottom - top), face.box)
+        try:
+            image = load(row.web_key)
+            scale = 1024 / max(image.size)
+            gray = cv2.cvtColor(np.asarray(image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.LANCZOS)), cv2.COLOR_RGB2GRAY)
+            frame = stretched(gray)
+            frame_focus = focus_grid(frame, 6) or 1.0
+            height, width = frame.shape
+            values = []
+            for photo_id, dog_id in zip(row.photos, row.dogs):
+                area, box = boxes.get(dog_id, (None, None))
+                if box is None:
+                    values.append({"id": photo_id, "focus": frame_focus, "share": 1.0, "area": None})
+                    continue
+                left, top, right, bottom = box
+                crop = frame[max(int(top * height), 0):max(int(bottom * height), 1), max(int(left * width), 0):max(int(right * width), 1)]
+                focus = focus_grid(crop, 3 if min(crop.shape) >= 96 else 1) if crop.size >= 64 else 0.0
+                values.append({"id": photo_id, "focus": focus, "share": focus / frame_focus, "area": float(area)})
+        except Exception as error:
+            print(f"quality check failed upload={row.upload_id} {error}", flush=True)
+            values = [{"id": photo_id, "focus": None, "share": None, "area": None} for photo_id in row.photos]
+        with engine.begin() as connection:
+            for value in values:
+                connection.execute(text("update dog_photos set dog_focus = :focus, dog_share = :share, dog_area = :area, quality_checked_at = now() where id = :id"), value)
+    with engine.begin() as connection:
+        reason = "case when p.dog_focus < :focus then 'soft' when p.dog_area is not null and p.dog_area < :area then 'small' when p.dog_share < :share then 'background' else '' end"
+        protected = "(p.liked or p.public or p.quality_reason = 'liked' or exists (select 1 from album_items a where a.photo_id = p.id or (p.upload_id is not null and a.upload_id = p.upload_id)) or exists (select 1 from dogs d where d.cover_photo_id = p.id) or exists (select 1 from photo_likes l where l.photo_id = p.id or (p.upload_id is not null and l.upload_id = p.upload_id)) or exists (select 1 from faces f where f.upload_id = p.upload_id and f.dog_id = p.dog_id and (f.reference or f.pinned)))"
+        limits = {"focus": QUALITY_FOCUS, "area": QUALITY_AREA, "share": QUALITY_SHARE}
+        if QUALITY_GATE == "on":
+            hidden = connection.execute(text(f"update dog_photos p set quality_hidden_at = now(), quality_reason = {reason} where p.quality_hidden_at is null and p.archived_at is null and p.dog_focus is not null and {reason} <> '' and not {protected} returning p.id, p.quality_reason"), limits).all()
+            shown = connection.execute(text(f"update dog_photos p set quality_hidden_at = null, quality_reason = '' where p.quality_hidden_at is not null and ({reason} = '' or {protected}) returning p.id"), limits).all()
+        else:
+            hidden = []
+            shown = connection.execute(text("update dog_photos p set quality_hidden_at = null, quality_reason = '' where p.quality_hidden_at is not null returning p.id")).all()
+        if hidden or shown:
+            counts = {}
+            for item in hidden:
+                counts[item.quality_reason] = counts.get(item.quality_reason, 0) + 1
+            print(f"dog galleries quality gate={QUALITY_GATE} hidden={len(hidden)} {' '.join(f'{name}={count}' for name, count in sorted(counts.items()))} shown_again={len(shown)} limits focus={QUALITY_FOCUS} area={QUALITY_AREA} share={QUALITY_SHARE}", flush=True)
+        if not rows and not quality_reported:
+            quality_reported = True
+            stats = connection.execute(text(f"select count(*) as photos, percentile_cont(array[0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9]) within group (order by dog_focus) as focus, percentile_cont(array[0.05, 0.1, 0.2, 0.3, 0.5]) within group (order by dog_share) as share, percentile_cont(array[0.05, 0.1, 0.2, 0.3, 0.5]) within group (order by dog_area) as area, count(*) filter (where {reason} = 'soft') as soft, count(*) filter (where {reason} = 'small') as small, count(*) filter (where {reason} = 'background') as background, count(*) filter (where {reason} <> '' and {protected}) as protected_below from dog_photos p where p.archived_at is null and p.dog_focus is not null"), limits).one()
+            print(f"quality report photos={stats.photos} focus_p5_10_20_30_50_70_90={[round(value) for value in stats.focus or []]} share_p5_10_20_30_50={[round(value, 2) for value in stats.share or []]} area_p5_10_20_30_50={[round(value, 3) for value in stats.area or []]} below_limits soft={stats.soft} small={stats.small} background={stats.background} protected={stats.protected_below}", flush=True)
+            for name, column, bands in (("focus", "dog_focus", ((0, 0.05), (0.05, 0.1), (0.1, 0.2), (0.2, 0.3), (0.3, 0.4))), ("share", "dog_share", ((0, 0.05), (0.05, 0.1), (0.1, 0.2))), ("area", "dog_area", ((0, 0.05), (0.05, 0.1)))):
+                for low, high in bands:
+                    refs = connection.execute(text(f"with ranked as (select id, {column} as value, percent_rank() over (order by {column}) as rank from dog_photos where archived_at is null and {column} is not null) select id, value from ranked where rank >= :low and rank < :high order by random() limit 18"), {"low": low, "high": high}).all()
+                    print(f"quality sample {name} band={low:.2f}-{high:.2f} refs={','.join(f'p{ref.id}:{ref.value:.3g}' for ref in refs)}", flush=True)
+    return len(rows) == QUALITY_BATCH
+
+
+def tone_stats(rgb):
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    light, red, yellow = lab[..., 0] * (100 / 255), lab[..., 1] - 128, lab[..., 2] - 128
+    chroma = np.hypot(red, yellow)
+    neutral = (chroma < 18) & (light > 15) & (light < 97)
+    low, middle, high = np.percentile(light, (1, 50, 99))
+    share = float(neutral.mean())
+    cast = (float(red[neutral].mean()), float(yellow[neutral].mean())) if share > 0.05 else (0.0, 0.0)
+    return {"low": float(low), "middle": float(middle), "high": float(high), "dark": float((light < 12).mean()), "chroma": float(chroma.mean()), "cast": cast, "neutral": share}
+
+
+def fix_needs(stats):
+    needs = []
+    if stats["high"] < 25:
+        return needs
+    if stats["high"] < 82 or stats["middle"] < 30:
+        needs.append("exposure")
+    if stats["high"] - stats["low"] < 55:
+        needs.append("contrast")
+    if np.hypot(*stats["cast"]) > 7:
+        needs.append("white_balance")
+    if stats["dark"] > 0.2 and stats["middle"] < 45:
+        needs.append("shadows")
+    if 1.5 < stats["chroma"] < 9:
+        needs.append("vibrance")
+    return needs
+
+
+def corrected(rgb, needs):
+    stats = tone_stats(rgb)
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    light, red, yellow = lab[..., 0] * (100 / 255), lab[..., 1] - 128, lab[..., 2] - 128
+    if "white_balance" in needs:
+        red -= float(np.clip(0.8 * stats["cast"][0], -15, 15))
+        yellow -= float(np.clip(0.8 * stats["cast"][1], -15, 15))
+    if "exposure" in needs:
+        if stats["high"] < 82:
+            light = light * min(1.5, 90 / max(stats["high"], 1.0))
+        middle = float(np.percentile(light, 50))
+        if middle < 30:
+            light = 100 * np.power(np.clip(light / 100, 0, 1), float(np.clip(np.log(0.4) / np.log(max(middle, 1.0) / 100), 0.6, 1.0)))
+        light = np.where(light > 85, 85 + (light - 85) / (1 + (light - 85) / 15), light)
+    if "contrast" in needs:
+        low, high = np.percentile(light, (1, 99))
+        if high - low > 5:
+            light = 0.3 * light + 0.7 * ((light - low) / (high - low) * 94 + 3)
+    if "shadows" in needs:
+        light = light + 12 * np.square(np.clip(1 - light / 40, 0, 1))
+    if "vibrance" in needs:
+        boost = 1 + 0.35 * np.clip(1 - np.hypot(red, yellow) / 40, 0, 1)
+        red, yellow = red * boost, yellow * boost
+    lab = np.dstack([np.clip(light, 0, 100) * (255 / 100), np.clip(red + 128, 0, 255), np.clip(yellow + 128, 0, 255)]).astype(np.uint8)
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+
+
+def jpeg(image, size, quality):
+    image = image.copy()
+    image.thumbnail((size, size), Image.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=quality, optimize=True, progressive=True)
+    return buffer.getvalue()
+
+
+def auto_fix(engine):
+    global fix_reported
+    if AUTO_FIX == "off":
+        return False
+    with engine.begin() as connection:
+        if connection.execute(text("select value from recognizer_settings where name = 'fix_version'")).scalar() != FIX_VERSION:
+            connection.execute(text("update uploads set fix_checked_at = null where fixed_at is null and fix_detail not like 'undone%'"))
+            connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('fix_version', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": FIX_VERSION})
+        rows = connection.execute(text("select id, thumb_key from uploads where fix_checked_at is null and fixed_at is null and archived_at is null and status <> 'pending' order by id desc limit :limit"), {"limit": FIX_BATCH}).all()
+    for row in rows:
+        try:
+            needs = fix_needs(tone_stats(np.asarray(load(row.thumb_key))))
+        except Exception as error:
+            print(f"fix check failed upload={row.id} {error}", flush=True)
+            needs = []
+        with engine.begin() as connection:
+            connection.execute(text("update uploads set fix_checked_at = now(), fix_detail = :detail where id = :id"), {"detail": f"needs: {', '.join(needs)}" if needs else "", "id": row.id})
+    fixed = 0
+    if AUTO_FIX == "on":
+        with engine.begin() as connection:
+            waiting = connection.execute(text("select id, web_key, thumb_key, fix_detail from uploads where fixed_at is null and fix_detail like 'needs: %' and archived_at is null order by id desc limit :limit"), {"limit": FIX_BATCH}).all()
+        for row in waiting:
+            needs = row.fix_detail.removeprefix("needs: ").split(", ")
+            try:
+                image = Image.fromarray(corrected(np.asarray(load(row.web_key)), needs))
+                stem = f"fixed/{row.id}-{FIX_VERSION}"
+                web_key, thumb_key = f"web/{stem}.jpg", f"thumbs/{stem}.jpg"
+                small = jpeg(image, 720, 85)
+                s3.put_object(Bucket=bucket, Key=web_key, Body=jpeg(image, 2048, 88), ContentType="image/jpeg", CacheControl=CACHE_CONTROL)
+                s3.put_object(Bucket=bucket, Key=thumb_key, Body=small, ContentType="image/jpeg", CacheControl=CACHE_CONTROL)
+                s3.put_object(Bucket=bucket, Key=f"minis/{stem}.jpg", Body=jpeg(Image.open(io.BytesIO(small)), 400, 82), ContentType="image/jpeg", CacheControl=CACHE_CONTROL)
+            except Exception as error:
+                print(f"fix failed upload={row.id} {error}", flush=True)
+                with engine.begin() as connection:
+                    connection.execute(text("update uploads set fix_detail = :detail where id = :id"), {"detail": f"failed: {error}"[:300], "id": row.id})
+                continue
+            with engine.begin() as connection:
+                connection.execute(text("update dog_photos set web_key = :web, thumb_key = :thumb where upload_id = :id and web_key = :old_web"), {"web": web_key, "thumb": thumb_key, "id": row.id, "old_web": row.web_key})
+                connection.execute(text("update uploads set plain_web_key = web_key, plain_thumb_key = thumb_key, web_key = :web, thumb_key = :thumb, fixed_at = now(), fix_detail = :detail where id = :id"), {"web": web_key, "thumb": thumb_key, "detail": "fixed: " + ", ".join(needs), "id": row.id})
+                note(connection, row.id, "auto_fixed", f"color and light corrected ({', '.join(needs)}); the original is kept and can be restored")
+            fixed += 1
+        if fixed:
+            print(f"auto fix corrected photos={fixed}", flush=True)
+    if not rows and not fix_reported:
+        fix_reported = True
+        with engine.begin() as connection:
+            total = connection.execute(text("select count(*) from uploads where fix_checked_at is not null and archived_at is null")).scalar()
+            report = connection.execute(text("select need, count(*) from uploads, unnest(string_to_array(regexp_replace(fix_detail, '^(needs|fixed): ', ''), ', ')) as need where fix_detail ~ '^(needs|fixed): ' and archived_at is null group by need")).all()
+            flagged = connection.execute(text("select count(*) from uploads where fix_detail ~ '^(needs|fixed): ' and archived_at is null")).scalar()
+            print(f"auto fix report mode={AUTO_FIX} checked={total} need_fixing={flagged} {' '.join(f'{name}={count}' for name, count in report)}", flush=True)
+            for name, _ in report:
+                refs = connection.execute(text("select min(p.id) as photo, u.id from uploads u left join dog_photos p on p.upload_id = u.id where u.archived_at is null and u.fix_detail ~ ('^(needs|fixed): .*' || :name) group by u.id order by random() limit 12"), {"name": name}).all()
+                print(f"auto fix sample {name} refs={','.join(f'p{ref.photo}' if ref.photo else f'u{ref.id}' for ref in refs)}", flush=True)
+    return len(rows) == FIX_BATCH or fixed == FIX_BATCH
 
 
 def background_faces(engine):
@@ -993,6 +1200,8 @@ def run():
         more = find_people(engine) or more
         more = tidy(engine) or more
         more = background_faces(engine) or more
+        more = auto_fix(engine) or more
+        more = photo_quality(engine) or more
         more = score_photos(engine) or more
         with engine.begin() as connection:
             calibrate(connection)

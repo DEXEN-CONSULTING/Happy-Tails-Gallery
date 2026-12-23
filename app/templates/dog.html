@@ -48,6 +48,7 @@
   <h2>Photos <span class="muted">({{ dog.photos|length }})</span></h2>
   {% if (request.session.admin or request.session.staff) and references is defined and reference_count < 4 %}<p class="muted small-text">{{ dog.name }} has {{ reference_count }} of 4 reference photos. Until then the app asks before adding a photo. Add one with Use as reference in a photo's ☰ menu.</p>{% endif %}
   {% include "_gallery.html" %}
+  {% if below_standard %}<p class="muted small-text">Only {{ dog.name }}'s best photos show here. {{ below_standard }} more, where {{ dog.name }} is out of focus, small or in the background, are in <a href="/photos?dog={{ dog.id }}">All photos</a>. A like brings one back here.</p>{% endif %}
 </section>
 
 <section class="card details">
