@@ -1403,7 +1403,12 @@ document.querySelectorAll("[data-who-pick]").forEach((pick) => {
   const required = pick.dataset.whoPick === "required";
   let active = -1;
   const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
-  const choose = (value) => { input.value = value; close(); input.dispatchEvent(new Event("change", { bubbles: true })); };
+  const choose = (value) => {
+    input.value = value;
+    close();
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    if (pick.hasAttribute("data-who-save") && input.form && (value || !required)) input.form.requestSubmit();
+  };
   const mark = () => [...list.children].forEach((item, index) => item.classList.toggle("is-active", index === active));
   const open = () => {
     const typed = input.value.trim();

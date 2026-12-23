@@ -303,7 +303,7 @@
     <form method="post" action="/board/shifts" class="add-row shift-join">
       <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
       <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
-      <span class="who-pick" data-who-pick="required"><input id="join-{{ group.day }}-{{ loop.index }}" name="person" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off" data-open-focus role="combobox" aria-autocomplete="list" aria-expanded="false" required><ul class="who-list" role="listbox" hidden></ul></span>
+      <span class="who-pick" data-who-pick="required" data-who-save><input id="join-{{ group.day }}-{{ loop.index }}" name="person" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off" data-open-focus role="combobox" aria-autocomplete="list" aria-expanded="false" required><ul class="who-list" role="listbox" hidden></ul></span>
       <button type="submit" class="button">Add</button>
     </form>
     {% endif %}
@@ -395,7 +395,7 @@
     </div>
     <form method="post" action="/board/tasks/{{ task.id }}/assign" class="note-form"><input type="hidden" name="next" value="/?tab=tasks">
       <label for="assign-{{ task.id }}">Who does it</label>
-      <div class="add-row"><span class="who-pick" data-who-pick><input id="assign-{{ task.id }}" name="assignee" value="{{ task.assignee or '' }}" placeholder="Anyone" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><ul class="who-list" role="listbox" hidden></ul></span><button type="submit" class="button">Save</button></div>
+      <div class="add-row"><span class="who-pick" data-who-pick data-who-save><input id="assign-{{ task.id }}" name="assignee" value="{{ task.assignee or '' }}" placeholder="Anyone" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><ul class="who-list" role="listbox" hidden></ul></span><button type="submit" class="button">Save</button></div>
     </form>
     <form method="post" action="/board/tasks/{{ task.id }}/delete" data-confirm="Delete this task?" class="task-delete"><input type="hidden" name="next" value="/?tab=tasks"><button type="submit" class="button danger"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Delete task</button></form>
     {% endif %}
