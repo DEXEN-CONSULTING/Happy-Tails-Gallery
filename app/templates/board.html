@@ -39,7 +39,7 @@
     {% endif %}
   </button>
   {% endif %}
-  {% if card.status and card.status != "fed" and not request.session.guest %}
+  {% if card.status and card.status != "fed" and can_edit and live %}
   <form method="post" action="/board/status" class="kc-quick" data-board-form data-flip="{{ 'yes' if card.status == 'ready' else '' }}">
     <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
     <input type="hidden" name="status" value="{{ 'ready' if card.status == 'pending' else 'fed' }}">
@@ -64,8 +64,36 @@
     <a href="/?tab=shifts"{% if tab == "shifts" %} aria-current="page"{% endif %}>Shifts</a>
   </nav>
 
+  {% if requests %}
+  <section class="requests" aria-label="Changes asked for">
+    <h2><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Changes asked for ({{ requests|length }})</h2>
+    <ul>{% for item in requests %}<li>
+      <div><p>{{ item.text }}</p><p class="muted small-text">{{ item.by }}</p></div>
+      {% if (request.session.staff or request.session.admin) and not request.session.guest %}<form method="post" action="/board/requests/{{ item.id }}/done"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button">Done</button></form>{% endif %}
+    </li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if request.session.admin %}
+  <section class="admin-lock{% if can_edit %} is-open{% endif %}">
+    {% if can_edit %}
+    <p><strong>Admin changes are on.</strong> You can move things on the live board.</p>
+    <form method="post" action="/board/lock"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="button">Lock</button></form>
+    {% else %}
+    <p><strong>View only.</strong> {% if locked == "wrong" %}That PIN didn't work.{% elif locked == "wait" %}Too many tries. Wait 5 minutes.{% elif locked == "unset" %}No admin PIN is set yet: add ADMIN_PIN in Railway.{% else %}Enter the admin PIN to move things, or ask the crew for a change.{% endif %}</p>
+    <form method="post" action="/board/unlock" class="add-row"><input type="hidden" name="next" value="{{ back }}"><label class="sr-only" for="admin-pin">Admin PIN</label><input id="admin-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Admin PIN"><button type="submit" class="button">Unlock</button></form>
+    <form method="post" action="/board/requests" class="add-row"><input type="hidden" name="next" value="{{ back }}"><label class="sr-only" for="ask-change">Ask for a change</label><input id="ask-change" name="text" placeholder="Ask the crew: move Freddie to #3 after lunch" autocomplete="off"><button type="submit" class="button">Ask</button></form>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if tab == "feed" %}
-  {% if not live %}<p class="past-round">This is a past round. <a class="link" href="/">Go to the round now</a></p>{% endif %}
+  {% if history %}
+  <nav class="history-nav" aria-label="Past rounds, admins only">
+    {% if history.older %}<a class="button" href="{{ history.older.href }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ history.older.label }}</a>{% else %}<span></span>{% endif %}
+    {% if history.newer %}<a class="button" href="{{ history.newer.href }}">{{ history.newer.label }}<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>{% endif %}
+  </nav>
+  {% endif %}
+  {% if not live %}<p class="past-round"><strong>Past round, only to look at.</strong> Admins can see the last {{ history.kept if history else 5 }} rounds.</p>{% endif %}
   <ul class="board-counts" aria-label="{{ meals[meal] }} round so far">
     <li class="count-pending"><strong>{{ board.counts.pending }}</strong> to feed</li>
     <li class="count-ready"><strong>{{ board.counts.ready }}</strong> ready to carry</li>
@@ -80,11 +108,11 @@
       <ul class="restock-list">
         {% for dog in board.restock %}<li>
           <span>{{ dog.name }}</span>
-          {% if not request.session.guest %}<form method="post" action="/board/restock"><input type="hidden" name="dog_id" value="{{ dog.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button" aria-label="Moved {{ dog.name }}'s portion">Moved</button></form>{% endif %}
+          {% if can_edit and live %}<form method="post" action="/board/restock"><input type="hidden" name="dog_id" value="{{ dog.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button" aria-label="Moved {{ dog.name }}'s portion">Moved</button></form>{% endif %}
         </li>{% endfor %}
       </ul>
     </div>
-    {% if board.restock|length > 1 and not request.session.guest %}<form method="post" action="/board/restock"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="button">All moved</button></form>{% endif %}
+    {% if board.restock|length > 1 and can_edit and live %}<form method="post" action="/board/restock"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="button">All moved</button></form>{% endif %}
   </section>
   {% endif %}
 
@@ -102,6 +130,12 @@
     {% endif %}{% endfor %}
     {% if not board.eating %}<p class="steel-empty">Nobody eats this round yet. Tell Claude who eats what, or add a feeding sheet from a dog's page.</p>{% endif %}
   </div>
+  {% if history and not live %}
+  <section class="card history-done">
+    <h2>Kanban: done this round</h2>
+    {% if history.done %}<ul class="plain-list single">{% for task in history.done %}<li>{{ task.title }}{% if task.assignee %} <span class="muted">· {{ task.assignee }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="muted">Nothing was moved to Done in this round.</p>{% endif %}
+  </section>
+  {% endif %}
   <p class="muted small-text board-next">{% if meal == "am" %}The evening round starts by itself at {{ round_times.evening }}.{% else %}The morning round starts by itself at {{ round_times.morning }}.{% endif %}</p>
 
   {% if board.not_on_board %}
@@ -132,7 +166,7 @@
     {% else %}<p class="muted">Nothing this {{ "morning" if meal == "am" else "evening" }}.</p>{% endif %}
     {% if card.other_meal %}<p class="muted small-text">{{ "Evening" if meal == "am" else "Morning" }}: {{ card.other_meal|join(", ") }}</p>{% endif %}
     {% if card.needs_restock %}<p class="small-text"><svg class="icon inline" aria-hidden="true"><use href="#i-snow"/></svg> Served from the FR: move one portion from F6 to FR after.</p>{% endif %}
-    {% if card.status and not request.session.guest %}
+    {% if card.status and can_edit and live %}
     <div class="status-picker" role="group" aria-label="Status">
       {% for key, label in statuses.items() %}
       <form method="post" action="/board/status"><input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="{{ key }}">
@@ -141,7 +175,7 @@
     </div>
     {% endif %}
     {% if card.updated_by and card.status %}<p class="muted small-text">Last change by {{ card.updated_by }}{% if card.updated_at %} at {{ card.updated_at|board_time }}{% endif %}.</p>{% endif %}
-    {% if not request.session.guest %}
+    {% if can_edit %}
     <form method="post" action="/board/note" class="note-form">
       <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
       <label for="note-{{ card.dog_id }}">Note for this meal</label>
@@ -156,6 +190,7 @@
   {% endfor %}{% endfor %}
 
   {% elif tab == "moves" %}
+  <datalist id="zones-list">{% for lane in board.zones %}<option value="{{ lane.name }}">{% endfor %}</datalist>
   {% for group in moves %}
   <section class="moves-day">
     <h2>{{ group.label }} <span class="muted">{{ group.date }}</span></h2>
@@ -165,7 +200,20 @@
       <li class="move move-{{ event.kind }}{% if event.past %} move-past{% endif %}">
         <span class="move-time">{{ event.time or "No time" }}</span>
         <span class="move-kind">{{ "Arrives" if event.kind == "arrives" else "Goes home" }}</span>
-        <span class="move-dog"><a href="/dogs/{{ event.dog_id }}">{{ event.name }}</a>{% if event.zone %}<span class="muted"> · {{ event.zone }}</span>{% endif %}</span>
+        <span class="move-dog"><a href="/dogs/{{ event.dog_id }}">{{ event.name }}</a></span>
+        <p class="move-where">{% if event.kind == "arrives" %}<strong>Goes to:</strong> {{ event.goes_to or "No spot yet" }}{% else %}<strong>Is in:</strong> {{ event.is_in or "No spot on the board" }}{% endif %}</p>
+        {% if event.notes %}<ul class="move-notes">{% for note in event.notes %}<li><span>{{ note.text }}</span><span class="muted small-text">{{ note.by }}</span>{% if can_edit %}<form method="post" action="/board/move-notes/{{ note.id }}/delete" data-confirm="Delete this note?"><input type="hidden" name="next" value="/?tab=moves"><button type="submit" class="bround" aria-label="Delete note" title="Delete"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
+        {% if can_edit %}
+        <details class="move-add">
+          <summary>Add a note{% if event.kind == "arrives" %} or a spot{% endif %}</summary>
+          <form method="post" action="/board/move-notes">
+            <input type="hidden" name="dog_id" value="{{ event.dog_id }}"><input type="hidden" name="kind" value="{{ event.kind }}"><input type="hidden" name="next" value="/?tab=moves">
+            {% if event.kind == "arrives" %}<label>Goes to<input name="goes_to" value="{{ event.goes_to or '' }}" list="zones-list" placeholder="Holiday Room, #2…" autocomplete="off"></label>{% endif %}
+            <label>Note<input name="note" placeholder="Not friendly with other dogs: try #3, if not, Husky Yard" autocomplete="off"></label>
+            <button type="submit" class="button">Save</button>
+          </form>
+        </details>
+        {% endif %}
       </li>
       {% endfor %}
     </ol>
@@ -191,7 +239,7 @@
               <span class="shift-name">{{ person.name }}</span>
               <span class="muted small-text">{% if person.checked_out %}Left at {{ person.checked_out }}{% elif person.checked_in %}Here since {{ person.checked_in }}{% else %}Signed up{% endif %}</span>
             </div>
-            {% if not request.session.guest %}
+            {% if can_edit %}
             <div class="shift-actions">
               {% if not person.checked_in %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="in"><button type="submit" class="chip-button">Check in</button></form>
               {% elif not person.checked_out %}<form method="post" action="/board/shifts"><input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="person" value="{{ person.name }}"><input type="hidden" name="action" value="out"><button type="submit" class="chip-button chip-quiet">Check out</button></form>{% endif %}
@@ -203,7 +251,7 @@
           {% endfor %}
         </ul>
         {% else %}<p class="muted small-text">Nobody yet.</p>{% endif %}
-        {% if not request.session.guest %}
+        {% if can_edit %}
         <form method="post" action="/board/shifts" class="add-row shift-join">
           <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
           <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
@@ -218,7 +266,7 @@
   {% endfor %}
   <p class="muted small-text">Shift names and times come from the SHIFTS setting. Kanban tasks with someone's name show under them here.</p>
   {% else %}
-  {% if not request.session.guest %}
+  {% if can_edit %}
   <form method="post" action="/board/tasks" class="card task-add">
     <input type="hidden" name="next" value="/?tab=tasks">
     <label for="task-title">New task</label>
@@ -245,7 +293,7 @@
         {% for task in tasks[key] %}
         <li class="task{% if task.color %} task-{{ task.color }}{% endif %}" data-task="{{ task.id }}">
           <div class="task-row">
-            {% if not request.session.guest %}<button type="button" class="task-grip" data-grip aria-label="Drag {{ task.title }}" title="Drag"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg></button>{% endif %}
+            {% if can_edit %}<button type="button" class="task-grip" data-grip aria-label="Drag {{ task.title }}" title="Drag"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg></button>{% endif %}
             {% if key != "done" %}<span class="task-rank" aria-label="Priority {{ task.rank }}">{{ task.rank }}</span>{% endif %}
             <div class="task-main">
               <p class="task-title">{{ task.title }}</p>
@@ -253,7 +301,7 @@
               <p class="task-meta">{% if task.assignee %}<span class="task-who">{{ task.assignee }}</span>{% endif %}{% if task.dog %}<a href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a>{% endif %}{% if task.zone %}<span>{{ task.zone }}</span>{% endif %}{% if task.due %}<span>Due {{ task.due|board_date }}</span>{% endif %}{% if task.by %}<span>{{ task.by }}</span>{% endif %}</p>
             </div>
           </div>
-          {% if not request.session.guest %}
+          {% if can_edit %}
           <div class="task-moves">
             {% if task.rank > 1 %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="/?tab=tasks"><input type="hidden" name="column" value="{{ key }}"><input type="hidden" name="position" value="{{ task.rank - 1 }}"><button type="submit" class="bround" aria-label="Do {{ task.title }} sooner" title="Sooner"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button></form>{% endif %}
             {% if key != "todo" %}<form method="post" action="/board/tasks/{{ task.id }}"><input type="hidden" name="next" value="/?tab=tasks"><input type="hidden" name="column" value="{{ 'todo' if key == 'doing' else 'doing' }}"><button type="submit" class="bround" aria-label="Move back to {{ columns['todo' if key == 'doing' else 'doing'] }}" title="Move back"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg></button></form>{% endif %}

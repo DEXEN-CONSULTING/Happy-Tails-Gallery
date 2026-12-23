@@ -66,7 +66,8 @@ It also runs the feeding board, the app's main screen, and the crew's Kanban of 
 - Each time a dog served from the FR is fed, one portion moves from F6 to FR. get_board lists them under restock; remind the crew, and call mark_restocked when they say it's done.
 - set_feeding_sheet keeps what each dog eats with the amount for ONE meal and the meal (am or pm) on every line. Never store "x2": "1 patty x2" is one full patty each meal; "2 cups x2" is read as the day's total, so 1 cup each meal, until Lisa confirms. Put anything not yet confirmed in unsure, so the card shows Check with Lisa.
 - Blue flags show by themselves on the day a dog goes home. Other flag colors copy the paper tabs on the cards.
-- get_in_out lists arrivals and departures by time; set times with update_board_card (arrives_at, goes_home_at).
+- get_in_out lists arrivals and departures by time, with where each arriving dog goes, where each leaving dog is, and notes. Set times and the arrival spot with update_board_card (arrives_at, goes_home_at, goes_to) and leave notes with add_in_out_note.
+- When the admin wants something changed on the live board while the crew works, use request_change rather than moving it yourself, unless Arturo or the crew asks you to do it directly.
 - get_shifts and set_shift run the volunteer schedule (sign up, check in, check out). A Kanban task can carry an assignee, the volunteer's name.
 - The Kanban has three columns, todo, doing and done, each in priority order (rank 1 goes first). Put what has to happen first at the top, with the reason in its note: list_tasks, add_task, update_task (column and position), delete_task.
 Dog arguments take an id or a name. When a name matches two dogs, the error lists them; ask which one before you go on."""
@@ -620,13 +621,13 @@ async def set_feeding_sheet(dog: str, lines: list[FeedLine], always_remember: st
 
 
 @mcp.tool(annotations=writes("Update a kennel card"))
-async def update_board_card(dog: str, zone: str | None = None, flags: list[str] | None = None, goes_home: str | None = None, goes_home_at: str | None = None, arrived: str | None = None, arrives_at: str | None = None, always_remember: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None) -> dict:
+async def update_board_card(dog: str, zone: str | None = None, flags: list[str] | None = None, goes_home: str | None = None, goes_home_at: str | None = None, arrived: str | None = None, arrives_at: str | None = None, goes_to: str | None = None, always_remember: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None) -> dict:
     """Change a dog's card: its spot on the board (zone, a new name adds a spot), its paper flag colors (blue, lavender, pink, orange, green, yellow; the list replaces the old one), goes_home and arrived dates (YYYY-MM-DD, empty to clear), goes_home_at and arrives_at times (like 7:15 AM or 17:45, empty to clear), always_remember, eats_last, or checked_in (false takes it off the board). Only what you pass changes.
 
     Times decide the rounds on those days: a dog arriving after the evening round starts only shows in the evening, and a dog going home before 5 PM (FEEDING_EVENING_IF_LEAVING_FROM) skips the evening round."""
     def work(connection):
         dog_id = board.find_dog(connection, dog)
-        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in, arrival_time=arrives_at, departure_time=goes_home_at)
+        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in, arrival_time=arrives_at, departure_time=goes_home_at, arrival_spot=goes_to)
         info = board.rows(connection, "SELECT name, board_zone, flags, arrival, arrival_time, departure, departure_time, present FROM dogs WHERE id = :id", id=dog_id)[0]
         return {"dog_id": dog_id, "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]), "arrived": str(info["arrival"]) if info["arrival"] else None, "arrives_at": board.clock(info["arrival_time"]), "goes_home": str(info["departure"]) if info["departure"] else None, "goes_home_at": board.clock(info["departure_time"]), "checked_in": bool(info["present"])}
     return await on_board(work)
@@ -645,6 +646,37 @@ async def add_dog(name: str, zone: str = "", arrived: str = "", arrives_at: str 
 async def get_in_out(days: int = 0) -> dict:
     """Who arrives and who goes home, day by day from today, in order of time (dogs with no time last that day). days defaults to IN_OUT_DAYS (7)."""
     return {"days": await on_board(lambda connection: board.movements(connection, board.local_now(LOCAL_TZ).date(), days or board.MOVES_DAYS))}
+
+
+@mcp.tool(annotations=writes("Add an In & out note", destructive=False))
+async def add_in_out_note(dog: str, note: str, kind: str = "any") -> dict:
+    """Leave a note on a dog's arrival or departure in In & out, like "not friendly with other dogs: try #3, if that fails Husky Yard" or "owner brings his own food". kind is arrives, leaves or any (shows on both)."""
+    def work(connection):
+        dog_id = board.find_dog(connection, dog)
+        note_id = board.add_move_note(connection, dog_id, note, kind, "Claude")
+        return {"note_id": note_id, "dog_id": dog_id}
+    return await on_board(work)
+
+
+@mcp.tool(annotations=writes("Ask the crew for a change", destructive=False))
+async def request_change(text: str) -> dict:
+    """Ask the crew for a change instead of making it yourself, like when the admin wants something moved while people are working. It shows at the top of every board tab until someone marks it done; it's also the record future notifications will use."""
+    return {"request_id": await on_board(lambda connection: board.add_change_request(connection, text, "Claude")), "open": await on_board(lambda connection: board.change_requests(connection))}
+
+
+@mcp.tool(annotations=read_only("List change requests"))
+async def list_change_requests(include_done: bool = False) -> dict:
+    """Changes asked of the crew that are still open (or all of them with include_done), with who asked, when, and who marked them done."""
+    return {"requests": await on_board(lambda connection: board.change_requests(connection, include_done))}
+
+
+@mcp.tool(annotations=writes("Mark a change request done"))
+async def resolve_change_request(request_id: int) -> dict:
+    """Mark a change request as done once the crew has made the change."""
+    def work(connection):
+        board.resolve_change_request(connection, request_id, "Claude")
+        return {"open": board.change_requests(connection)}
+    return await on_board(work)
 
 
 @mcp.tool(annotations=read_only("Get volunteer shifts"))

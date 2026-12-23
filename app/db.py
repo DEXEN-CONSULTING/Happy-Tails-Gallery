@@ -78,6 +78,7 @@ class Dog(Base):
     present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     board_zone: Mapped[str] = mapped_column(String(80), default="", server_default="")
     arrival_time: Mapped[dt_time | None] = mapped_column(Time)
+    arrival_spot: Mapped[str] = mapped_column(String(80), default="", server_default="")
     departure_time: Mapped[dt_time | None] = mapped_column(Time)
     flags: Mapped[str] = mapped_column(String(80), default="", server_default="")
     feed_note: Mapped[str] = mapped_column(Text, default="", server_default="")
@@ -416,6 +417,7 @@ class BoardTask(Base):
     position: Mapped[int] = mapped_column(default=0, server_default="0")
     created_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
     assignee: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -432,3 +434,25 @@ class ShiftPerson(Base):
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MoveNote(Base):
+    __tablename__ = "move_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    dog_id: Mapped[int] = mapped_column(ForeignKey("dogs.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10), default="any", server_default="any")
+    text: Mapped[str] = mapped_column(Text)
+    author: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ChangeRequest(Base):
+    __tablename__ = "change_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    requested_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    done_by: Mapped[str] = mapped_column(String(120), default="", server_default="")

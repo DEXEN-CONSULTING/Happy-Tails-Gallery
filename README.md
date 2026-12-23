@@ -12,7 +12,8 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 
 - `/login`: sign in with `ADMIN_PASSWORD`.
 - `/`: **Feeding**, the main screen. It copies the steel board by the kitchen: each spot (Holiday Room, #2, #3, #5, #5-1, Husky Yard…) with its kennel cards, their paper flags and a slip with what the dog eats this round. It works in rounds by the clock (`TIME_ZONE`): the morning round starts at 5 AM and the evening round at 1 PM (both set by environment variables, below), each with every dog that eats in it back to To feed, and shows only the dogs that eat in that round. Each card is To feed, Ready to carry or Fed. Blue flags show by themselves on the day a dog goes home. When a dog served from the FR is fed, the board asks to move one portion from F6 to FR. The page refreshes by itself when Claude or the crew change something, and when the next round starts.
-- `/?tab=moves`: **In & out**: who arrives and who goes home, day by day, in order of time.
+- `/?tab=moves`: **In & out**: who arrives and who goes home, day by day, in order of time, with where each arriving dog goes, where each leaving dog is, and notes anyone can leave.
+- Admins who signed in with the admin password see the board read only until they enter `ADMIN_PIN`; meanwhile they can ask the crew for a change, which shows at the top of every tab until someone marks it done. Admins can also step back through the last `HISTORY_ROUNDS` feeding rounds, with the Kanban tasks done in each.
 - `/?tab=shifts`: **Shifts**: each day's volunteer shifts; volunteers add themselves, check in and check out, and see the Kanban tasks with their name. Who is checked in now is ready for future notifications.
 - `/?tab=tasks`: **Kanban** of responsibilities (walk a dog, feed one after its pill…): To do, Doing and Done, each in priority order, number 1 first. Drag a task by its handle to another column or up and down.
 - `/dogs/{id}/feeding`: the dog's feeding sheet: one line per thing per meal, with the amount for that meal (never "x2"), where it's kept (FR, F1 to F6), medicine, and anything still to confirm, plus its spot, flags, go-home date and what to always remember.
@@ -66,6 +67,8 @@ Each crew member can turn this on in My profile, for themselves only, after a sh
 | `FEEDING_MORNING_START`, `FEEDING_EVENING_START` | When the morning and evening feeding rounds start and the board starts over, like `5:00` and `13:00` (defaults). Before the morning start the board still shows the night before's evening round. Set them on the app and the MCP server |
 | `FEEDING_MORNING_IF_ARRIVING_BEFORE`, `FEEDING_EVENING_IF_LEAVING_FROM` | On an arrival day the dog shows in the morning round only if it arrives before this time (default `13:00`); on a go-home day it shows in the evening round only if it leaves at or after this time (default `17:00`). Dogs with no time show in both |
 | `IN_OUT_DAYS` | How many days In & out and Shifts list, from today. Default 7 |
+| `ADMIN_PIN` | The PIN an admin enters on the board to move things on the live board. Without it admins only look and ask the crew for changes; crew who sign in with their own PIN aren't affected |
+| `HISTORY_ROUNDS` | How many past feeding rounds admins can look back at (read only). Older rounds are deleted. Default 5 |
 | `SHIFTS` | The volunteer shifts each day, as `Name start-end` separated by commas. Default `Morning 7:00-12:00, Afternoon 13:00-18:00`. Set it on the app and the MCP server |
 | `SEED_SAMPLES` | `true` adds the 8 sample dogs from `samples/` (drawn pictures, made-up owners) on start |
 

@@ -36,6 +36,26 @@ def current_round(tz):
     return now.date(), "am" if now.time() < EVENING_START else "pm"
 
 
+def previous_round(day: date, meal: str):
+    return (day, "am") if meal == "pm" else (day - timedelta(days=1), "pm")
+
+
+def next_round(day: date, meal: str):
+    return (day, "pm") if meal == "am" else (day + timedelta(days=1), "am")
+
+
+def recent_rounds(tz, back: int | None = None):
+    found = [current_round(tz)]
+    for _ in range(HISTORY_ROUNDS if back is None else back):
+        found.append(previous_round(*found[-1]))
+    return found
+
+
+def prune_rounds(conn, tz):
+    oldest_day, oldest_meal = recent_rounds(tz)[-1]
+    conn.execute(text("DELETE FROM board_cards WHERE day < :day OR (day = :day AND meal = 'am' AND :meal = 'pm')"), {"day": oldest_day, "meal": oldest_meal})
+
+
 def current_meal(tz):
     return current_round(tz)[1]
 
@@ -93,6 +113,7 @@ EVENING_START = parse_time(os.getenv("FEEDING_EVENING_START", "13:00"))
 PM_LEAVE_FROM = parse_time(os.getenv("FEEDING_EVENING_IF_LEAVING_FROM", "17:00"))
 AM_ARRIVE_BEFORE = parse_time(os.getenv("FEEDING_MORNING_IF_ARRIVING_BEFORE", "13:00"))
 MOVES_DAYS = int(os.getenv("IN_OUT_DAYS", "7"))
+HISTORY_ROUNDS = int(os.getenv("HISTORY_ROUNDS", "5"))
 
 
 def clock(value):
@@ -201,8 +222,10 @@ def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None
     update_dog(conn, dog_id, feed_note=feed_note, eats_last=eats_last)
 
 
-def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None, arrival_time: str | None = None, departure_time: str | None = None):
+def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None, arrival_time: str | None = None, departure_time: str | None = None, arrival_spot: str | None = None):
     changes = {}
+    if arrival_spot is not None:
+        changes["arrival_spot"] = arrival_spot.strip()[:80]
     if arrival_time is not None:
         changes["arrival_time"] = parse_time(arrival_time)
     if departure_time is not None:
@@ -403,6 +426,8 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
         raise ValueError(f"No task with id {task_id}")
     if column is not None and column not in COLUMNS:
         raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+    if column is not None and column != found[0]["col"]:
+        conn.execute(text("UPDATE board_tasks SET done_at = :at WHERE id = :id"), {"at": datetime.now().astimezone() if column == "done" else None, "id": task_id})
     if position is not None or (column is not None and column != found[0]["col"]):
         place_task(conn, task_id, column or found[0]["col"], position - 1 if position is not None else None)
         column = None
@@ -432,13 +457,21 @@ def delete_task(conn, task_id: int):
 
 def movements(conn, start: date, days: int = 7):
     end = start + timedelta(days=max(1, days) - 1)
-    found = rows(conn, """SELECT id, name, board_zone, present, arrival, departure, arrival_time, departure_time, feed_note FROM dogs
+    found = rows(conn, """SELECT id, name, board_zone, arrival_spot, present, arrival, departure, arrival_time, departure_time, feed_note FROM dogs
         WHERE (arrival BETWEEN :start AND :end) OR (departure BETWEEN :start AND :end) ORDER BY lower(name), id""", start=start, end=end)
+    notes = {}
+    for note in rows(conn, "SELECT id, dog_id, kind, text, author, created_at FROM move_notes WHERE dog_id = ANY(:ids) ORDER BY created_at, id", ids=[dog["id"] for dog in found] or [0]):
+        notes.setdefault(note["dog_id"], []).append({"id": note["id"], "kind": note["kind"], "text": note["text"], "by": note["author"], "at": note["created_at"].isoformat(timespec="minutes")})
     events = []
     for dog in found:
         for kind, day, moment in (("arrives", dog["arrival"], dog["arrival_time"]), ("leaves", dog["departure"], dog["departure_time"])):
             if day and start <= day <= end:
-                events.append({"day": day.isoformat(), "kind": kind, "time": clock(moment), "sort": moment or time(23, 59, 59), "dog_id": dog["id"], "name": dog["name"], "zone": dog["board_zone"] or None, "checked_in": bool(dog["present"]), "note": dog["feed_note"]})
+                events.append({
+                    "day": day.isoformat(), "kind": kind, "time": clock(moment), "sort": moment or time(23, 59, 59), "dog_id": dog["id"], "name": dog["name"],
+                    "zone": dog["board_zone"] or None, "goes_to": (dog["arrival_spot"] or dog["board_zone"] or None) if kind == "arrives" else None,
+                    "is_in": (dog["board_zone"] or None) if kind == "leaves" else None, "checked_in": bool(dog["present"]),
+                    "notes": [note for note in notes.get(dog["id"], []) if note["kind"] in ("any", kind)],
+                })
     events.sort(key=lambda event: (event["day"], event["sort"], event["kind"] != "leaves", event["name"].lower()))
     by_day = {}
     for event in events:
@@ -518,3 +551,46 @@ def mark_shift(conn, day: date, shift: str, person: str, action: str):
         conn.execute(text(f"UPDATE shift_people SET {column} = :now WHERE id = :id"), {"now": datetime.now().astimezone(), "id": entry})
     else:
         raise ValueError("action must be in, out or leave")
+
+
+
+def add_move_note(conn, dog_id: int, note: str, kind: str = "any", by: str = ""):
+    note = note.strip()
+    if not note:
+        raise ValueError("The note is empty")
+    kind = kind if kind in ("arrives", "leaves") else "any"
+    conn.execute(text("INSERT INTO move_notes (dog_id, kind, text, author, created_at) VALUES (:dog, :kind, :text, :by, :now)"), {"dog": dog_id, "kind": kind, "text": note, "by": by[:120], "now": datetime.now().astimezone()})
+    return rows(conn, "SELECT max(id) AS id FROM move_notes")[0]["id"]
+
+
+def delete_move_note(conn, note_id: int):
+    conn.execute(text("DELETE FROM move_notes WHERE id = :id"), {"id": note_id})
+
+
+def done_between(conn, start: datetime, end: datetime):
+    return [{"id": row["id"], "title": row["title"], "assignee": row["assignee"] or None, "done_at": row["done_at"].isoformat(timespec="minutes")} for row in rows(conn, 'SELECT id, title, assignee, done_at FROM board_tasks WHERE done_at >= :start AND done_at < :end ORDER BY done_at', start=start, end=end)]
+
+
+def round_window(day: date, meal: str, tz):
+    start = datetime.combine(day, MORNING_START if meal == "am" else EVENING_START, tz)
+    following = next_round(day, meal)
+    end = datetime.combine(following[0], MORNING_START if following[1] == "am" else EVENING_START, tz)
+    return start, end
+
+
+
+def change_requests(conn, include_done: bool = False):
+    found = rows(conn, "SELECT id, text, requested_by, created_at, done_at, done_by FROM change_requests" + ("" if include_done else " WHERE done_at IS NULL") + " ORDER BY created_at, id")
+    return [{"id": row["id"], "text": row["text"], "by": row["requested_by"], "at": row["created_at"].isoformat(timespec="minutes"), "done_at": row["done_at"].isoformat(timespec="minutes") if row["done_at"] else None, "done_by": row["done_by"] or None} for row in found]
+
+
+def add_change_request(conn, request_text: str, by: str):
+    request_text = request_text.strip()
+    if not request_text:
+        raise ValueError("Say what should change")
+    conn.execute(text("INSERT INTO change_requests (text, requested_by, created_at, done_by) VALUES (:text, :by, :now, '')"), {"text": request_text, "by": by[:120], "now": datetime.now().astimezone()})
+    return rows(conn, "SELECT max(id) AS id FROM change_requests")[0]["id"]
+
+
+def resolve_change_request(conn, request_id: int, by: str):
+    conn.execute(text("UPDATE change_requests SET done_at = :now, done_by = :by WHERE id = :id AND done_at IS NULL"), {"now": datetime.now().astimezone(), "by": by[:120], "id": request_id})
