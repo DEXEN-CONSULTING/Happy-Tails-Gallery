@@ -303,7 +303,7 @@
     <form method="post" action="/board/shifts" class="add-row shift-join">
       <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
       <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
-      <input id="join-{{ group.day }}-{{ loop.index }}" name="person" list="crew" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off">
+      <span class="who-pick" data-who-pick="required"><input id="join-{{ group.day }}-{{ loop.index }}" name="person" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" required><ul class="who-list" role="listbox" hidden></ul></span>
       <button type="submit" class="button">Add</button>
     </form>
     {% endif %}
