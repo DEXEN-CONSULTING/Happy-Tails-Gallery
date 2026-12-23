@@ -49,7 +49,7 @@ GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By a
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
 SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
-MANY_DOGS = int(os.environ.get("MANY_DOGS", "3"))
+MANY_DOGS = int(os.environ.get("MANY_DOGS", "2"))
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
@@ -1106,7 +1106,7 @@ def other_photos(request: Request, db: Session = Depends(get_db)):
 
 @app.get("/group-photos", dependencies=[Depends(require_viewer)])
 def group_photos(request: Request, db: Session = Depends(get_db)):
-    many = select(Face.upload_id).where(Face.upload_id.is_not(None)).group_by(Face.upload_id).having(func.count(Face.id) >= MANY_DOGS)
+    many = select(Face.upload_id).where(Face.upload_id.is_not(None), Face.excluded == "").group_by(Face.upload_id).having(func.count(Face.id) >= MANY_DOGS)
     uploads = db.scalars(select(Upload).where(Upload.id.in_(many), Upload.archived_at.is_(None)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
     return templates.TemplateResponse(request, "group_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "many": MANY_DOGS, "everyone": dog_choices(db)})
 

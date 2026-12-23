@@ -24,7 +24,7 @@ GROUP = float(os.getenv("GROUP_THRESHOLD", "0.75"))
 CONFIDENCE = float(os.getenv("DOG_CONFIDENCE", "0.35"))
 SECOND_CONFIDENCE = float(os.getenv("SECOND_LOOK_CONFIDENCE", "0.2"))
 GROUP_MAX = float(os.getenv("GROUP_MAX", "0.8"))
-MANY_DOGS = int(os.getenv("MANY_DOGS", "3"))
+MANY_DOGS = int(os.getenv("MANY_DOGS", "2"))
 CLIP_NAME = os.getenv("CLIP_MODEL", "openai/clip-vit-base-patch32")
 CLIP_BATCH = int(os.getenv("CLIP_BATCH", "200"))
 CLIP_PROMPTS = {
@@ -685,7 +685,8 @@ def link(connection, upload_id: int, dog_id: int):
         select :dog_id, u.id, u.filename, u.content_type, u.original_key, u.web_key, u.thumb_key, u.width, u.height, u.size_bytes, u.taken_at, u.camera_taken_at, true, now()
         from uploads u
         where u.id = :upload_id and coalesce(u.people, 0) = 0 and not exists (select 1 from dog_photos p where p.upload_id = u.id and p.dog_id = :dog_id)
-    """), {"dog_id": dog_id, "upload_id": upload_id})
+            and (select count(*) from faces o where o.upload_id = u.id and o.excluded = '') < :many
+    """), {"dog_id": dog_id, "upload_id": upload_id, "many": MANY_DOGS})
 
 
 def people_apart(connection):
@@ -929,13 +930,15 @@ def run():
                 for vector, box in zip(vectors if people else [], boxes):
                     connection.execute(text("insert into faces (upload_id, group_key, excluded, score, box, vector, created_at) values (:upload_id, -1, 'person', 0, :box, :vector, now())"), {"upload_id": upload.id, "box": box, "vector": vector.astype(np.float32).tobytes()})
                 for vector, box in zip(vectors if not people else [], boxes):
-                    dog_id, score, candidates = best_dog(vector, refs, match, margin, twins)
-                    group_key = None
-                    if dog_id is None and not candidates:
+                    dog_id, score, candidates = best_dog(vector, refs, match, margin, twins) if len(vectors) < MANY_DOGS else (None, 0.0, [])
+                    group_key = None if len(vectors) < MANY_DOGS else -2
+                    if dog_id is None and not candidates and group_key is None:
                         sims = [(key, float(ref @ vector)) for key, ref in unnamed]
                         key, sim = max(sims, key=lambda item: item[1], default=(None, 0.0))
                         group_key = key if sim >= group else None
                     face_id = connection.execute(text("insert into faces (upload_id, dog_id, predicted_dog_id, group_key, candidates, score, box, vector, created_at) values (:upload_id, :dog_id, :dog_id, :group_key, :candidates, :score, :box, :vector, now()) returning id"), {"upload_id": upload.id, "dog_id": dog_id, "group_key": group_key, "candidates": candidates, "score": score, "box": box, "vector": vector.astype(np.float32).tobytes()}).scalar()
+                    if group_key == -2:
+                        continue
                     if candidates:
                         matched.append("ask")
                     elif dog_id is None and group_key is None:
@@ -952,9 +955,9 @@ def run():
                     continue
                 names = dict(connection.execute(text("select id, name from dogs where id = any(:ids)"), {"ids": [int(item.split(":")[0]) for item in matched if item != "ask"]}).all())
                 found = [f"{names.get(int(item.split(':')[0]), 'dog')} ({float(item.split(':')[1]):.0%})" for item in matched if item != "ask"]
-                asking, waiting = matched.count("ask"), len(vectors) - len(matched)
-                parts = [f"{len(vectors)} dog{'' if len(vectors) == 1 else 's'} found" if vectors else "no dog found", f"{people} people" if people else "", f"named {', '.join(found)}" if found else "", f"{asking} not sure, sent to the swipe" if asking else "", f"{waiting} unknown, waiting for a name" if waiting else "", f"{len(vectors)} dogs, group photo" if len(vectors) >= MANY_DOGS else ""]
-                note(connection, upload.id, "recognized" if found else "swipe" if asking else "unnamed" if waiting else "no_dog", "; ".join(part for part in parts if part))
+                asking, waiting = matched.count("ask"), len(vectors) - len(matched) if len(vectors) < MANY_DOGS else 0
+                parts = [f"{len(vectors)} dog{'' if len(vectors) == 1 else 's'} found" if vectors else "no dog found", f"{people} people" if people else "", f"named {', '.join(found)}" if found else "", f"{asking} not sure, sent to the swipe" if asking else "", f"{waiting} unknown, waiting for a name" if waiting else "", "more than one dog, not sorted to a dog and kept in All photos unless the others turn out to be in the background" if len(vectors) >= MANY_DOGS else ""]
+                note(connection, upload.id, "group" if len(vectors) >= MANY_DOGS else "recognized" if found else "swipe" if asking else "unnamed" if waiting else "no_dog", "; ".join(part for part in parts if part))
             print(f"sorted upload={upload.id} dogs={len(vectors)} people={people} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             mode = connection.execute(text("select value from recognizer_settings where name = 'people_mode'")).scalar()
@@ -981,14 +984,16 @@ def run():
             lookalike_recheck(connection, refs, twins, match)
             pack = 0
             for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
+                if face.dogs >= MANY_DOGS:
+                    if face.group_key != -2:
+                        connection.execute(text("update faces set candidates = '{}', group_key = -2 where id = :id"), {"id": face.id})
+                        pack += 1
+                    continue
                 dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin, twins)
                 if dog_id is not None:
                     connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}', score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
                     link(connection, face.upload_id, dog_id)
                     print(f"rematched face={face.id} dog={dog_id} score={score:.2f}", flush=True)
-                elif face.dogs >= MANY_DOGS:
-                    connection.execute(text("update faces set candidates = '{}', group_key = -2, score = :score where id = :id"), {"score": score, "id": face.id})
-                    pack += face.group_key != -2
                 else:
                     connection.execute(text("update faces set candidates = :candidates, group_key = :group_key, score = :score where id = :id"), {"candidates": candidates, "group_key": None if candidates else (face.group_key or face.id), "score": score, "id": face.id})
             if pack:
@@ -1001,6 +1006,8 @@ def run():
             if not diagnosed:
                 diagnosed = True
                 diagnose(connection, match, margin)
+                several = connection.execute(text("select count(distinct p.upload_id) filter (where not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)), count(distinct p.upload_id) filter (where exists (select 1 from faces c where c.upload_id = p.upload_id and c.confirmed)), count(distinct p.upload_id), count(*) from dog_photos p join uploads u on u.id = p.upload_id where u.archived_at is null and (select count(*) from faces o where o.upload_id = p.upload_id and o.excluded = '') >= :many"), {"many": MANY_DOGS}).one()
+                print(f"photos with {MANY_DOGS} or more main dogs already in dog galleries photos={several[2]} gallery_entries={several[3]} movable={several[0]} with_a_dog_named_by_hand={several[1]}", flush=True)
         with engine.begin() as connection:
             missing = connection.execute(text("select u.id, u.web_key, array_agg(f.id order by f.id) as faces from uploads u join faces f on f.upload_id = u.id where f.box is null group by u.id order by u.id desc limit :limit"), {"limit": BOX_BATCH}).all()
         for upload in missing:
