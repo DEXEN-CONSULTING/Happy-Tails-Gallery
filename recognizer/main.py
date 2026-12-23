@@ -712,6 +712,27 @@ def people_apart(connection):
     print(f"photos with people set apart faces={len(faces)} kept_with_people={len(kept)} taken_out_of_dogs={len(items)} still_with_a_dog_in_albums_or_covers={staying}", flush=True)
 
 
+def many_dogs_apart(connection):
+    if connection.execute(text("select 1 from recognizer_settings where name = 'many_dogs_apart'")).first():
+        return
+    keep = "not p.liked and not p.public and not exists (select 1 from album_items a where a.photo_id = p.id) and not exists (select 1 from dogs d where d.cover_photo_id = p.id)"
+    uploads = connection.execute(text(f"select distinct p.upload_id from dog_photos p join uploads u on u.id = p.upload_id where u.archived_at is null and (select count(*) from faces o where o.upload_id = p.upload_id and o.excluded = '') >= :many and {keep} order by p.upload_id"), {"many": MANY_DOGS}).scalars().all()
+    steps, items = [], []
+    for upload_id in uploads:
+        step = upload_step(connection, upload_id)
+        connection.execute(text(f"delete from dog_photos p where p.upload_id = :upload and {keep}"), {"upload": upload_id})
+        connection.execute(text("update faces set group_key = -2, candidates = '{}', dog_id = null, predicted_dog_id = null where upload_id = :upload and excluded = '' and not confirmed"), {"upload": upload_id})
+        left = sorted(connection.execute(text("select distinct dog_id from dog_photos where upload_id = :id"), {"id": upload_id}).scalars().all())
+        note(connection, upload_id, "group", "more than one main dog, taken out of the dogs' photos and kept in All photos")
+        steps.append(step)
+        items.append({"upload": upload_id, "before": step["dogs"], "after": left, "note": "Photo with more than one main dog: taken out of the dogs' photos"})
+    if items:
+        connection.execute(text("insert into change_log (actor, source, kind, title, count, steps, items) values ('One dog rule', 'script', 'many_dogs', :title, :count, :steps, :items)"), {"title": f"Took {len(items)} photo{'' if len(items) == 1 else 's'} with more than one main dog out of the dogs' photos", "count": len(items), "steps": json.dumps(steps), "items": json.dumps(items)})
+    connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('many_dogs_apart', 1, now())"))
+    staying = connection.execute(text("select count(distinct p.upload_id) from dog_photos p join uploads u on u.id = p.upload_id where u.archived_at is null and (select count(*) from faces o where o.upload_id = p.upload_id and o.excluded = '') >= :many"), {"many": MANY_DOGS}).scalar()
+    print(f"photos with more than one main dog taken out of dog galleries count={len(items)} still_in_albums_covers_liked_or_public={staying}", flush=True)
+
+
 def refs_from(connection):
     return [(row.dog_id, np.frombuffer(row.vector, dtype=np.float32), row.reference) for row in connection.execute(text("select dog_id, vector, reference from faces where dog_id is not null and confirmed and not review and excluded = ''"))]
 
@@ -968,6 +989,7 @@ def run():
         more = clean_people(engine)
         with engine.begin() as connection:
             people_apart(connection)
+            many_dogs_apart(connection)
         more = find_people(engine) or more
         more = tidy(engine) or more
         more = background_faces(engine) or more
