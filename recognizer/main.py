@@ -482,7 +482,7 @@ def auto_fix(engine):
         return False
     with engine.begin() as connection:
         if connection.execute(text("select value from recognizer_settings where name = 'fix_version'")).scalar() != FIX_VERSION:
-            connection.execute(text("update uploads set fix_checked_at = null where fixed_at is null and fix_detail not like 'undone%'"))
+            connection.execute(text("update uploads set fix_checked_at = null, fix_detail = '' where fixed_at is null and fix_detail not like 'undone%'"))
             connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('fix_version', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": FIX_VERSION})
         rows = connection.execute(text("select id, thumb_key from uploads where fix_checked_at is null and fixed_at is null and archived_at is null and status <> 'pending' order by id desc limit :limit"), {"limit": FIX_BATCH}).all()
     for row in rows:
@@ -497,7 +497,7 @@ def auto_fix(engine):
     if AUTO_FIX == "on":
         with engine.begin() as connection:
             room = FIX_LIMIT - connection.execute(text("select count(*) from uploads where fixed_at is not null")).scalar() if FIX_LIMIT else FIX_BATCH
-            waiting = connection.execute(text("select u.id, u.web_key, u.thumb_key, u.fix_detail, (select min(p.id) from dog_photos p where p.upload_id = u.id) as photo from uploads u where u.fixed_at is null and u.fix_detail like 'needs: %' and u.archived_at is null order by u.id desc limit :limit"), {"limit": max(0, min(room, FIX_BATCH))}).all()
+            waiting = connection.execute(text("select u.id, u.web_key, u.thumb_key, u.fix_detail, (select min(p.id) from dog_photos p where p.upload_id = u.id) as photo from uploads u where u.fixed_at is null and u.fix_checked_at is not null and u.fix_detail like 'needs: %' and u.archived_at is null order by u.id desc limit :limit"), {"limit": max(0, min(room, FIX_BATCH))}).all()
         for row in waiting:
             needs = row.fix_detail.removeprefix("needs: ").split(", ")
             try:
