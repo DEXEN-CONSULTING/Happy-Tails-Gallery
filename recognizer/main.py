@@ -76,7 +76,8 @@ QUALITY_AREA = float(os.getenv("QUALITY_AREA", "0.02"))
 QUALITY_VERSION = 1
 AUTO_FIX = os.getenv("AUTO_FIX", "measure")
 FIX_BATCH = int(os.getenv("FIX_BATCH", "300"))
-FIX_VERSION = 1
+FIX_VERSION = 2
+FIX_LIMIT = int(os.getenv("FIX_LIMIT", "0"))
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 quality_reported = False
 fix_reported = False
@@ -427,15 +428,15 @@ def fix_needs(stats):
     needs = []
     if stats["high"] < 25:
         return needs
-    if stats["high"] < 82 or stats["middle"] < 30:
+    if stats["high"] < 78 or stats["middle"] < 28:
         needs.append("exposure")
     if stats["high"] - stats["low"] < 55:
         needs.append("contrast")
     if np.hypot(*stats["cast"]) > 7:
         needs.append("white_balance")
-    if stats["dark"] > 0.2 and stats["middle"] < 45:
+    if stats["dark"] > 0.3 and stats["middle"] < 45:
         needs.append("shadows")
-    if 1.5 < stats["chroma"] < 9:
+    if 1.5 < stats["chroma"] < 5:
         needs.append("vibrance")
     return needs
 
@@ -448,7 +449,7 @@ def corrected(rgb, needs):
         red -= float(np.clip(0.8 * stats["cast"][0], -15, 15))
         yellow -= float(np.clip(0.8 * stats["cast"][1], -15, 15))
     if "exposure" in needs:
-        if stats["high"] < 82:
+        if stats["high"] < 78:
             light = light * min(1.5, 90 / max(stats["high"], 1.0))
         middle = float(np.percentile(light, 50))
         if middle < 30:
@@ -492,10 +493,11 @@ def auto_fix(engine):
             needs = []
         with engine.begin() as connection:
             connection.execute(text("update uploads set fix_checked_at = now(), fix_detail = :detail where id = :id"), {"detail": f"needs: {', '.join(needs)}" if needs else "", "id": row.id})
-    fixed = 0
+    fixed, done = 0, []
     if AUTO_FIX == "on":
         with engine.begin() as connection:
-            waiting = connection.execute(text("select id, web_key, thumb_key, fix_detail from uploads where fixed_at is null and fix_detail like 'needs: %' and archived_at is null order by id desc limit :limit"), {"limit": FIX_BATCH}).all()
+            room = FIX_LIMIT - connection.execute(text("select count(*) from uploads where fixed_at is not null")).scalar() if FIX_LIMIT else FIX_BATCH
+            waiting = connection.execute(text("select u.id, u.web_key, u.thumb_key, u.fix_detail, (select min(p.id) from dog_photos p where p.upload_id = u.id) as photo from uploads u where u.fixed_at is null and u.fix_detail like 'needs: %' and u.archived_at is null order by u.id desc limit :limit"), {"limit": max(0, min(room, FIX_BATCH))}).all()
         for row in waiting:
             needs = row.fix_detail.removeprefix("needs: ").split(", ")
             try:
@@ -516,8 +518,9 @@ def auto_fix(engine):
                 connection.execute(text("update uploads set plain_web_key = web_key, plain_thumb_key = thumb_key, web_key = :web, thumb_key = :thumb, fixed_at = now(), fix_detail = :detail where id = :id"), {"web": web_key, "thumb": thumb_key, "detail": "fixed: " + ", ".join(needs), "id": row.id})
                 note(connection, row.id, "auto_fixed", f"color and light corrected ({', '.join(needs)}); the original is kept and can be restored")
             fixed += 1
+            done.append(f"p{row.photo}" if row.photo else f"u{row.id}")
         if fixed:
-            print(f"auto fix corrected photos={fixed}", flush=True)
+            print(f"auto fix corrected photos={fixed} refs={','.join(done)}", flush=True)
     if len(rows) < FIX_BATCH and not fix_reported:
         fix_reported = True
         with engine.begin() as connection:
