@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import time
+from contextvars import ContextVar
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as day_time, timedelta
 from zoneinfo import ZoneInfo
@@ -14,6 +15,7 @@ import board_core as board
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, AuthorizationCode, AuthorizationParams, RefreshToken, TokenError, construct_redirect_uri
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP, Image
@@ -86,6 +88,7 @@ bucket = os.getenv("S3_BUCKET", "")
 signed_urls = {}
 failures = {"count": 0, "locked_until": 0.0}
 downloads = ThreadPoolExecutor(max_workers=8)
+acting = ContextVar("acting", default={"name": "", "role": "owner", "by": "Claude"})
 
 with engine.begin() as connection:
     connection.execute(text("CREATE TABLE IF NOT EXISTS mcp_clients (client_id VARCHAR(200) PRIMARY KEY, data TEXT NOT NULL)"))
@@ -123,10 +126,10 @@ def drop_grant(token: str):
     execute("DELETE FROM mcp_grants WHERE token_hash = :hash", hash=digest(token))
 
 
-def issue_tokens(client_id: str, scopes: list[str], resource: str | None):
+def issue_tokens(client_id: str, scopes: list[str], resource: str | None, subject):
     access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    save_grant("access", access, client_id, {"scopes": scopes, "resource": resource}, ACCESS_SECONDS)
-    save_grant("refresh", refresh, client_id, {"scopes": scopes, "resource": resource}, REFRESH_SECONDS)
+    save_grant("access", access, client_id, {"scopes": scopes, "resource": resource, "subject": subject}, ACCESS_SECONDS)
+    save_grant("refresh", refresh, client_id, {"scopes": scopes, "resource": resource, "subject": subject}, REFRESH_SECONDS)
     return OAuthToken(access_token=access, token_type="Bearer", expires_in=ACCESS_SECONDS, refresh_token=refresh, scope=" ".join(scopes))
 
 
@@ -148,8 +151,9 @@ class Provider:
         return AuthorizationCode(code=authorization_code, **data) if data else None
 
     async def exchange_authorization_code(self, client: OAuthClientInformationFull, authorization_code: AuthorizationCode):
+        data = await anyio.to_thread.run_sync(lambda: load_grant("code", authorization_code.code, client.client_id))
         await anyio.to_thread.run_sync(lambda: drop_grant(authorization_code.code))
-        return await anyio.to_thread.run_sync(lambda: issue_tokens(client.client_id, authorization_code.scopes, authorization_code.resource))
+        return await anyio.to_thread.run_sync(lambda: issue_tokens(client.client_id, authorization_code.scopes, authorization_code.resource, (data or {}).get("subject", "admin")))
 
     async def load_refresh_token(self, client: OAuthClientInformationFull, refresh_token: str):
         data = await anyio.to_thread.run_sync(lambda: load_grant("refresh", refresh_token, client.client_id))
@@ -158,11 +162,15 @@ class Provider:
     async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]):
         if any(scope not in refresh_token.scopes for scope in scopes):
             raise TokenError("invalid_scope", "Those scopes were not granted")
+        data = await anyio.to_thread.run_sync(lambda: load_grant("refresh", refresh_token.token, client.client_id))
         await anyio.to_thread.run_sync(lambda: drop_grant(refresh_token.token))
-        return await anyio.to_thread.run_sync(lambda: issue_tokens(client.client_id, scopes or refresh_token.scopes, refresh_token.resource))
+        return await anyio.to_thread.run_sync(lambda: issue_tokens(client.client_id, scopes or refresh_token.scopes, refresh_token.resource, (data or {}).get("subject", "admin")))
 
     async def load_access_token(self, token: str):
         data = await anyio.to_thread.run_sync(lambda: load_grant("access", token))
+        subject = str((data or {}).get("subject", ""))
+        if subject.startswith("person:") and not await anyio.to_thread.run_sync(lambda: query("SELECT 1 FROM people WHERE id = :id AND active", id=int(subject[7:]))):
+            return None
         return AccessToken(token=token, client_id=data["client_id"], scopes=data["scopes"], expires_at=int(data["expires_at"]), resource=data["resource"]) if data else None
 
     async def revoke_token(self, token: AccessToken | RefreshToken):
@@ -206,12 +214,14 @@ button {{ margin-top: 16px; width: 100%; min-height: 52px; border: 0; border-rad
 </style></head>
 <body><main>
 <h1>Happy <span>Tails</span></h1>
-<p>{html.escape(client_name)} wants to read your dogs and photos and keep the feeding board and tasks up to date. Enter the Happy Tails admin password to allow it.</p>
+<p>{html.escape(client_name)} wants to read the dogs and photos and keep the feeding board and tasks up to date for you. Sign in the way you sign in to the Happy Tails app: your name and PIN, or, for admins, your email and password. What it changes is saved with your name.</p>
 {message}
 <form method="post" action="/sign-in">
 <input type="hidden" name="request" value="{html.escape(request_id)}">
-<label for="password">Admin password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+<label for="login">Your name or email</label>
+<input id="login" name="login" autocomplete="username" autocapitalize="words" autofocus>
+<label for="password" style="margin-top: 16px">PIN or password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
 <button type="submit">Allow access</button>
 </form>
 </main></body></html>""", status_code=status_code)
@@ -234,22 +244,36 @@ async def sign_in_form(request: Request):
 @mcp.custom_route("/sign-in", methods=["POST"])
 async def sign_in(request: Request):
     form = await request.form()
-    request_id, password = str(form.get("request", "")), str(form.get("password", ""))
+    request_id, password, login = str(form.get("request", "")), str(form.get("password", "")), " ".join(str(form.get("login", "")).split())
     data, client_name = await pending_request(request_id)
     if not data:
         return HTMLResponse("<p>This sign-in link has expired. Start connecting again from Claude.</p>", status_code=400)
     if failures["locked_until"] > time.time():
-        return sign_in_page(request_id, client_name, "Too many wrong passwords. Try again in a few minutes.", 429)
-    if not PASSWORD or not secrets.compare_digest(password.encode(), PASSWORD.encode()):
-        failures["count"] += 1
-        if failures["count"] >= TRIES:
-            failures.update(count=0, locked_until=time.time() + LOCK_SECONDS)
-        return sign_in_page(request_id, client_name, "That password is not right.", 401)
+        return sign_in_page(request_id, client_name, "Too many wrong tries. Try again in a few minutes.", 429)
+    people = await anyio.to_thread.run_sync(lambda: query("SELECT id, name, role, pin_hash, password_hash, locked_until FROM people WHERE active AND " + ("lower(email) = lower(:login) AND role IN ('admin', 'owner')" if "@" in login else "lower(name) = lower(:login) AND pin_hash <> ''"), login=login)) if login else []
+    person = people[0] if len(people) == 1 else None
+    if person and person["locked_until"] and person["locked_until"].timestamp() > time.time():
+        return sign_in_page(request_id, client_name, "Too many wrong tries. Wait 5 minutes and try again.", 429)
+    stored = (person or {}).get("password_hash" if "@" in login else "pin_hash") or ""
+    salt, _, hashed = stored.partition("$")
+    if person and hashed and secrets.compare_digest(hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex(), hashed):
+        subject = f"person:{person['id']}"
+        await anyio.to_thread.run_sync(lambda: execute("UPDATE people SET failed_attempts = 0, locked_until = NULL WHERE id = :id", id=person["id"]))
+    elif not login and PASSWORD and secrets.compare_digest(password.encode(), PASSWORD.encode()):
+        subject = "admin"
+    else:
+        if person:
+            await anyio.to_thread.run_sync(lambda: execute("UPDATE people SET failed_attempts = CASE WHEN failed_attempts + 1 >= :tries THEN 0 ELSE failed_attempts + 1 END, locked_until = CASE WHEN failed_attempts + 1 >= :tries THEN now() + make_interval(secs => :lock) ELSE locked_until END WHERE id = :id", id=person["id"], tries=TRIES, lock=LOCK_SECONDS))
+        else:
+            failures["count"] += 1
+            if failures["count"] >= TRIES:
+                failures.update(count=0, locked_until=time.time() + LOCK_SECONDS)
+        return sign_in_page(request_id, client_name, "Two people have that name, so ask an admin to tell you apart on People." if len(people) > 1 else "That didn't work. Check your name or email and your PIN or password.", 401)
     failures["count"] = 0
     code = secrets.token_urlsafe(32)
     grant = {key: data[key] for key in ("code_challenge", "redirect_uri", "redirect_uri_provided_explicitly", "resource")}
     await anyio.to_thread.run_sync(lambda: drop_grant(request_id))
-    await anyio.to_thread.run_sync(lambda: save_grant("code", code, data["client_id"], {**grant, "scopes": data["scopes"] or [SCOPE], "subject": "admin"}, CODE_SECONDS))
+    await anyio.to_thread.run_sync(lambda: save_grant("code", code, data["client_id"], {**grant, "scopes": data["scopes"] or [SCOPE], "subject": subject}, CODE_SECONDS))
     return RedirectResponse(construct_redirect_uri(data["redirect_uri"], code=code, state=data["state"]), status_code=302)
 
 
@@ -542,8 +566,15 @@ def writes(title: str, destructive: bool = False):
 
 
 def on_board(work):
+    token = get_access_token()
     def run():
         with engine.begin() as connection:
+            found = connection.execute(text("SELECT data FROM mcp_grants WHERE token_hash = :hash AND kind = 'access'"), {"hash": digest(token.token)}).scalar() if token else None
+            subject = str(json.loads(found).get("subject", "")) if found else ""
+            person = connection.execute(text("SELECT name, role FROM people WHERE id = :id AND active"), {"id": int(subject[7:])}).mappings().first() if subject.startswith("person:") else None
+            if subject.startswith("person:") and not person:
+                raise ValueError("This connection belongs to someone who is no longer active. Ask an admin.")
+            acting.set({"name": person["name"], "role": person["role"], "by": f"{person['name']} via Claude"} if person else {"name": "", "role": "owner", "by": "Claude"})
             return work(connection)
     return anyio.to_thread.run_sync(run)
 
@@ -582,7 +613,7 @@ async def set_feeding_status(dogs: list[str], status: str, meal: str = "", day: 
     note, when given, replaces the card's note for this meal (like "left half"). Returns the board after the change."""
     def work(connection):
         ids = [board.find_dog(connection, dog) for dog in dogs]
-        board.set_status(connection, *board.resolve_round(day, meal, LOCAL_TZ), ids, status, "Claude", note=note)
+        board.set_status(connection, *board.resolve_round(day, meal, LOCAL_TZ), ids, status, acting.get()["by"], note=note)
         return board_view(connection, day, meal)
     return await on_board(work)
 
@@ -592,7 +623,7 @@ async def mark_restocked(dogs: list[str] | None = None, meal: str = "", day: str
     """Record that a portion was moved from the F6 freezer to the FR fridge for these dogs (or for everyone waiting, when dogs is left out). Returns the restock list that is still waiting."""
     def work(connection):
         ids = [board.find_dog(connection, dog) for dog in dogs] if dogs else None
-        board.set_restocked(connection, *board.resolve_round(day, meal, LOCAL_TZ), ids, "Claude")
+        board.set_restocked(connection, *board.resolve_round(day, meal, LOCAL_TZ), ids, acting.get()["by"])
         return {"still_to_move": board_view(connection, day, meal)["restock"]}
     return await on_board(work)
 
@@ -619,7 +650,7 @@ async def set_feeding_sheet(dog: str, lines: list[FeedLine], always_remember: st
     Each line is one thing for one meal, with the amount for that meal. always_remember is the note shown on the card (like pill first, food an hour later); eats_last puts the dog at the end of its spot."""
     def work(connection):
         dog_id = board.find_dog(connection, dog)
-        board.set_sheet(connection, dog_id, [line.model_dump() for line in lines], feed_note=always_remember, eats_last=eats_last, by="Claude")
+        board.set_sheet(connection, dog_id, [line.model_dump() for line in lines], feed_note=always_remember, eats_last=eats_last, by=acting.get()["by"])
         return {"dog_id": dog_id, "lines": [{key: item[key] for key in ("meal", "kind", "spot", "amount", "what", "note", "unsure")} for item in board.sheet(connection, dog_id)]}
     return await on_board(work)
 
@@ -631,7 +662,7 @@ async def update_board_card(dog: str, zone: str | None = None, flags: list[str] 
     Times decide the rounds on those days: a dog arriving after the evening round starts only shows in the evening, and a dog going home before 5 PM (FEEDING_EVENING_IF_LEAVING_FROM) skips the evening round."""
     def work(connection):
         dog_id = board.find_dog(connection, dog)
-        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in, arrival_time=arrives_at, departure_time=goes_home_at, arrival_spot=goes_to, by="Claude")
+        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in, arrival_time=arrives_at, departure_time=goes_home_at, arrival_spot=goes_to, by=acting.get()["by"])
         info = board.rows(connection, "SELECT name, section, flags, arrival, arrival_time, departure, departure_time, present FROM dogs WHERE id = :id", id=dog_id)[0]
         return {"dog_id": dog_id, "name": info["name"], "zone": info["section"] or None, "flags": board.flag_list(info["flags"]), "arrived": str(info["arrival"]) if info["arrival"] else None, "arrives_at": board.clock(info["arrival_time"]), "goes_home": str(info["departure"]) if info["departure"] else None, "goes_home_at": board.clock(info["departure_time"]), "checked_in": bool(info["present"])}
     return await on_board(work)
@@ -641,7 +672,7 @@ async def update_board_card(dog: str, zone: str | None = None, flags: list[str] 
 async def add_dog(name: str, zone: str = "", arrived: str = "", arrives_at: str = "", goes_home: str = "", goes_home_at: str = "", always_remember: str = "") -> dict:
     """Add a new dog with its spot on the board, its arrival and go-home dates (YYYY-MM-DD) and times (like 7:15 AM). It counts as checked in unless it arrives on a later day; it shows on the board from its arrival round. Check list_dogs first so you don't add a dog that is already there. Then use set_feeding_sheet for what it eats."""
     def work(connection):
-        dog_id = board.add_dog(connection, name, zone=zone, arrival=arrived, departure=goes_home, feed_note=always_remember, arrival_time=arrives_at, departure_time=goes_home_at, today=board.local_now(LOCAL_TZ).date(), by="Claude")
+        dog_id = board.add_dog(connection, name, zone=zone, arrival=arrived, departure=goes_home, feed_note=always_remember, arrival_time=arrives_at, departure_time=goes_home_at, today=board.local_now(LOCAL_TZ).date(), by=acting.get()["by"])
         return {"dog_id": dog_id, "name": name.strip(), "zone": zone.strip() or None}
     return await on_board(work)
 
@@ -657,7 +688,7 @@ async def add_in_out_note(dog: str, note: str, kind: str = "any") -> dict:
     """Leave a note on a dog's arrival or departure in In & out, like "not friendly with other dogs: try #3, if that fails Husky Yard" or "owner brings his own food". kind is arrives, leaves or any (shows on both)."""
     def work(connection):
         dog_id = board.find_dog(connection, dog)
-        note_id = board.add_move_note(connection, dog_id, note, kind, "Claude")
+        note_id = board.add_move_note(connection, dog_id, note, kind, acting.get()["by"])
         return {"note_id": note_id, "dog_id": dog_id}
     return await on_board(work)
 
@@ -694,10 +725,12 @@ async def set_shift(person: str, shift: str, action: str = "join", day: str = ""
     """Put a volunteer on a shift (action join), check them in (in) or out (out), or take them off (leave). A name that isn't a user yet adds them, with no PIN. shift is a shift name like Morning or Afternoon; day is YYYY-MM-DD, today or tomorrow (default today). Returns that day's shifts."""
     def work(connection):
         chosen = board.as_day(day, LOCAL_TZ) if day else board.local_now(LOCAL_TZ).date()
+        if acting.get()["role"] not in ("admin", "owner") and person.strip().lower() != acting.get()["name"].lower():
+            raise ValueError("Volunteers can only add or remove themselves on a shift.")
         if action == "join":
-            board.join_shift(connection, chosen, shift, person, by="Claude")
+            board.join_shift(connection, chosen, shift, person, by=acting.get()["by"])
         else:
-            board.mark_shift(connection, chosen, shift, person, action, by="Claude")
+            board.mark_shift(connection, chosen, shift, person, action, by=acting.get()["by"])
         now = board.local_now(LOCAL_TZ)
         return {"day": chosen.isoformat(), "shifts": board.shifts(connection, chosen, 1, now)[0]["shifts"]}
     return await on_board(work)
@@ -706,14 +739,20 @@ async def set_shift(person: str, shift: str, action: str = "join", day: str = ""
 @mcp.tool(annotations=writes("Set the board's spots"))
 async def set_board_zones(names: list[str]) -> dict:
     """Put the board's spots in this order (adding any new ones). Spots left out keep their place after these."""
-    return {"zones": await on_board(lambda connection: board.set_zones(connection, names, by="Claude"))}
+    def work(connection):
+        if acting.get()["role"] not in ("admin", "owner"):
+            raise ValueError("Only admins can change the board's spots.")
+        return board.set_zones(connection, names, by=acting.get()["by"])
+    return {"zones": await on_board(work)}
 
 
 @mcp.tool(annotations=writes("Rename a spot"))
 async def rename_board_zone(old: str, new: str) -> dict:
     """Rename a spot on the board; its dogs and tasks move with it."""
     def work(connection):
-        board.rename_zone(connection, old, new, by="Claude")
+        if acting.get()["role"] not in ("admin", "owner"):
+            raise ValueError("Only admins can rename spots.")
+        board.rename_zone(connection, old, new, by=acting.get()["by"])
         return {"zones": board.zone_names(connection)}
     return await on_board(work)
 
@@ -729,7 +768,7 @@ async def add_task(title: str, column: str = "todo", note: str = "", dog: str | 
     """Add a task to the crew's Kanban. column is todo, doing or done; position is its priority in that column (1 = first, default last); at is the estimated time to do it (like 10:30 AM); zone is the spot it's in (like #3); note says why it matters or why it goes first; assignee is the volunteer's name (empty for anyone; a name that isn't a user yet adds them, with no PIN, so an admin sets one later on People); dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow; repeat is am (every morning round), pm (every evening round), both (every round) or empty, and a repeating task comes back to todo by itself when its round starts."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude", position, assignee, at, repeat)
+        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, acting.get()["by"], position, assignee, at, repeat)
         return {"task_id": task_id, "tasks": board.tasks(connection)}
     return await on_board(work)
 
@@ -739,7 +778,7 @@ async def update_task(task_id: int, column: str | None = None, position: int | N
     """Move a task to another column (todo, doing or done) or to another priority (position 1 = first in its column), assign it to a volunteer by name (empty string for anyone; a new name adds that user with no PIN), set its estimated time (at, like 10:30 AM, empty to clear), or change its title, note, dog (empty string to clear), spot, due date (empty to clear), color or repeat (am, pm, both, or empty to stop repeating). Only what you pass changes."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position, assignee=assignee, planned_at=at, by="Claude", repeat=repeat)
+        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position, assignee=assignee, planned_at=at, by=acting.get()["by"], repeat=repeat)
         return board.tasks(connection)
     return await on_board(work)
 
@@ -748,7 +787,7 @@ async def update_task(task_id: int, column: str | None = None, position: int | N
 async def delete_task(task_id: int) -> dict:
     """Delete a task for good. To finish one, move it to done with update_task instead."""
     def work(connection):
-        board.delete_task(connection, task_id, by="Claude")
+        board.delete_task(connection, task_id, by=acting.get()["by"])
         return board.tasks(connection)
     return await on_board(work)
 

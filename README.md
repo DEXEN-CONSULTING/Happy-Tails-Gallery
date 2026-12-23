@@ -32,6 +32,8 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 
 The MCP server (`mcp/`) reads and writes the board with the same code as the app, `mcp/board_core.py` (the app's Dockerfile copies it in). Tools: `get_board`, `set_feeding_status`, `mark_restocked`, `get_feeding_sheet`, `set_feeding_sheet`, `update_board_card`, `add_dog`, `set_board_zones`, `rename_board_zone`, `list_tasks`, `add_task`, `update_task`, `delete_task`.
 
+Each person connects their own AI: in Claude (or any app that takes a custom MCP connector) they add the server's `/mcp` address and sign in on its page with the name and PIN they use in the app, or admins with their email and password. The connection is theirs: changes are saved as "Ana via Claude", volunteers can only put themselves on shifts and only admins change the spots, and it stops working when an admin makes them inactive. Wrong tries count toward the same 5 tries and 5 minute wait as the app. Leaving the name empty and typing `MCP_PASSWORD` (or `ADMIN_PASSWORD`) still connects as before, saved as "Claude".
+
 | Table | Columns |
 | --- | --- |
 | `feed_items` | `dog_id`, `meal` (am, pm), `kind` (food, medicine, extra), `spot`, `amount` (for that meal), `what`, `note`, `unsure`, `position` |
