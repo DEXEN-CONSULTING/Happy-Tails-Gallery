@@ -3196,3 +3196,61 @@ def mixed_pairs_after():
     with SessionLocal() as db:
         MIXED_CACHE.update(key=None)
         print("mixed pairs now: " + " | ".join(f"{entry['dogs'][0].name}/{entry['dogs'][1].name} alike={entry['alike']}" for entry in mixed_pairs(db)), flush=True)
+
+
+DISPLAY_REFRESH_SECONDS = max(10, int(os.getenv("DISPLAY_REFRESH_SECONDS", "30")))
+DISPLAY_RELOAD_HOURS = max(1, int(os.getenv("DISPLAY_RELOAD_HOURS", "6")))
+
+
+def dog_thumb_map(ids):
+    ids = sorted({value for value in ids if value})
+    if not ids:
+        return {}
+    with engine.connect() as conn:
+        found = board_core.rows(conn, """SELECT d.id, CASE WHEN d.cover_key <> '' AND d.cover_photo_id IS NOT NULL THEN d.cover_key END AS cover_key,
+            (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
+            (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
+            FROM dogs d WHERE d.id = ANY(:ids)""", ids=ids)
+    return {row["id"]: row["cover_key"] or row["cover_thumb"] or row["first_thumb"] for row in found}
+
+
+templates.env.globals["dog_thumb_map"] = dog_thumb_map
+
+
+def display_context():
+    now = datetime.now(LOCAL_TZ)
+    day, meal = board_core.current_round(LOCAL_TZ)
+    with engine.connect() as conn:
+        board = board_core.build_board(conn, day, meal)
+        task_columns = board_core.tasks(conn, include_done_days=1)
+        days = board_core.movements(conn, now.date(), 2)
+        working = board_core.on_shift(conn, now)
+        recent = board_core.changes(conn, hours=12)[:4]
+        here = board_core.rows(conn, "SELECT count(*) AS n FROM dogs WHERE present")[0]["n"]
+    moves = []
+    for offset, group in enumerate(days):
+        for event in group["events"]:
+            past = offset == 0 and ((event["kind"] == "arrives" and event["checked_in"]) or (event["kind"] == "leaves" and not event["checked_in"]) or (event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()))
+            moves.append(event | {"label": "Today" if offset == 0 else "Tomorrow", "past": bool(past)})
+    upcoming = [event for event in moves if not event["past"]]
+    zones = [{"name": lane["name"], "cards": [card for card in lane["cards"] if card["eats_now"]]} for lane in board["zones"]]
+    zones = [lane for lane in zones if lane["cards"]]
+    done_today = [task for task in task_columns["done"]]
+    return {
+        "now": now, "day": day, "meal": meal, "meals": board_core.MEALS, "board": board, "zones": zones,
+        "doing": task_columns["doing"], "todo": task_columns["todo"][:3], "todo_count": len(task_columns["todo"]), "done_count": len(done_today),
+        "moves": upcoming[:5], "moves_left": max(0, len(upcoming) - 5), "today_in": sum(1 for event in moves if event["label"] == "Today" and event["kind"] == "arrives"),
+        "today_out": sum(1 for event in moves if event["label"] == "Today" and event["kind"] == "leaves"),
+        "working": working, "recent": recent, "here": here,
+        "thumbs": dog_thumb_map([event["dog_id"] for event in upcoming[:5]] + [task["dog_id"] for task in task_columns["doing"] + task_columns["todo"][:3]]),
+        "round_key": f"{day.isoformat()}-{meal}", "refresh": DISPLAY_REFRESH_SECONDS, "reload_hours": DISPLAY_RELOAD_HOURS,
+        "time_zone": str(LOCAL_TZ), "next_round": board_core.clock(board_core.EVENING_START if meal == "am" else board_core.MORNING_START),
+    }
+
+
+@app.get("/display", dependencies=[Depends(require_admin)])
+def display_page(request: Request, part: str = ""):
+    context = display_context()
+    if part == "live":
+        return templates.TemplateResponse(request, "_display_live.html", context, headers={"Cache-Control": "no-store"})
+    return templates.TemplateResponse(request, "display.html", context)

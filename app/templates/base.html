@@ -75,6 +75,7 @@
         <div class="sheet-page" data-sheet-page="main">
           <div class="sheet-tiles">
             <a href="/"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg>Feeding</a>
+            {% if request.session.admin %}<a href="/display"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg>Live screen</a>{% endif %}
             <a href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>All dogs</a>
             <a href="/photos"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg>All photos</a>
             {% if request.session.guest %}

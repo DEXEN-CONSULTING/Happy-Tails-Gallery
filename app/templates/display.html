@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2F4A3C">
+  <meta name="robots" content="noindex">
+  <title>Live board · Happy Tails</title>
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}?v={{ asset_version }}" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="{{ url_for('static', path='apple-touch-icon.png') }}?v={{ asset_version }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Libre+Caslon+Text:wght@700&family=Poppins:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v={{ asset_version }}">
+</head>
+<body class="display-body" data-display="/display?part=live" data-refresh="{{ refresh }}" data-reload-hours="{{ reload_hours }}" data-tz="{{ time_zone }}">
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-paw" viewBox="0 0 64 64"><ellipse cx="17.5" cy="29" rx="5" ry="6.4" transform="rotate(-24 17.5 29)"/><ellipse cx="26" cy="19.5" rx="5.2" ry="6.8" transform="rotate(-8 26 19.5)"/><ellipse cx="38" cy="19.5" rx="5.2" ry="6.8" transform="rotate(8 38 19.5)"/><ellipse cx="46.5" cy="29" rx="5" ry="6.4" transform="rotate(24 46.5 29)"/><path d="M32 52.5c-1.2 0-12.5-6.6-12.5-14.6 0-4.1 3-7 6.6-7 2.6 0 4.6 1.4 5.9 3.6 1.3-2.2 3.3-3.6 5.9-3.6 3.6 0 6.6 2.9 6.6 7 0 8-11.3 14.6-12.5 14.6z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.5M12 17.5h.01"/></symbol>
+    <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5L12 6.5l2.5-2M9.5 19.5L12 17.5l2.5 2"/></symbol>
+    <symbol id="i-in" viewBox="0 0 24 24"><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M4 12h11M11 8l4 4-4 4"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M9 12h11M16 8l4 4-4 4"/></symbol>
+  </svg>
+  <div class="dsp">
+    <header class="dsp-head">
+      <p class="dsp-brand">Happy Tails</p>
+      <p class="dsp-when"><span data-date>{{ now.strftime("%A, %B %-d") }}</span> · {{ meals[meal] }} round</p>
+      <p class="dsp-clock" data-clock>{{ now.strftime("%-I:%M") }}<small>{{ now.strftime("%p") }}</small></p>
+      <p class="dsp-status" data-live-state="ok"><span class="dsp-dot" aria-hidden="true"></span><span data-live-text>Live</span></p>
+    </header>
+    <main class="dsp-body" data-live-root>
+      {% include "_display_live.html" %}
+    </main>
+  </div>
+  <script src="{{ url_for('static', path='app.js') }}?v={{ asset_version }}" defer></script>
+</body>
+</html>

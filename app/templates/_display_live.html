@@ -1,0 +1,104 @@
+{% macro dsp_task(task, column) %}
+<li class="dtask dtask-{{ column }}{% if task.color %} task-{{ task.color }}{% endif %}" data-key="task-{{ task.id }}">
+  <span class="dtask-rank">{{ task.rank }}</span>
+  <span class="dtask-main">
+    <strong>{{ task.title }}</strong>
+    {% if task.at or task.dog %}<span class="dtask-meta">{% if task.at %}<span class="dtask-at">{{ task.at }}</span>{% endif %}{% if task.dog %}<span class="dtask-dog">{% if thumbs.get(task.dog_id) %}<img src="{{ small_url(thumbs[task.dog_id]) }}" alt="">{% endif %}{{ task.dog }}</span>{% endif %}</span>{% endif %}
+  </span>
+  {% if task.zone %}<span class="dtask-zone">{{ task.zone }}</span>{% endif %}
+</li>
+{% endmacro %}
+{% set counts = board.counts %}{% set eating = board.eating %}
+<div class="dsp-root" data-round="{{ round_key }}" data-asset="{{ asset_version }}">
+  <section class="dsp-stats" data-region="stats" aria-label="Right now">
+    <div class="dsp-stat"><span class="dsp-stat-num" data-count="here">{{ here }}</span><span class="dsp-stat-label">dogs here</span></div>
+    <div class="dsp-stat dsp-stat-fed">
+      <span class="dsp-stat-num"><span data-count="fed">{{ counts.fed }}</span><small>/{{ eating }}</small></span>
+      <span class="dsp-stat-label">fed this round</span>
+      <span class="dsp-meter" aria-hidden="true"><span style="width: {{ (100 * counts.fed / eating)|round|int if eating else 0 }}%"></span><span class="dsp-meter-ready" style="width: {{ (100 * counts.ready / eating)|round|int if eating else 0 }}%"></span></span>
+    </div>
+    <div class="dsp-stat dsp-stat-in"><span class="dsp-stat-num" data-count="in">{{ today_in }}</span><span class="dsp-stat-label">arrive today</span></div>
+    <div class="dsp-stat dsp-stat-out"><span class="dsp-stat-num" data-count="out">{{ today_out }}</span><span class="dsp-stat-label">go home today</span></div>
+    <div class="dsp-stat dsp-stat-tasks"><span class="dsp-stat-num" data-count="tasks">{{ doing|length + todo_count }}</span><span class="dsp-stat-label">tasks open</span></div>
+  </section>
+
+  <section class="dsp-feed" data-region="feed" aria-label="Feeding">
+    <header class="dsp-feed-head">
+      <h2>Feeding</h2>
+      <ul class="dsp-legend" aria-label="Round so far">
+        <li class="lg-pending"><strong data-count="pending">{{ counts.pending }}</strong> to feed</li>
+        <li class="lg-ready"><strong data-count="ready">{{ counts.ready }}</strong> ready</li>
+        <li class="lg-fed"><strong data-count="fed2">{{ counts.fed }}</strong> fed</li>
+      </ul>
+    </header>
+    {% if zones %}
+    <div class="dsp-zones">
+      {% for lane in zones %}
+      <div class="dsp-zone">
+        <h3>{{ lane.name }}</h3>
+        <ul>
+          {% for card in lane.cards %}
+          <li class="dtag dtag-{{ card.status }}{% if card.leaving_today %} dtag-leaving{% endif %}" data-key="dog-{{ card.dog_id }}">
+            {% if card.thumb_key %}<img src="{{ small_url(card.thumb_key) }}" alt="">{% else %}<span class="dtag-nophoto"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+            <span class="dtag-name">{{ card.name }}</span>
+            {% if card.unsure %}<svg class="icon dtag-alert" aria-label="Check with Lisa"><use href="#i-alert"/></svg>{% endif %}
+            <span class="dtag-state">{% if card.status == "fed" %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span class="sr-only">Fed</span>{% elif card.status == "ready" %}Ready{% else %}<span class="sr-only">To feed</span>{% endif %}</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}<p class="dsp-empty">Nobody eats this round.</p>{% endif %}
+    {% if board.restock %}<p class="dsp-restock" data-key="restock-{{ board.restock|map(attribute='dog_id')|join('-') }}"><svg class="icon" aria-hidden="true"><use href="#i-snow"/></svg><span><strong>F6 → FR</strong> {{ board.restock|map(attribute="name")|join(", ") }}</span></p>{% endif %}
+    <p class="dsp-next">{{ meals["pm" if meal == "am" else "am"] }} round starts at {{ next_round }}</p>
+  </section>
+
+  <div class="dsp-side">
+    <section class="dsp-panel dsp-recent" data-region="recent" aria-label="Latest changes">
+      <h2>Latest changes</h2>
+      {% if recent %}<ul>{% for change in recent %}<li data-key="chg-{{ change.id }}"><span class="dsp-initial" aria-hidden="true">{{ change.by[:1] }}</span><span><strong>{{ change.by }}</strong> {{ change.what }}{% if change.dog and change.dog not in change.what %} · {{ change.dog }}{% endif %}</span><time>{{ change.at|board_time }}</time></li>{% endfor %}</ul>
+      {% else %}<p class="dsp-empty">Nothing changed in the last hours.</p>{% endif %}
+    </section>
+
+    <section class="dsp-panel" data-region="moves" aria-label="Coming and going">
+      <h2>Coming and going</h2>
+      {% if moves %}
+      <ol class="dsp-moves">
+        {% for event in moves %}
+        <li class="dmove dmove-{{ event.kind }}" data-key="move-{{ event.kind }}-{{ event.dog_id }}-{{ event.day }}">
+          <span class="dmove-time">{% if event.time %}{{ event.time.replace(" AM", "").replace(" PM", "") }}<small>{{ "AM" if "AM" in event.time else "PM" }}</small>{% else %}<small>No time</small>{% endif %}</span>
+          {% if thumbs.get(event.dog_id) %}<img src="{{ small_url(thumbs[event.dog_id]) }}" alt="">{% else %}<span class="dtag-nophoto"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+          <span class="dmove-main">
+            <strong>{{ event.name }}</strong>
+            <span class="dmove-kind"><svg class="icon" aria-hidden="true"><use href="#i-{{ 'in' if event.kind == 'arrives' else 'out' }}"/></svg>{{ "Arrives" if event.kind == "arrives" else "Goes home" }}{% if event.label != "Today" %} · {{ event.label }}{% endif %}</span>
+          </span>
+          {% set spot = event.goes_to if event.kind == "arrives" else event.is_in %}
+          {% if spot %}<span class="dmove-spot">{{ spot }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ol>
+      {% if moves_left %}<p class="dsp-more">+{{ moves_left }} more</p>{% endif %}
+      {% else %}<p class="dsp-empty">Nobody arrives or goes home today or tomorrow.</p>{% endif %}
+    </section>
+
+    <section class="dsp-panel" data-region="tasks" aria-label="Tasks">
+      <h2>Doing now</h2>
+      {% if doing %}
+      <ol class="dsp-tasks">{% for task in doing %}{{ dsp_task(task, "doing") }}{% endfor %}</ol>
+      {% else %}<p class="dsp-empty">Nothing in progress.</p>{% endif %}
+      {% if todo %}
+      <h2 class="dsp-sub">Next up</h2>
+      <ol class="dsp-tasks dsp-tasks-next">{% for task in todo %}{{ dsp_task(task, "todo") }}{% endfor %}</ol>
+      {% if todo_count > todo|length %}<p class="dsp-more">+{{ todo_count - todo|length }} more to do</p>{% endif %}
+      {% endif %}
+      {% if done_count %}<p class="dsp-done"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span data-count="done">{{ done_count }}</span> done today</p>{% endif %}
+    </section>
+
+    <section class="dsp-panel dsp-crew" data-region="crew" aria-label="On shift now">
+      <h2>On shift</h2>
+      {% if working %}<ul>{% for person in working %}<li data-key="crew-{{ person.name }}"><span class="dsp-initial" aria-hidden="true">{{ person.name[:1] }}</span>{{ person.name }}</li>{% endfor %}</ul>
+      {% else %}<p class="dsp-empty">Nobody checked in.</p>{% endif %}
+    </section>
+  </div>
+</div>

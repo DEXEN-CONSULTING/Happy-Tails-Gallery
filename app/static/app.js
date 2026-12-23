@@ -1230,3 +1230,106 @@ document.querySelectorAll(".status-picker form").forEach((form) => {
   const card = document.querySelector(`.kc-fed[data-dog="${flipped}"]`);
   if (card) card.classList.add("kc-flip-in");
 })();
+
+(() => {
+  const body = document.querySelector("[data-display]");
+  if (!body) return;
+  const holder = document.querySelector("[data-live-root]");
+  const state = document.querySelector("[data-live-state]");
+  const stateText = document.querySelector("[data-live-text]");
+  const clock = document.querySelector("[data-clock]");
+  const dateLine = document.querySelector("[data-date]");
+  const zone = body.dataset.tz;
+  const every = Math.max(10, Number(body.dataset.refresh) || 30) * 1000;
+  const startedAt = Date.now();
+  const reloadAfter = Math.max(1, Number(body.dataset.reloadHours) || 6) * 3600 * 1000;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let failures = 0;
+
+  const tick = () => {
+    const parts = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone }).formatToParts(new Date());
+    const value = (type) => parts.find((part) => part.type === type)?.value || "";
+    clock.innerHTML = `${value("hour")}:${value("minute")}<small>${value("dayPeriod")}</small>`;
+    dateLine.textContent = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: zone }).format(new Date());
+  };
+  tick();
+  setInterval(tick, 5000);
+
+  const show = (kind, text) => {
+    state.dataset.liveState = kind;
+    stateText.textContent = text;
+  };
+
+  const plain = (html) => html.replace(/ src="[^"]*"/g, "").replace(/\s?dsp-(flip|enter|bump|fade-in)/g, "").replace(/ class=""/g, "");
+  const counts = (root) => new Map([...root.querySelectorAll("[data-count]")].map((element) => [element.dataset.count, element.textContent]));
+
+  const swap = (fresh) => {
+    const current = holder.querySelector(".dsp-root");
+    const sameShape = current && [...current.querySelectorAll("[data-region]")].map((r) => r.dataset.region).join() === [...fresh.querySelectorAll("[data-region]")].map((r) => r.dataset.region).join();
+    if (!current || !sameShape) {
+      fresh.classList.add("dsp-fade-in");
+      holder.replaceChildren(fresh);
+      return;
+    }
+    const oldCounts = counts(current);
+    current.querySelectorAll("[data-region]").forEach((region) => {
+      const next = fresh.querySelector(`[data-region="${region.dataset.region}"]`);
+      if (!next || plain(next.innerHTML) === plain(region.innerHTML)) return;
+      const before = new Map([...region.querySelectorAll("[data-key]")].map((element) => [element.dataset.key, plain(element.outerHTML)]));
+      const marks = [...next.querySelectorAll("[data-key]")].map((element) => [element, before.has(element.dataset.key) ? (before.get(element.dataset.key) === plain(element.outerHTML) ? "" : "dsp-flip") : "dsp-enter"]);
+      const adopted = document.importNode(next, true);
+      region.replaceWith(adopted);
+      if (calm) return;
+      const keyed = [...adopted.querySelectorAll("[data-key]")];
+      marks.forEach(([element, mark], index) => { if (mark && keyed[index]) keyed[index].classList.add(mark); });
+    });
+    if (calm) return;
+    holder.querySelectorAll("[data-count]").forEach((element) => {
+      if (oldCounts.has(element.dataset.count) && oldCounts.get(element.dataset.count) !== element.textContent) element.classList.add("dsp-bump");
+    });
+  };
+
+  const poll = async () => {
+    const response = await fetch(body.dataset.display, { headers: { accept: "text/html" }, cache: "no-store", credentials: "same-origin" }).catch(() => null);
+    if (!response || !response.ok) {
+      failures += 1;
+      if (failures >= 2) show("lost", "Reconnecting");
+      return;
+    }
+    if (response.redirected && new URL(response.url).pathname.startsWith("/login")) {
+      show("out", "Signed out: sign in again on this screen");
+      return;
+    }
+    const fresh = new DOMParser().parseFromString(await response.text(), "text/html").querySelector(".dsp-root");
+    if (!fresh) return;
+    failures = 0;
+    show("ok", "Live");
+    const current = holder.querySelector(".dsp-root");
+    if (current && (fresh.dataset.asset !== current.dataset.asset || fresh.dataset.round !== current.dataset.round || Date.now() - startedAt > reloadAfter)) {
+      location.reload();
+      return;
+    }
+    swap(fresh);
+  };
+  setInterval(poll, every);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+  let lock = null;
+  const keepAwake = async () => {
+    if (lock || document.hidden || !("wakeLock" in navigator)) return;
+    lock = await navigator.wakeLock.request("screen").catch(() => null);
+    lock?.addEventListener("release", () => { lock = null; });
+  };
+  keepAwake();
+  document.addEventListener("visibilitychange", keepAwake);
+  document.addEventListener("pointerdown", keepAwake);
+
+  let idle;
+  const wake = () => {
+    document.body.classList.remove("dsp-idle");
+    clearTimeout(idle);
+    idle = setTimeout(() => document.body.classList.add("dsp-idle"), 3000);
+  };
+  document.addEventListener("pointermove", wake);
+  wake();
+})();
