@@ -250,6 +250,8 @@ def hash_pin(pin: str):
 
 
 def check_pin(pin: str, stored: str):
+    if "$" not in stored:
+        return False
     salt, digest = stored.split("$", 1)
     return secrets.compare_digest(hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 200_000).hex(), digest)
 
@@ -440,7 +442,7 @@ def health():
 
 @app.get("/login")
 def login_form(request: Request, db: Session = Depends(get_db)):
-    people = db.scalars(select(Person).where(Person.active.is_(True)).order_by(Person.name)).all()
+    people = db.scalars(select(Person).where(Person.active.is_(True), Person.pin_hash != "").order_by(Person.name)).all()
     return templates.TemplateResponse(request, "login.html", {"error": False, "people": people, "guest_on": bool(setting("guest_token", db))})
 
 
@@ -463,7 +465,7 @@ def login(request: Request, password: str = Form(...), db: Session = Depends(get
         request.session["admin"] = True
         request.session["person"] = "Owner"
         return RedirectResponse("/", status_code=303)
-    people = db.scalars(select(Person).where(Person.active.is_(True)).order_by(Person.name)).all()
+    people = db.scalars(select(Person).where(Person.active.is_(True), Person.pin_hash != "").order_by(Person.name)).all()
     return templates.TemplateResponse(request, "login.html", {"error": True, "people": people, "guest_on": bool(setting("guest_token", db))}, status_code=401)
 
 

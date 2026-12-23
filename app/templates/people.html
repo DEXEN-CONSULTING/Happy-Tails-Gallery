@@ -73,7 +73,7 @@
       <tr>
         <td><strong>{{ person.name }}</strong></td>
         <td><select name="role" form="person-{{ person.id }}">{% for key, label in roles.items() %}<option value="{{ key }}"{% if person.role == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></td>
-        <td><input name="pin" form="person-{{ person.id }}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="Keep current"></td>
+        <td><input name="pin" form="person-{{ person.id }}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" placeholder="{{ 'Keep current' if person.pin_hash else 'No PIN yet: set one' }}"></td>
         <td><label class="check"><input type="checkbox" name="active" form="person-{{ person.id }}"{% if person.active %} checked{% endif %}> Yes</label></td>
         <td><form method="post" action="/people/{{ person.id }}" id="person-{{ person.id }}"><button class="button" type="submit">Save</button></form></td>
       </tr>

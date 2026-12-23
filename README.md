@@ -39,6 +39,7 @@ The MCP server (`mcp/`) reads and writes the board with the same code as the app
 | `board_cards` | `day`, `meal`, `dog_id`, `status` (pending, ready, fed), `note`, `restocked`, `updated_by`, `updated_at` |
 | `board_tasks` | `title`, `note`, `column` (todo, doing, done), `color`, `dog_id`, `zone`, `due`, `position`, `created_by` |
 | `board_changes` | `at`, `by_name`, `area` (feeding, tasks, in_out, shifts), `what`, `target` (dog, task, zone, shift), `target_id`, `dog_id`, `routine` |
+| `people` | a name typed in Who does it or a shift that isn't a user yet adds one with no PIN (`pin_hash` empty); they can't sign in and don't show on the sign-in page until an admin sets a PIN on People |
 | `board_change_seen` | `change_id`, `viewer`, `seen_at`: who reviewed each change |
 | `dogs` | adds `board_zone`, `flags`, `feed_note`, `eats_last` |
 

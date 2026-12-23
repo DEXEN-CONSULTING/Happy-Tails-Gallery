@@ -283,7 +283,7 @@
         <form method="post" action="/board/shifts" class="add-row shift-join">
           <input type="hidden" name="day" value="{{ group.day }}"><input type="hidden" name="shift" value="{{ shift.name }}"><input type="hidden" name="action" value="join">
           <label class="sr-only" for="join-{{ group.day }}-{{ loop.index }}">Name</label>
-          <input id="join-{{ group.day }}-{{ loop.index }}" name="person" list="crew" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off">
+          <span class="who-pick" data-who-pick="required"><input id="join-{{ group.day }}-{{ loop.index }}" name="person" value="{{ me if me != 'Owner' else '' }}" placeholder="Volunteer's name" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" required><ul class="who-list" role="listbox" hidden></ul></span>
           <button type="submit" class="button">Add</button>
         </form>
         {% endif %}
@@ -308,7 +308,7 @@
         <label>Time<input type="time" name="planned_at"></label>
         <label>Spot<input name="zone" list="zones-list" placeholder="#3, Husky Yard…" autocomplete="off"></label>
         <label>Dog<select name="dog_id"><option value="">None</option>{% for dog in dogs %}<option value="{{ dog.id }}">{{ dog.name }}</option>{% endfor %}</select></label>
-        <label>Who<input name="assignee" list="crew" placeholder="Anyone" autocomplete="off"></label>
+        <label>Who<span class="who-pick" data-who-pick><input name="assignee" placeholder="Anyone" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><ul class="who-list" role="listbox" hidden></ul></span></label>
         <label>Due<input type="date" name="due"></label>
         <label>Color<select name="color"><option value="">White</option>{% for flag in flag_colors %}<option value="{{ flag }}">{{ flag|capitalize }}</option>{% endfor %}</select></label>
         <label class="wide-field">Why it matters<input name="note" placeholder="Before the owner comes at 4" autocomplete="off"></label>
@@ -379,7 +379,7 @@
     </div>
     <form method="post" action="/board/tasks/{{ task.id }}/assign" class="note-form"><input type="hidden" name="next" value="/?tab=tasks">
       <label for="assign-{{ task.id }}">Who does it</label>
-      <div class="add-row"><input id="assign-{{ task.id }}" name="assignee" list="crew" value="{{ task.assignee or '' }}" placeholder="Name, or empty for anyone" autocomplete="off"><button type="submit" class="button">Save</button></div>
+      <div class="add-row"><span class="who-pick" data-who-pick><input id="assign-{{ task.id }}" name="assignee" value="{{ task.assignee or '' }}" placeholder="Anyone" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"><ul class="who-list" role="listbox" hidden></ul></span><button type="submit" class="button">Save</button></div>
     </form>
     <form method="post" action="/board/tasks/{{ task.id }}/delete" data-confirm="Delete this task?" class="task-delete"><input type="hidden" name="next" value="/?tab=tasks"><button type="submit" class="button danger"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>Delete task</button></form>
     {% endif %}

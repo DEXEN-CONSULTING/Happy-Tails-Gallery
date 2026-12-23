@@ -476,10 +476,11 @@ def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int
         raise ValueError("A task needs a title")
     if column not in COLUMNS:
         raise ValueError(f"column must be one of {', '.join(COLUMNS)}")
+    assignee = ensure_person(conn, assignee, by)
     last = rows(conn, 'SELECT coalesce(max(position), 0) AS top FROM board_tasks WHERE "column" = :col', col=column)[0]["top"] + 1
     conn.execute(text("""INSERT INTO board_tasks (title, note, "column", color, dog_id, zone, due, position, created_by, assignee, created_at, updated_at)
         VALUES (:title, :note, :col, :color, :dog_id, :zone, :due, :position, :by, :assignee, :now, :now)"""), {
-        "assignee": assignee.strip()[:120],
+        "assignee": assignee,
         "title": title[:200], "note": note.strip(), "col": column, "color": color if color in FLAG_COLORS else "", "dog_id": dog_id,
         "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": last, "by": by, "now": datetime.now().astimezone(),
     })
@@ -517,7 +518,7 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
     if color is not None:
         changes["color"] = color if color in FLAG_COLORS else ""
     if assignee is not None:
-        changes["assignee"] = assignee.strip()[:120]
+        changes["assignee"] = ensure_person(conn, assignee, by)
     if planned_at is not None:
         changes["planned_at"] = parse_time(planned_at)
     changes["updated_at"] = datetime.now().astimezone()
@@ -583,6 +584,18 @@ def shift_named(name: str):
     raise ValueError("No shift called " + repr(name) + ". Shifts: " + ", ".join(shift["name"] for shift in shift_plan()))
 
 
+def ensure_person(conn, name: str, by: str = "", area: str = "tasks"):
+    name = " ".join(name.split())[:120]
+    if not name:
+        return ""
+    found = rows(conn, "SELECT name FROM people WHERE lower(name) = lower(:name)", name=name)
+    if found:
+        return found[0]["name"]
+    conn.execute(text("INSERT INTO people (name, role, pin_hash, active, failed_attempts, created_at) VALUES (:name, 'staff', '', true, 0, :now)"), {"name": name, "now": datetime.now().astimezone()})
+    record_change(conn, by, area, f"Added {name} to the team, with no PIN yet", "person")
+    return name
+
+
 def crew_names(conn):
     return [row["name"] for row in rows(conn, "SELECT name FROM people WHERE active ORDER BY lower(name)")]
 
@@ -618,7 +631,7 @@ def on_shift(conn, now: datetime):
 
 
 def join_shift(conn, day: date, shift: str, person: str, note: str = "", by: str = ""):
-    name, person = shift_named(shift)["name"], person.strip()
+    name, person = shift_named(shift)["name"], ensure_person(conn, person, by, "shifts")
     if not person:
         raise ValueError("Who is helping? Give a name")
     found = rows(conn, "SELECT id FROM shift_people WHERE day = :day AND shift = :shift AND lower(person) = lower(:person)", day=day, shift=name, person=person)

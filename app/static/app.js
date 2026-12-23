@@ -1333,3 +1333,55 @@ document.querySelectorAll(".status-picker form").forEach((form) => {
   document.addEventListener("pointermove", wake);
   wake();
 })();
+
+document.querySelectorAll("[data-who-pick]").forEach((pick) => {
+  const input = pick.querySelector("input");
+  const list = pick.querySelector(".who-list");
+  const crew = document.getElementById("crew");
+  const names = crew ? [...crew.options].map((option) => option.value) : [];
+  const required = pick.dataset.whoPick === "required";
+  let active = -1;
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
+  const choose = (value) => { input.value = value; close(); input.dispatchEvent(new Event("change", { bubbles: true })); };
+  const mark = () => [...list.children].forEach((item, index) => item.classList.toggle("is-active", index === active));
+  const open = () => {
+    const typed = input.value.trim();
+    const shown = names.filter((name) => name.toLowerCase().includes(typed.toLowerCase()));
+    const options = (required ? [] : [{ label: "Anyone", value: "", quiet: true }]).concat(shown.map((name) => ({ label: name, value: name })));
+    if (typed && !names.some((name) => name.toLowerCase() === typed.toLowerCase())) options.push({ label: `New: ${typed}`, value: typed, add: true });
+    list.replaceChildren(...options.map((option) => {
+      const item = document.createElement("li");
+      item.setAttribute("role", "option");
+      item.textContent = option.label;
+      if (option.quiet) item.classList.add("who-quiet");
+      if (option.add) item.classList.add("who-new");
+      item.addEventListener("mousedown", (event) => { event.preventDefault(); choose(option.value); });
+      return item;
+    }));
+    if (!options.length) { close(); return; }
+    const frame = pick.closest("dialog");
+    const room = (frame ? frame.getBoundingClientRect().bottom : innerHeight) - input.getBoundingClientRect().bottom;
+    pick.classList.toggle("who-up", room < 200);
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    active = -1;
+  };
+  input.addEventListener("focus", open);
+  input.addEventListener("input", open);
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", (event) => {
+    const items = [...list.children];
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (list.hidden) open();
+      active = (active + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      mark();
+    } else if (event.key === "Enter" && !list.hidden && active >= 0) {
+      event.preventDefault();
+      items[active].dispatchEvent(new MouseEvent("mousedown"));
+    } else if (event.key === "Escape" && !list.hidden) {
+      event.stopPropagation();
+      close();
+    }
+  });
+});
