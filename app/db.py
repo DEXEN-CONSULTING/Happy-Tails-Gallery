@@ -448,12 +448,25 @@ class MoveNote(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ChangeRequest(Base):
-    __tablename__ = "change_requests"
+class BoardChange(Base):
+    __tablename__ = "board_changes"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    text: Mapped[str] = mapped_column(Text)
-    requested_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    done_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    by_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    area: Mapped[str] = mapped_column(String(12))
+    what: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    target_id: Mapped[int | None] = mapped_column(Integer)
+    dog_id: Mapped[int | None] = mapped_column(Integer)
+    routine: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class BoardChangeSeen(Base):
+    __tablename__ = "board_change_seen"
+    __table_args__ = (UniqueConstraint("change_id", "viewer"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    change_id: Mapped[int] = mapped_column(ForeignKey("board_changes.id", ondelete="CASCADE"), index=True)
+    viewer: Mapped[str] = mapped_column(String(120))
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

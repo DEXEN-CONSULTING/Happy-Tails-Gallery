@@ -13,7 +13,7 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 - `/login`: sign in with `ADMIN_PASSWORD`.
 - `/`: **Feeding**, the main screen. It copies the steel board by the kitchen: each spot (Holiday Room, #2, #3, #5, #5-1, Husky Yard…) with its kennel cards, their paper flags and a slip with what the dog eats this round. It works in rounds by the clock (`TIME_ZONE`): the morning round starts at 5 AM and the evening round at 1 PM (both set by environment variables, below), each with every dog that eats in it back to To feed, and shows only the dogs that eat in that round. Each card is To feed, Ready to carry or Fed. Blue flags show by themselves on the day a dog goes home. When a dog served from the FR is fed, the board asks to move one portion from F6 to FR. The page refreshes by itself when Claude or the crew change something, and when the next round starts.
 - `/?tab=moves`: **In & out**: who arrives and who goes home, day by day, in order of time, with where each arriving dog goes, where each leaving dog is, and notes anyone can leave.
-- Admins who signed in with the admin password see the board read only until they enter `ADMIN_PIN`; meanwhile they can ask the crew for a change, which shows at the top of every tab until someone marks it done. Admins can also step back through the last `HISTORY_ROUNDS` feeding rounds, with the Kanban tasks done in each.
+- Every change on the boards (a card's spot, tags, dates or sheet, a round note, Kanban tasks added, edited, reprioritized or deleted, In & out notes, spots) goes through one log, `board_core.record_change`, with who made it. Each person sees what others changed in the last `CHANGES_HOURS` outlined in blue, with "Lisa changed this: …" on hover, until they mark it reviewed; reviewing only clears it for that person. Everyday ticks (Ready, Fed, portions moved, tasks moved between columns, shift check-ins) are logged too but not outlined. Functions in `board_core.CHANGE_LISTENERS` get every change, ready for notifications. Admins can also step back through the last `HISTORY_ROUNDS` feeding rounds, with the Kanban tasks done in each.
 - `/?tab=shifts`: **Shifts**: each day's volunteer shifts; volunteers add themselves, check in and check out, and see the Kanban tasks with their name. Who is checked in now is ready for future notifications.
 - `/?tab=tasks`: **Kanban** of responsibilities (walk a dog, feed one after its pill…): To do, Doing and Done, each in priority order, number 1 first. Drag a task by its handle to another column or up and down.
 - `/dogs/{id}/feeding`: the dog's feeding sheet: one line per thing per meal, with the amount for that meal (never "x2"), where it's kept (FR, F1 to F6), medicine, and anything still to confirm, plus its spot, flags, go-home date and what to always remember.
@@ -26,7 +26,7 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 
 ## Board through Claude
 
-`GET /board/changes` (signed in) returns one short fingerprint per area (`feeding`, `tasks`, `in_out`, `shifts`, `requests`) plus the current round, so a screen can poll it every 30 to 60 seconds and redraw only what changed.
+`GET /board/changes` (signed in) returns one short fingerprint per area (`feeding`, `tasks`, `in_out`, `shifts`, `pending`, the last for the changes you still have to review) plus the current round, so a screen can poll it every 30 to 60 seconds and redraw only what changed. `GET /board/pending` lists the changes the signed-in person hasn't reviewed (who, what, when, `target` dog or task and `target_id`), and `POST /board/pending/seen` with `id` fields (or JSON `{"ids": [...]}`, or nothing for all) marks them reviewed for that person.
 
 
 The MCP server (`mcp/`) reads and writes the board with the same code as the app, `mcp/board_core.py` (the app's Dockerfile copies it in). Tools: `get_board`, `set_feeding_status`, `mark_restocked`, `get_feeding_sheet`, `set_feeding_sheet`, `update_board_card`, `add_dog`, `set_board_zones`, `rename_board_zone`, `list_tasks`, `add_task`, `update_task`, `delete_task`.
@@ -37,6 +37,8 @@ The MCP server (`mcp/`) reads and writes the board with the same code as the app
 | `board_zones` | `name`, `position` |
 | `board_cards` | `day`, `meal`, `dog_id`, `status` (pending, ready, fed), `note`, `restocked`, `updated_by`, `updated_at` |
 | `board_tasks` | `title`, `note`, `column` (todo, doing, done), `color`, `dog_id`, `zone`, `due`, `position`, `created_by` |
+| `board_changes` | `at`, `by_name`, `area` (feeding, tasks, in_out, shifts), `what`, `target` (dog, task, zone, shift), `target_id`, `dog_id`, `routine` |
+| `board_change_seen` | `change_id`, `viewer`, `seen_at`: who reviewed each change |
 | `dogs` | adds `board_zone`, `flags`, `feed_note`, `eats_last` |
 
 `app/board_seed.py` filled the first board once, from the kennel cards of Dec 22, 2026.
@@ -70,7 +72,7 @@ Each crew member can turn this on in My profile, for themselves only, after a sh
 | `FEEDING_MORNING_START`, `FEEDING_EVENING_START` | When the morning and evening feeding rounds start and the board starts over, like `5:00` and `13:00` (defaults). Before the morning start the board still shows the night before's evening round. Set them on the app and the MCP server |
 | `FEEDING_MORNING_IF_ARRIVING_BEFORE`, `FEEDING_EVENING_IF_LEAVING_FROM` | On an arrival day the dog shows in the morning round only if it arrives before this time (default `13:00`); on a go-home day it shows in the evening round only if it leaves at or after this time (default `17:00`). Dogs with no time show in both |
 | `IN_OUT_DAYS` | How many days In & out and Shifts list, from today. Default 7 |
-| `ADMIN_PIN` | The PIN an admin enters on the board to move things on the live board. Without it admins only look and ask the crew for changes; crew who sign in with their own PIN aren't affected |
+| `CHANGES_HOURS` | How far back changes stay outlined for review on the boards. Default 24 |
 | `HISTORY_ROUNDS` | How many past feeding rounds admins can look back at (read only). Older rounds are deleted. Default 5 |
 | `SHIFTS` | The volunteer shifts each day, as `Name start-end` separated by commas. Default `Morning 7:00-12:00, Afternoon 13:00-18:00`. Set it on the app and the MCP server |
 | `SEED_SAMPLES` | `true` adds the 8 sample dogs from `samples/` (drawn pictures, made-up owners) on start |

@@ -114,10 +114,61 @@ PM_LEAVE_FROM = parse_time(os.getenv("FEEDING_EVENING_IF_LEAVING_FROM", "17:00")
 AM_ARRIVE_BEFORE = parse_time(os.getenv("FEEDING_MORNING_IF_ARRIVING_BEFORE", "13:00"))
 MOVES_DAYS = int(os.getenv("IN_OUT_DAYS", "7"))
 HISTORY_ROUNDS = int(os.getenv("HISTORY_ROUNDS", "5"))
+CHANGES_HOURS = int(os.getenv("CHANGES_HOURS", "24"))
+CHANGE_LISTENERS = []
+DOG_FIELDS = {"board_zone": "Spot", "flags": "Tags", "arrival": "Arrives", "arrival_time": "Arrives at", "arrival_spot": "Goes to on arrival", "departure": "Goes home", "departure_time": "Goes home at", "feed_note": "Always remember", "eats_last": "Eats last", "present": "Checked in"}
+TASK_FIELDS = {"title": "Title", "note": "Note", "dog": "Dog", "zone": "Spot", "due": "Due", "color": "Color", "assignee": "Assigned to", "planned_at": "At"}
 
 
 def clock(value):
     return value.strftime("%-I:%M %p") if value else None
+
+
+def shown(value):
+    if value is None or value == "":
+        return "none"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, time):
+        return clock(value)
+    if isinstance(value, date):
+        return value.strftime("%b %-d")
+    return str(value)
+
+
+def record_change(conn, by: str, area: str, what: str, target: str = "", target_id: int | None = None, dog_id: int | None = None, routine: bool = False):
+    change = {"at": datetime.now().astimezone(), "by": (by or "Someone")[:120], "area": area, "what": what, "target": target, "target_id": target_id, "dog_id": dog_id, "routine": routine}
+    change["id"] = conn.execute(text("""INSERT INTO board_changes (at, by_name, area, what, target, target_id, dog_id, routine)
+        VALUES (:at, :by, :area, :what, :target, :target_id, :dog_id, :routine) RETURNING id"""), change).scalar()
+    for listener in CHANGE_LISTENERS:
+        listener(conn, change)
+    return change["id"]
+
+
+def changes(conn, viewer: str = "", hours: int | None = None, routine: bool = False, unseen_only: bool = True):
+    since = datetime.now().astimezone() - timedelta(hours=CHANGES_HOURS if hours is None else hours)
+    found = rows(conn, """SELECT c.id, c.at, c.by_name, c.area, c.what, c.target, c.target_id, c.dog_id, d.name AS dog,
+        coalesce((SELECT array_agg(s.viewer ORDER BY s.seen_at) FROM board_change_seen s WHERE s.change_id = c.id), '{}') AS seen_by
+        FROM board_changes c LEFT JOIN dogs d ON d.id = c.dog_id
+        WHERE c.at >= :since AND (:routine OR NOT c.routine)
+        ORDER BY c.at DESC, c.id DESC""", since=since, routine=routine)
+    viewer = viewer.strip().lower()
+    listed = [{
+        "id": row["id"], "at": row["at"].isoformat(timespec="minutes"), "by": row["by_name"], "area": row["area"], "what": row["what"],
+        "target": row["target"], "target_id": row["target_id"], "dog_id": row["dog_id"], "dog": row["dog"], "seen_by": list(row["seen_by"]),
+        "new_for_viewer": bool(viewer) and row["by_name"].lower() != viewer and viewer not in [name.lower() for name in row["seen_by"]],
+    } for row in found]
+    return [change for change in listed if change["new_for_viewer"]] if viewer and unseen_only else listed
+
+
+def mark_seen(conn, viewer: str, ids: list[int] | None = None):
+    viewer = viewer.strip()[:120]
+    if not viewer:
+        raise ValueError("Say who reviewed it")
+    ids = [change["id"] for change in changes(conn, viewer)] if ids is None else ids
+    for change_id in ids:
+        conn.execute(text("INSERT INTO board_change_seen (change_id, viewer, seen_at) VALUES (:id, :viewer, :now) ON CONFLICT DO NOTHING"), {"id": change_id, "viewer": viewer, "now": datetime.now().astimezone()})
+    return len(ids)
 
 
 def in_round(dog: dict, day: date, meal: str):
@@ -164,17 +215,19 @@ def ensure_zone(conn, name: str):
     return name
 
 
-def set_zones(conn, names: list[str]):
+def set_zones(conn, names: list[str], by: str = ""):
     known = zone_names(conn)
     for position, name in enumerate([name.strip() for name in names if name.strip()], start=1):
         if name in known:
             conn.execute(text("UPDATE board_zones SET position = :position WHERE name = :name"), {"name": name, "position": position})
         else:
             conn.execute(text("INSERT INTO board_zones (name, position) VALUES (:name, :position)"), {"name": name, "position": position})
+    if zone_names(conn) != known:
+        record_change(conn, by, "feeding", "Spots now: " + ", ".join(zone_names(conn)), "zone")
     return zone_names(conn)
 
 
-def rename_zone(conn, old: str, new: str):
+def rename_zone(conn, old: str, new: str, by: str = ""):
     new = new.strip()
     if not new:
         raise ValueError("The new name is empty")
@@ -183,6 +236,7 @@ def rename_zone(conn, old: str, new: str):
     conn.execute(text("UPDATE board_zones SET name = :new WHERE name = :old"), {"old": old, "new": new})
     conn.execute(text("UPDATE dogs SET board_zone = :new WHERE board_zone = :old"), {"old": old, "new": new})
     conn.execute(text("UPDATE board_tasks SET zone = :new WHERE zone = :old"), {"old": old, "new": new})
+    record_change(conn, by, "feeding", f"Renamed spot {old} to {new}", "zone")
 
 
 def remove_zone(conn, name: str):
@@ -200,7 +254,8 @@ def item_line(item: dict):
     return f"{item['spot']} · {words}" if item["spot"] and words else item["spot"] or words
 
 
-def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None, eats_last: bool | None = None):
+def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None, eats_last: bool | None = None, by: str = ""):
+    before = [f"{MEALS[item['meal']]}: {item_line(item)}" for item in sheet(conn, dog_id)]
     conn.execute(text("DELETE FROM feed_items WHERE dog_id = :id"), {"id": dog_id})
     for position, item in enumerate(items):
         meal = (item.get("meal") or "").strip().lower()
@@ -219,10 +274,13 @@ def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None
             "unsure": (item.get("unsure") or "").strip()[:240],
             "position": position,
         })
-    update_dog(conn, dog_id, feed_note=feed_note, eats_last=eats_last)
+    after = [f"{MEALS[item['meal']]}: {item_line(item)}" for item in sheet(conn, dog_id)]
+    if after != before:
+        record_change(conn, by, "feeding", "Feeding sheet now: " + ("; ".join(after) or "empty"), "dog", dog_id, dog_id)
+    update_dog(conn, dog_id, feed_note=feed_note, eats_last=eats_last, by=by)
 
 
-def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None, arrival_time: str | None = None, departure_time: str | None = None, arrival_spot: str | None = None):
+def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None, arrival_time: str | None = None, departure_time: str | None = None, arrival_spot: str | None = None, by: str = ""):
     changes = {}
     if arrival_spot is not None:
         changes["arrival_spot"] = arrival_spot.strip()[:80]
@@ -245,10 +303,15 @@ def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | No
     if checked_in is not None:
         changes["present"] = bool(checked_in)
     if changes:
+        before = rows(conn, f"SELECT {', '.join(changes)} FROM dogs WHERE id = :id", id=dog_id)[0]
         conn.execute(text(f"UPDATE dogs SET {', '.join(f'{key} = :{key}' for key in changes)} WHERE id = :id"), {**changes, "id": dog_id})
+        moved = [key for key in changes if (before[key] or None) != (changes[key] or None)]
+        if moved:
+            area = "in_out" if set(moved) <= {"arrival", "arrival_time", "arrival_spot", "departure", "departure_time", "present"} else "feeding"
+            record_change(conn, by, area, "; ".join(f"{DOG_FIELDS[key]}: {shown(before[key])} → {shown(changes[key])}" for key in moved), "dog", dog_id, dog_id)
 
 
-def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str = "", feed_note: str = "", arrival_time: str = "", departure_time: str = "", today: date | None = None):
+def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str = "", feed_note: str = "", arrival_time: str = "", departure_time: str = "", today: date | None = None, by: str = ""):
     name = name.strip()
     if not name:
         raise ValueError("A dog needs a name")
@@ -265,6 +328,7 @@ def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str =
     })
     dog_id = rows(conn, "SELECT max(id) AS id FROM dogs WHERE name = :name", name=name)[0]["id"]
     update_dog(conn, dog_id, arrival_time=arrival_time or None, departure_time=departure_time or None)
+    record_change(conn, by, "feeding", f"Added {name} to the board" + (f" in {zone}" if zone else ""), "dog", dog_id, dog_id)
     return dog_id
 
 
@@ -272,7 +336,9 @@ def set_status(conn, day: date, meal: str, dog_ids: list[int], status: str, by: 
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
     for dog_id in dog_ids:
-        found = rows(conn, "SELECT id FROM board_cards WHERE day = :day AND meal = :meal AND dog_id = :dog", day=day, meal=meal, dog=dog_id)
+        found = rows(conn, "SELECT id, status FROM board_cards WHERE day = :day AND meal = :meal AND dog_id = :dog", day=day, meal=meal, dog=dog_id)
+        if not found or found[0]["status"] != status:
+            record_change(conn, by, "feeding", f"Marked {STATUSES[status]}", "dog", dog_id, dog_id, routine=True)
         values = {"day": day, "meal": meal, "dog": dog_id, "status": status, "by": by, "now": datetime.now().astimezone()}
         if found:
             conn.execute(text("UPDATE board_cards SET status = :status, updated_by = :by, updated_at = :now" + (", note = :note" if note is not None else "") + " WHERE id = :id"), {**values, "id": found[0]["id"], "note": note})
@@ -283,6 +349,7 @@ def set_status(conn, day: date, meal: str, dog_ids: list[int], status: str, by: 
 def set_card_note(conn, day: date, meal: str, dog_id: int, note: str, by: str):
     found = rows(conn, "SELECT status FROM board_cards WHERE day = :day AND meal = :meal AND dog_id = :dog", day=day, meal=meal, dog=dog_id)
     set_status(conn, day, meal, [dog_id], found[0]["status"] if found else "pending", by, note=note)
+    record_change(conn, by, "feeding", f"Note for this round: {note.strip()}" if note.strip() else "Cleared the note for this round", "dog", dog_id, dog_id)
 
 
 def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str):
@@ -290,6 +357,7 @@ def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str
     waiting = [card["dog_id"] for card in board["restock"]]
     for dog_id in waiting if dog_ids is None else [dog for dog in dog_ids if dog in waiting]:
         conn.execute(text("UPDATE board_cards SET restocked = true, updated_by = :by WHERE day = :day AND meal = :meal AND dog_id = :dog"), {"day": day, "meal": meal, "dog": dog_id, "by": by})
+        record_change(conn, by, "feeding", "Moved the next portion to the fridge", "dog", dog_id, dog_id, routine=True)
 
 
 def build_board(conn, day: date, meal: str, cover=None):
@@ -420,11 +488,12 @@ def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int
         conn.execute(text("UPDATE board_tasks SET planned_at = :at WHERE id = :id"), {"at": parse_time(planned_at), "id": task_id})
     if position is not None:
         place_task(conn, task_id, column, position - 1)
+    record_change(conn, by, "tasks", f"Added task: {title[:200]}" + (f" for {assignee.strip()}" if assignee.strip() else ""), "task", task_id, dog_id)
     return task_id
 
 
-def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None, planned_at: str | None = None):
-    found = rows(conn, 'SELECT "column" AS col FROM board_tasks WHERE id = :id', id=task_id)
+def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None, planned_at: str | None = None, by: str = ""):
+    found = rows(conn, 'SELECT t."column" AS col, t.position, t.title, t.note, t.dog_id, d.name AS dog, t.zone, t.due, t.color, t.assignee, t.planned_at FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t.id = :id', id=task_id)
     if not found:
         raise ValueError(f"No task with id {task_id}")
     if column is not None and column not in COLUMNS:
@@ -454,9 +523,21 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
     changes["updated_at"] = datetime.now().astimezone()
     params = {key.strip('"'): value for key, value in changes.items()}
     conn.execute(text(f"UPDATE board_tasks SET {', '.join(f'{key} = :{key.strip(chr(34))}' for key in changes)} WHERE id = :id"), {**params, "id": task_id})
+    after = rows(conn, 'SELECT t."column" AS col, t.position, t.title, t.note, t.dog_id, d.name AS dog, t.zone, t.due, t.color, t.assignee, t.planned_at FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id WHERE t.id = :id', id=task_id)[0]
+    before = found[0]
+    edits = [f"{TASK_FIELDS[key]}: {shown(before[key])} → {shown(after[key])}" for key in TASK_FIELDS if (before[key] or None) != (after[key] or None)]
+    if after["col"] == before["col"] and after["position"] != before["position"]:
+        edits.append(f"Priority: #{before['position']} → #{after['position']}")
+    if edits:
+        record_change(conn, by, "tasks", f"{after['title']}: " + "; ".join(edits), "task", task_id, after["dog_id"])
+    if after["col"] != before["col"]:
+        record_change(conn, by, "tasks", f"Moved {after['title']} to {COLUMNS[after['col']]}", "task", task_id, after["dog_id"], routine=True)
 
 
-def delete_task(conn, task_id: int):
+def delete_task(conn, task_id: int, by: str = ""):
+    found = rows(conn, "SELECT title, dog_id FROM board_tasks WHERE id = :id", id=task_id)
+    if found:
+        record_change(conn, by, "tasks", f"Deleted task: {found[0]['title']}", "task", task_id, found[0]["dog_id"])
     conn.execute(text("DELETE FROM board_tasks WHERE id = :id"), {"id": task_id})
 
 
@@ -536,7 +617,7 @@ def on_shift(conn, now: datetime):
     return [{"shift": shift["name"], "name": person["name"], "checked_in": person["checked_in"]} for shift in today for person in shift["people"] if person["checked_in"] and not person["checked_out"]]
 
 
-def join_shift(conn, day: date, shift: str, person: str, note: str = ""):
+def join_shift(conn, day: date, shift: str, person: str, note: str = "", by: str = ""):
     name, person = shift_named(shift)["name"], person.strip()
     if not person:
         raise ValueError("Who is helping? Give a name")
@@ -544,11 +625,12 @@ def join_shift(conn, day: date, shift: str, person: str, note: str = ""):
     if found:
         return found[0]["id"]
     conn.execute(text("INSERT INTO shift_people (day, shift, person, note, created_at) VALUES (:day, :shift, :person, :note, :now)"), {"day": day, "shift": name, "person": person[:120], "note": note.strip(), "now": datetime.now().astimezone()})
+    record_change(conn, by or person, "shifts", f"{person} signed up for {name} on {day:%b %-d}", "shift", routine=True)
     return rows(conn, "SELECT max(id) AS id FROM shift_people")[0]["id"]
 
 
-def mark_shift(conn, day: date, shift: str, person: str, action: str):
-    entry = join_shift(conn, day, shift, person)
+def mark_shift(conn, day: date, shift: str, person: str, action: str, by: str = ""):
+    entry = join_shift(conn, day, shift, person, by=by)
     column = {"in": "checked_in_at", "out": "checked_out_at"}.get(action)
     if action == "leave":
         conn.execute(text("DELETE FROM shift_people WHERE id = :id"), {"id": entry})
@@ -556,6 +638,7 @@ def mark_shift(conn, day: date, shift: str, person: str, action: str):
         conn.execute(text(f"UPDATE shift_people SET {column} = :now WHERE id = :id"), {"now": datetime.now().astimezone(), "id": entry})
     else:
         raise ValueError("action must be in, out or leave")
+    record_change(conn, by or person, "shifts", f"{person} " + {"in": "checked in", "out": "checked out", "leave": "left"}[action] + f" for {shift_named(shift)['name']} on {day:%b %-d}", "shift", routine=True)
 
 
 
@@ -565,10 +648,14 @@ def add_move_note(conn, dog_id: int, note: str, kind: str = "any", by: str = "")
         raise ValueError("The note is empty")
     kind = kind if kind in ("arrives", "leaves") else "any"
     conn.execute(text("INSERT INTO move_notes (dog_id, kind, text, author, created_at) VALUES (:dog, :kind, :text, :by, :now)"), {"dog": dog_id, "kind": kind, "text": note, "by": by[:120], "now": datetime.now().astimezone()})
+    record_change(conn, by, "in_out", f"Note: {note}", "dog", dog_id, dog_id)
     return rows(conn, "SELECT max(id) AS id FROM move_notes")[0]["id"]
 
 
-def delete_move_note(conn, note_id: int):
+def delete_move_note(conn, note_id: int, by: str = ""):
+    found = rows(conn, "SELECT dog_id, text FROM move_notes WHERE id = :id", id=note_id)
+    if found:
+        record_change(conn, by, "in_out", f"Removed note: {found[0]['text']}", "dog", found[0]["dog_id"], found[0]["dog_id"])
     conn.execute(text("DELETE FROM move_notes WHERE id = :id"), {"id": note_id})
 
 
@@ -581,21 +668,3 @@ def round_window(day: date, meal: str, tz):
     following = next_round(day, meal)
     end = datetime.combine(following[0], MORNING_START if following[1] == "am" else EVENING_START, tz)
     return start, end
-
-
-
-def change_requests(conn, include_done: bool = False):
-    found = rows(conn, "SELECT id, text, requested_by, created_at, done_at, done_by FROM change_requests" + ("" if include_done else " WHERE done_at IS NULL") + " ORDER BY created_at, id")
-    return [{"id": row["id"], "text": row["text"], "by": row["requested_by"], "at": row["created_at"].isoformat(timespec="minutes"), "done_at": row["done_at"].isoformat(timespec="minutes") if row["done_at"] else None, "done_by": row["done_by"] or None} for row in found]
-
-
-def add_change_request(conn, request_text: str, by: str):
-    request_text = request_text.strip()
-    if not request_text:
-        raise ValueError("Say what should change")
-    conn.execute(text("INSERT INTO change_requests (text, requested_by, created_at, done_by) VALUES (:text, :by, :now, '')"), {"text": request_text, "by": by[:120], "now": datetime.now().astimezone()})
-    return rows(conn, "SELECT max(id) AS id FROM change_requests")[0]["id"]
-
-
-def resolve_change_request(conn, request_id: int, by: str):
-    conn.execute(text("UPDATE change_requests SET done_at = :now, done_by = :by WHERE id = :id AND done_at IS NULL"), {"now": datetime.now().astimezone(), "by": by[:120], "id": request_id})

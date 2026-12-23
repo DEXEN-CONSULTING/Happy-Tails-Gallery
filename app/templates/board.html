@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Board · Happy Tails{% endblock %}
 {% macro dates(card) %}{% if card.arrival or card.departure %}<span class="kc-dates" title="Stay: {{ stay_range(card.arrival, card.departure) }}"><span>{{ stay_range(card.arrival, card.departure) }}</span></span>{% endif %}{% endmacro %}
+{% macro seen_form(found) %}{% if (request.session.staff or request.session.admin) and not request.session.guest %}<form method="post" action="/board/pending/seen" class="change-seen">{% for change in found %}<input type="hidden" name="id" value="{{ change.id }}">{% endfor %}<input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button" aria-label="Mark this change as reviewed">Reviewed</button></form>{% endif %}{% endmacro %}
+{% macro change_lines(found) %}{% for change in found %}<span class="change-line"><strong>{{ change.by }}</strong> changed this: {{ change.what }}</span>{% endfor %}{% endmacro %}
 {% macro kennel_card(card, compact=False) %}
-<li class="kc kc-{{ card.status or 'off' }}{% if compact %} kc-compact{% endif %}" data-name="{{ card.name|lower }}" data-dog="{{ card.dog_id }}">
+{% set found = changed.get("dog:" ~ card.dog_id, []) %}
+<li class="kc kc-{{ card.status or 'off' }}{% if compact %} kc-compact{% endif %}{% if found %} is-changed{% endif %}" data-name="{{ card.name|lower }}" data-dog="{{ card.dog_id }}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}" title="{% for change in found %}{{ change.by }} changed this: {{ change.what }}&#10;{% endfor %}"{% endif %}>
   {% if card.status == "fed" %}
   <button type="button" class="kc-open kc-back" data-card-open="card-{{ card.dog_id }}" aria-label="{{ card.name }}, fed">
     <span class="kc-body">
@@ -28,8 +31,9 @@
       {% if card.flags %}<span class="kc-flags" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
       {% if card.unsure %}<span class="kc-alert"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Check with Lisa</span>{% endif %}
     </span>
-    {% if card.leaving_today or card.arrived_today or card.eats_last or card.feed_note or card.unsure or card.card_note %}
+    {% if found or card.leaving_today or card.arrived_today or card.eats_last or card.feed_note or card.unsure or card.card_note %}
     <span class="kc-hover" aria-hidden="true">
+      {{ change_lines(found) }}
       {% if card.leaving_today %}<span class="kc-hover-line kc-hover-blue">Goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}</span>{% elif card.arrived_today %}<span class="kc-hover-line">Arrives today{% if card.arrival_time %} at {{ card.arrival_time }}{% endif %}</span>{% endif %}
       {% if card.eats_last %}<span class="kc-hover-line">Eats last</span>{% endif %}
       {% if card.feed_note %}<span class="kc-hover-line">{{ card.feed_note }}</span>{% endif %}
@@ -46,6 +50,7 @@
     <button type="submit" class="kc-next" aria-label="Mark {{ card.name }} {{ 'ready to carry' if card.status == 'pending' else 'fed' }}">{{ "Ready" if card.status == "pending" else "Fed" }}<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
   </form>
   {% endif %}
+  {% if found %}{{ seen_form(found) }}{% endif %}
 </li>
 {% endmacro %}
 {% block content %}
@@ -64,25 +69,12 @@
     <a href="/?tab=shifts"{% if tab == "shifts" %} aria-current="page"{% endif %}>Shifts</a>
   </nav>
 
-  {% if requests %}
-  <section class="requests" aria-label="Changes asked for">
-    <h2><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Changes asked for ({{ requests|length }})</h2>
-    <ul>{% for item in requests %}<li>
-      <div><p>{{ item.text }}</p><p class="muted small-text">{{ item.by }}</p></div>
-      {% if (request.session.staff or request.session.admin) and not request.session.guest %}<form method="post" action="/board/requests/{{ item.id }}/done"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button">Done</button></form>{% endif %}
-    </li>{% endfor %}</ul>
-  </section>
-  {% endif %}
-  {% if request.session.admin %}
-  <section class="admin-lock{% if can_edit %} is-open{% endif %}">
-    {% if can_edit %}
-    <p><strong>Admin changes are on.</strong> You can move things on the live board.</p>
-    <form method="post" action="/board/lock"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="button">Lock</button></form>
-    {% else %}
-    <p><strong>View only.</strong> {% if locked == "wrong" %}That PIN didn't work.{% elif locked == "wait" %}Too many tries. Wait 5 minutes.{% elif locked == "unset" %}No admin PIN is set yet: add ADMIN_PIN in Railway.{% else %}Enter the admin PIN to move things, or ask the crew for a change.{% endif %}</p>
-    <form method="post" action="/board/unlock" class="add-row"><input type="hidden" name="next" value="{{ back }}"><label class="sr-only" for="admin-pin">Admin PIN</label><input id="admin-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Admin PIN"><button type="submit" class="button">Unlock</button></form>
-    <form method="post" action="/board/requests" class="add-row"><input type="hidden" name="next" value="{{ back }}"><label class="sr-only" for="ask-change">Ask for a change</label><input id="ask-change" name="text" placeholder="Ask the crew: move Freddie to #3 after lunch" autocomplete="off"><button type="submit" class="button">Ask</button></form>
-    {% endif %}
+  {% if changes %}
+  <section class="pending-changes" aria-label="Changes to review">
+    <h2><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{ changes|length }} change{{ "" if changes|length == 1 else "s" }} to review</h2>
+    <ul>{% for change in changes[:8] %}<li data-change="{{ change.id }}"><strong>{{ change.by }}</strong>{% if change.dog %} · {{ change.dog }}{% endif %}: {{ change.what }}</li>{% endfor %}</ul>
+    {% if changes|length > 8 %}<p class="muted small-text">And {{ changes|length - 8 }} more.</p>{% endif %}
+    {% if (request.session.staff or request.session.admin) and not request.session.guest %}<form method="post" action="/board/pending/seen"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button">Mark all reviewed</button></form>{% endif %}
   </section>
   {% endif %}
 
@@ -197,11 +189,13 @@
     {% if group.events %}
     <ol class="moves">
       {% for event in group.events %}
-      <li class="move move-{{ event.kind }}{% if event.past %} move-past{% endif %}">
+      {% set found = changed.get("dog:" ~ event.dog_id, [])|selectattr("area", "equalto", "in_out")|list %}
+      <li class="move move-{{ event.kind }}{% if event.past %} move-past{% endif %}{% if found %} is-changed{% endif %}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
         <span class="move-time">{{ event.time or "No time" }}</span>
         <span class="move-kind">{{ "Arrives" if event.kind == "arrives" else "Goes home" }}</span>
         <span class="move-dog"><a href="/dogs/{{ event.dog_id }}">{{ event.name }}</a></span>
         <p class="move-where">{% if event.kind == "arrives" %}<strong>Goes to:</strong> {{ event.goes_to or "No spot yet" }}{% else %}<strong>Is in:</strong> {{ event.is_in or "No spot on the board" }}{% endif %}</p>
+        {% if found %}<p class="change-note">{{ change_lines(found) }}</p>{{ seen_form(found) }}{% endif %}
         {% if event.notes %}<ul class="move-notes">{% for note in event.notes %}<li><span>{{ note.text }}</span><span class="muted small-text">{{ note.by }}</span>{% if can_edit %}<form method="post" action="/board/move-notes/{{ note.id }}/delete" data-confirm="Delete this note?"><input type="hidden" name="next" value="/?tab=moves"><button type="submit" class="bround" aria-label="Delete note" title="Delete"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>{% endif %}</li>{% endfor %}</ul>{% endif %}
         {% if can_edit %}
         <details class="move-add">
@@ -291,7 +285,8 @@
       <h2>{{ label }} <span class="muted">({{ tasks[key]|length }})</span></h2>
       <ul class="task-list" data-column="{{ key }}">
         {% for task in tasks[key] %}
-        <li class="task{% if task.color %} task-{{ task.color }}{% endif %}" data-task="{{ task.id }}">
+        {% set found = changed.get("task:" ~ task.id, []) %}
+        <li class="task{% if task.color %} task-{{ task.color }}{% endif %}{% if found %} is-changed{% endif %}" data-task="{{ task.id }}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
           <div class="task-row">
             {% if can_edit %}<button type="button" class="task-grip" data-grip aria-label="Drag {{ task.title }}" title="Drag"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg></button>{% endif %}
             {% if key != "done" %}<span class="task-rank" aria-label="Priority {{ task.rank }}">{{ task.rank }}</span>{% endif %}
@@ -299,6 +294,7 @@
               <p class="task-title">{{ task.title }}</p>
               {% if task.note %}<p class="muted small-text">{{ task.note }}</p>{% endif %}
               <p class="task-meta">{% if task.assignee %}<span class="task-who">{{ task.assignee }}</span>{% endif %}{% if task.dog %}<a href="/dogs/{{ task.dog_id }}">{{ task.dog }}</a>{% endif %}{% if task.zone %}<span>{{ task.zone }}</span>{% endif %}{% if task.due %}<span>Due {{ task.due|board_date }}</span>{% endif %}{% if task.by %}<span>{{ task.by }}</span>{% endif %}</p>
+              {% if found %}<p class="change-note">{{ change_lines(found) }}</p>{{ seen_form(found) }}{% endif %}
             </div>
           </div>
           {% if can_edit %}

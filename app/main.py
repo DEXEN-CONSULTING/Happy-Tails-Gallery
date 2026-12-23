@@ -490,7 +490,6 @@ def pin_login(request: Request, person_id: int, pin: str = Form(...), db: Sessio
         request.session["admin" if person.role == "admin" else "staff"] = True
         request.session["person"] = person.name
         request.session["person_id"] = person.id
-        request.session["board_unlocked"] = True
         return RedirectResponse("/", status_code=303)
     if not locked:
         person.failed_attempts += 1
@@ -725,20 +724,12 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
-ADMIN_PIN = os.getenv("ADMIN_PIN", "")
-ADMIN_PIN_TRIES = {"count": 0, "until": datetime.min.replace(tzinfo=UTC)}
-
-
 def can_edit_board(request: Request):
-    if request.session.get("guest") or not (request.session.get("admin") or request.session.get("staff")):
-        return False
-    return not request.session.get("admin") or bool(request.session.get("board_unlocked"))
+    return not request.session.get("guest") and bool(request.session.get("admin") or request.session.get("staff"))
 
 
 def require_board_writer(request: Request):
     require_staff(request)
-    if not can_edit_board(request):
-        raise HTTPException(status_code=303, headers={"Location": "/?locked=1"})
 
 
 def board_args(request: Request, day: str, meal: str):
@@ -784,7 +775,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         board = board_core.build_board(conn, chosen, meal)
         task_columns = board_core.tasks(conn)
         dogs = board_core.rows(conn, "SELECT id, name FROM dogs WHERE present ORDER BY lower(name)")
-        requests_open = board_core.change_requests(conn)
+        pending = board_core.changes(conn, actor(request))
     live = (chosen, meal) == board_core.current_round(LOCAL_TZ)
     now = datetime.now(LOCAL_TZ)
     moves = []
@@ -804,9 +795,12 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
     for offset, group in enumerate(shift_days):
         day_value = date.fromisoformat(group["day"])
         group.update(label="Today" if offset == 0 else "Tomorrow" if offset == 1 else day_value.strftime("%A"), date=day_value.strftime("%b %-d"))
+    changed = {}
+    for change in pending:
+        changed.setdefault(f"{change['target']}:{change['target_id']}", []).append(change)
     return templates.TemplateResponse(request, "board.html", {
         "shift_days": shift_days, "crew": crew, "me": request.session.get("person") or "", "history": history,
-        "can_edit": can_edit_board(request), "locked": request.query_params.get("locked", ""), "requests": requests_open,
+        "can_edit": can_edit_board(request), "changes": pending, "changed": changed,
         "board": board, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
@@ -836,8 +830,31 @@ def board_changes(request: Request):
             "tasks": stamp(board_core.tasks(conn)),
             "in_out": stamp(board_core.movements(conn, now.date(), board_core.MOVES_DAYS)),
             "shifts": stamp(board_core.shifts(conn, now.date(), board_core.MOVES_DAYS, now)),
-            "requests": stamp(board_core.change_requests(conn)),
+            "pending": stamp([change["id"] for change in board_core.changes(conn, actor(request))]),
         }
+
+
+@app.get("/board/pending", dependencies=[Depends(require_viewer)])
+def board_pending(request: Request, hours: int | None = None):
+    with engine.connect() as conn:
+        found = board_core.changes(conn, actor(request), hours)
+    return {"viewer": actor(request), "count": len(found), "changes": found}
+
+
+@app.post("/board/pending/seen", dependencies=[Depends(require_staff)])
+async def board_pending_seen(request: Request):
+    if "application/json" in request.headers.get("content-type", ""):
+        body = await request.json()
+        ids, back = body.get("ids"), "/"
+    else:
+        form = await request.form()
+        ids = [int(value) for value in form.getlist("id") if str(value).isdigit()] or None
+        back = str(form.get("next") or "/")
+    with engine.begin() as conn:
+        marked = board_core.mark_seen(conn, actor(request), [int(value) for value in ids] if ids else None)
+    if "application/json" in request.headers.get("accept", "") or "application/json" in request.headers.get("content-type", ""):
+        return {"ok": True, "marked": marked}
+    return RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/", status_code=303)
 
 
 @app.post("/board/status", dependencies=[Depends(require_board_writer)])
@@ -873,69 +890,33 @@ def board_shift(request: Request, day: str = Form(...), shift: str = Form(...), 
         return RedirectResponse("/?tab=shifts&error=name", status_code=303)
     with engine.begin() as conn:
         if action == "join":
-            board_core.join_shift(conn, date.fromisoformat(day), shift, name)
+            board_core.join_shift(conn, date.fromisoformat(day), shift, name, by=actor(request))
         else:
-            board_core.mark_shift(conn, date.fromisoformat(day), shift, name, action)
+            board_core.mark_shift(conn, date.fromisoformat(day), shift, name, action, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=shifts", status_code=303)
-
-
-@app.post("/board/unlock", dependencies=[Depends(require_admin)])
-def board_unlock(request: Request, pin: str = Form(""), next: str = Form("/")):
-    back = next if next.startswith("/") and not next.startswith("//") else "/"
-    now = datetime.now(UTC)
-    if ADMIN_PIN_TRIES["until"] > now:
-        return RedirectResponse("/?locked=wait", status_code=303)
-    if ADMIN_PIN and secrets.compare_digest(pin.strip(), ADMIN_PIN):
-        ADMIN_PIN_TRIES["count"] = 0
-        request.session["board_unlocked"] = True
-        return RedirectResponse(back, status_code=303)
-    ADMIN_PIN_TRIES["count"] += 1
-    if ADMIN_PIN_TRIES["count"] >= PIN_TRIES:
-        ADMIN_PIN_TRIES.update(count=0, until=now + PIN_LOCK)
-    return RedirectResponse("/?locked=" + ("unset" if not ADMIN_PIN else "wrong"), status_code=303)
-
-
-@app.post("/board/lock", dependencies=[Depends(require_admin)])
-def board_lock(request: Request, next: str = Form("/")):
-    request.session.pop("board_unlocked", None)
-    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
-
-
-@app.post("/board/requests", dependencies=[Depends(require_staff)])
-def board_request(request: Request, text_value: str = Form("", alias="text"), next: str = Form("/")):
-    with engine.begin() as conn:
-        board_core.add_change_request(conn, text_value, actor(request))
-    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
-
-
-@app.post("/board/requests/{request_id}/done", dependencies=[Depends(require_staff)])
-def board_request_done(request: Request, request_id: int, next: str = Form("/")):
-    with engine.begin() as conn:
-        board_core.resolve_change_request(conn, request_id, actor(request))
-    return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
 
 
 @app.post("/board/move-notes", dependencies=[Depends(require_board_writer)])
 def board_move_note(request: Request, dog_id: int = Form(...), note: str = Form(""), kind: str = Form("any"), goes_to: str | None = Form(None), next: str = Form("/?tab=moves")):
     with engine.begin() as conn:
         if goes_to is not None:
-            board_core.update_dog(conn, dog_id, arrival_spot=goes_to)
+            board_core.update_dog(conn, dog_id, arrival_spot=goes_to, by=actor(request))
         if note.strip():
             board_core.add_move_note(conn, dog_id, note, kind, actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=moves", status_code=303)
 
 
 @app.post("/board/move-notes/{note_id}/delete", dependencies=[Depends(require_board_writer)])
-def board_delete_move_note(note_id: int, next: str = Form("/?tab=moves")):
+def board_delete_move_note(request: Request, note_id: int, next: str = Form("/?tab=moves")):
     with engine.begin() as conn:
-        board_core.delete_move_note(conn, note_id)
+        board_core.delete_move_note(conn, note_id, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=moves", status_code=303)
 
 
 @app.post("/board/tasks/{task_id}/assign", dependencies=[Depends(require_board_writer)])
-def board_assign_task(task_id: int, assignee: str = Form(""), next: str = Form("/?tab=tasks")):
+def board_assign_task(request: Request, task_id: int, assignee: str = Form(""), next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.update_task(conn, task_id, assignee=assignee)
+        board_core.update_task(conn, task_id, assignee=assignee, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 
@@ -949,16 +930,16 @@ def board_add_task(request: Request, title: str = Form(...), note: str = Form(""
 @app.post("/board/tasks/{task_id}", dependencies=[Depends(require_board_writer)])
 def board_move_task(request: Request, task_id: int, column: str = Form(...), position: int = Form(0), next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.update_task(conn, task_id, column=column, position=position or None)
+        board_core.update_task(conn, task_id, column=column, position=position or None, by=actor(request))
     if "application/json" in request.headers.get("accept", ""):
         return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 
 @app.post("/board/tasks/{task_id}/delete", dependencies=[Depends(require_board_writer)])
-def board_delete_task(task_id: int, next: str = Form("/?tab=tasks")):
+def board_delete_task(request: Request, task_id: int, next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.delete_task(conn, task_id)
+        board_core.delete_task(conn, task_id, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 
@@ -973,6 +954,7 @@ def feeding_sheet(request: Request, dog_id: int, next: str = "/", db: Session = 
 
 @app.post("/dogs/{dog_id}/feeding", dependencies=[Depends(require_board_writer)])
 def save_feeding_sheet(
+    request: Request,
     dog_id: int,
     meal: list[str] = Form([]), kind: list[str] = Form([]), spot: list[str] = Form([]), amount: list[str] = Form([]), what: list[str] = Form([]), note: list[str] = Form([]), unsure: list[str] = Form([]),
     zone: str = Form(""), flags: list[str] = Form([]), feed_note: str = Form(""), eats_last: str = Form(""), departure: str = Form(""), arrival: str = Form(""), arrival_time: str = Form(""), departure_time: str = Form(""), next: str = Form("/"),
@@ -982,8 +964,8 @@ def save_feeding_sheet(
     rows = [dict(zip(("meal", "kind", "spot", "amount", "what", "note", "unsure"), values)) for values in zip(meal, kind, spot, amount, what, note, unsure)]
     rows = [row for row in rows if row["amount"].strip() or row["what"].strip() or row["spot"].strip()]
     with engine.begin() as conn:
-        board_core.set_sheet(conn, dog_id, rows, feed_note=feed_note, eats_last=bool(eats_last))
-        board_core.update_dog(conn, dog_id, zone=zone, flags=flags, departure=departure, arrival=arrival, arrival_time=arrival_time, departure_time=departure_time)
+        board_core.set_sheet(conn, dog_id, rows, feed_note=feed_note, eats_last=bool(eats_last), by=actor(request))
+        board_core.update_dog(conn, dog_id, zone=zone, flags=flags, departure=departure, arrival=arrival, arrival_time=arrival_time, departure_time=departure_time, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
 
 

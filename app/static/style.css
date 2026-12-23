@@ -1219,12 +1219,11 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .move-add form { display: grid; gap: 8px; }
 .move-add label { font-weight: 600; font-size: 0.9rem; }
 
-.requests { margin: 0 0 14px; padding: 12px 14px; border-radius: 16px; background: #fdecea; border: 1.5px solid #f1b3ad; }
-.requests h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 1rem; color: var(--danger); }
-.requests ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.requests li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: #fff; }
-.requests li > div { flex: 1; min-width: 0; }
-.requests p { margin: 0; }
-.admin-lock { display: grid; gap: 8px; margin: 0 0 14px; padding: 12px 14px; border-radius: 16px; background: var(--sand); }
-.admin-lock.is-open { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; background: var(--sun-tint); }
-.admin-lock p { margin: 0; }
+.pending-changes { margin: 0 0 14px; padding: 12px 14px; border-radius: 16px; background: #e8f0fd; border: 1.5px solid #9dbcf0; }
+.pending-changes h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 1rem; color: #1f57b8; }
+.pending-changes ul { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.pending-changes li { padding: 6px 10px; border-radius: 10px; background: #fff; }
+.is-changed { outline: 3px solid #2f74e0; outline-offset: 2px; }
+.change-line { display: block; color: #1f57b8; }
+.change-note { margin: 4px 0; font-size: .85rem; }
+.change-seen { display: inline-block; margin-top: 4px; }
