@@ -1158,38 +1158,45 @@ document.querySelectorAll("form[data-board-form], .status-picker form, .restock 
 });
 
 document.querySelectorAll("[data-kanban]").forEach((board) => {
-  board.querySelectorAll("[data-grip]").forEach((grip) => {
-    grip.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      const task = grip.closest("[data-task]");
-      const box = task.getBoundingClientRect();
-      const offsetY = event.clientY - box.top;
-      const offsetX = event.clientX - box.left;
-      const placeholder = document.createElement("li");
-      placeholder.className = "task-placeholder";
-      placeholder.style.height = `${box.height}px`;
-      task.after(placeholder);
-      task.classList.add("dragging");
-      task.style.width = `${box.width}px`;
-      const place = (x, y) => {
-        task.style.left = `${x - offsetX}px`;
-        task.style.top = `${y - offsetY}px`;
-        const list = document.elementFromPoint(x, y)?.closest(".lane")?.querySelector("[data-column]");
-        board.querySelectorAll(".lane").forEach((lane) => lane.classList.toggle("drop-target", lane.contains(list)));
-        if (!list) return;
-        const after = [...list.querySelectorAll("[data-task]:not(.dragging)")].find((item) => y < item.getBoundingClientRect().top + item.offsetHeight / 2);
-        if (after) after.before(placeholder); else list.append(placeholder);
-      };
-      place(event.clientX, event.clientY);
-      const move = (moveEvent) => {
-        place(moveEvent.clientX, moveEvent.clientY);
-        if (moveEvent.clientY < 60) window.scrollBy(0, -12);
-        if (moveEvent.clientY > window.innerHeight - 60) window.scrollBy(0, 12);
-      };
-      const drop = async () => {
-        document.removeEventListener("pointermove", move);
-        document.removeEventListener("pointerup", drop);
-        document.removeEventListener("pointercancel", drop);
+  let dragging = null;
+  let justDragged = false;
+  const startDrag = (task, x, y) => {
+    const box = task.getBoundingClientRect();
+    const offsetY = y - box.top;
+    const offsetX = x - box.left;
+    const placeholder = document.createElement("li");
+    placeholder.className = "task-placeholder";
+    placeholder.style.height = `${box.height}px`;
+    task.after(placeholder);
+    task.classList.add("dragging");
+    task.style.width = `${box.width}px`;
+    navigator.vibrate?.(15);
+    const place = (px, py) => {
+      task.style.left = `${px - offsetX}px`;
+      task.style.top = `${py - offsetY}px`;
+      const list = document.elementFromPoint(px, py)?.closest(".lane")?.querySelector("[data-column]");
+      board.querySelectorAll(".lane").forEach((lane) => lane.classList.toggle("drop-target", lane.contains(list)));
+      if (!list) return;
+      const after = [...list.querySelectorAll("[data-task]:not(.dragging)")].find((item) => py < item.getBoundingClientRect().top + item.offsetHeight / 2);
+      if (after) after.before(placeholder); else list.append(placeholder);
+    };
+    place(x, y);
+    let pointer = { x, y };
+    const edge = () => {
+      if (!dragging) return;
+      const step = pointer.y < 80 ? -14 : pointer.y > window.innerHeight - 80 ? 14 : 0;
+      if (step) { window.scrollBy(0, step); place(pointer.x, pointer.y); }
+      requestAnimationFrame(edge);
+    };
+    dragging = {
+      move(px, py) {
+        pointer = { x: px, y: py };
+        place(px, py);
+      },
+      async drop() {
+        dragging = null;
+        justDragged = true;
+        setTimeout(() => { justDragged = false; }, 400);
         board.querySelectorAll(".lane").forEach((lane) => lane.classList.remove("drop-target"));
         const list = placeholder.parentElement;
         const position = [...list.children].filter((item) => item.matches("[data-task]:not(.dragging)") || item === placeholder).indexOf(placeholder) + 1;
@@ -1202,12 +1209,60 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
         await fetch(`/board/tasks/${task.dataset.task}`, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
         sessionStorage.setItem("board-scroll", String(window.scrollY));
         location.reload();
+      },
+    };
+    requestAnimationFrame(edge);
+  };
+
+  board.querySelectorAll("[data-task]").forEach((task) => {
+    if (!task.querySelector("[data-grip]")) return;
+    task.addEventListener("pointerdown", (event) => {
+      if (event.button > 0 || event.target.closest(".tcard-quick") || dragging) return;
+      const onGrip = event.target.closest("[data-grip]");
+      const touch = event.pointerType !== "mouse";
+      const start = { x: event.clientX, y: event.clientY };
+      let last = start;
+      let hold = null;
+      const cleanup = () => {
+        clearTimeout(hold);
+        task.classList.remove("task-holding");
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", cancel);
+      };
+      const begin = () => {
+        hold = null;
+        task.classList.remove("task-holding");
+        startDrag(task, last.x, last.y);
+      };
+      const move = (moveEvent) => {
+        last = { x: moveEvent.clientX, y: moveEvent.clientY };
+        if (dragging) { dragging.move(last.x, last.y); return; }
+        const far = Math.hypot(last.x - start.x, last.y - start.y);
+        if (touch && hold && far > 8) { cleanup(); return; }
+        if (!touch && far > 6) begin();
+      };
+      const up = () => { cleanup(); if (dragging) dragging.drop(); };
+      const cancel = () => {
+        cleanup();
+        if (dragging) dragging.drop();
       };
       document.addEventListener("pointermove", move);
-      document.addEventListener("pointerup", drop);
-      document.addEventListener("pointercancel", drop);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", cancel);
+      if (onGrip) { event.preventDefault(); begin(); return; }
+      if (touch) {
+        task.classList.add("task-holding");
+        hold = setTimeout(begin, 350);
+      }
     });
+    task.addEventListener("click", (event) => {
+      if (justDragged) { event.preventDefault(); event.stopImmediatePropagation(); }
+    }, true);
+    task.addEventListener("contextmenu", (event) => { if (dragging || task.classList.contains("task-holding")) event.preventDefault(); });
   });
+
+  document.addEventListener("touchmove", (event) => { if (dragging) event.preventDefault(); }, { passive: false });
 });
 
 document.querySelectorAll("form[data-flip='yes']").forEach((form) => {

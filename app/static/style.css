@@ -1560,3 +1560,10 @@ dialog { overscroll-behavior: contain; }
   .cal-num { font-size: 1.3rem; }
   .cal-slot { min-height: 120px; }
 }
+
+/* Kanban: grab a card anywhere (press and hold on a phone) */
+.kanban [data-task]:has([data-grip]) { cursor: grab; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.kanban [data-task]:has([data-grip]) .tcard-open { cursor: grab; }
+.kanban .task-holding .tcard-open { transform: scale(0.98); transition: transform 0.3s ease; box-shadow: 0 0 0 3px var(--ready), 0 6px 16px rgba(0, 0, 0, 0.18); }
+.kanban .task.dragging { cursor: grabbing; }
+.kanban .task.dragging .tcard-open { cursor: grabbing; }
