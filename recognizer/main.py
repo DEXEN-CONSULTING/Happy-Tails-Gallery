@@ -394,12 +394,14 @@ def photo_quality(engine):
         else:
             hidden = []
             shown = connection.execute(text("update dog_photos p set quality_hidden_at = null, quality_reason = '' where p.quality_hidden_at is not null returning p.id")).all()
+        if rows:
+            print(f"quality checked uploads={len(rows)} left={connection.execute(text('select count(distinct p.upload_id) from dog_photos p join uploads u on u.id = p.upload_id where p.quality_checked_at is null and p.archived_at is null and u.archived_at is null')).scalar()}", flush=True)
         if hidden or shown:
             counts = {}
             for item in hidden:
                 counts[item.quality_reason] = counts.get(item.quality_reason, 0) + 1
             print(f"dog galleries quality gate={QUALITY_GATE} hidden={len(hidden)} {' '.join(f'{name}={count}' for name, count in sorted(counts.items()))} shown_again={len(shown)} limits focus={QUALITY_FOCUS} area={QUALITY_AREA} share={QUALITY_SHARE}", flush=True)
-        if not rows and not quality_reported:
+        if len(rows) < QUALITY_BATCH and not quality_reported:
             quality_reported = True
             stats = connection.execute(text(f"select count(*) as photos, percentile_cont(array[0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 0.9]) within group (order by dog_focus) as focus, percentile_cont(array[0.05, 0.1, 0.2, 0.3, 0.5]) within group (order by dog_share) as share, percentile_cont(array[0.05, 0.1, 0.2, 0.3, 0.5]) within group (order by dog_area) as area, count(*) filter (where {reason} = 'soft') as soft, count(*) filter (where {reason} = 'small') as small, count(*) filter (where {reason} = 'background') as background, count(*) filter (where {reason} <> '' and {protected}) as protected_below from dog_photos p where p.archived_at is null and p.dog_focus is not null"), limits).one()
             print(f"quality report photos={stats.photos} focus_p5_10_20_30_50_70_90={[round(value) for value in stats.focus or []]} share_p5_10_20_30_50={[round(value, 2) for value in stats.share or []]} area_p5_10_20_30_50={[round(value, 3) for value in stats.area or []]} below_limits soft={stats.soft} small={stats.small} background={stats.background} protected={stats.protected_below}", flush=True)
@@ -516,7 +518,7 @@ def auto_fix(engine):
             fixed += 1
         if fixed:
             print(f"auto fix corrected photos={fixed}", flush=True)
-    if not rows and not fix_reported:
+    if len(rows) < FIX_BATCH and not fix_reported:
         fix_reported = True
         with engine.begin() as connection:
             total = connection.execute(text("select count(*) from uploads where fix_checked_at is not null and archived_at is null")).scalar()
