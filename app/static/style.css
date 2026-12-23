@@ -1580,3 +1580,6 @@ dialog { overscroll-behavior: contain; }
 .tcard-who-all { background: rgba(0, 0, 0, 0.05); color: var(--muted); font-weight: 600; }
 .lane-task-todo .tcard-open, .lane-task-doing .tcard-open { min-height: 124px; }
 .tcard-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.board-toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 80; max-width: calc(100% - 32px); margin: 0; padding: 12px 18px; border-radius: 14px; background: var(--ink); color: #fff; font-weight: 600; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); transform: translate(-50%, 140%); opacity: 0; transition: transform 0.3s cubic-bezier(0.34, 1.4, 0.64, 1), opacity 0.2s ease; pointer-events: none; }
+.board-toast.is-shown { transform: translate(-50%, 0); opacity: 1; }
+.task-empty[hidden] { display: none; }

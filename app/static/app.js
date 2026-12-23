@@ -1160,6 +1160,103 @@ document.querySelectorAll("form[data-board-form], .status-picker form, .restock 
 document.querySelectorAll("[data-kanban]").forEach((board) => {
   let dragging = null;
   let justDragged = false;
+  const nextColumn = { todo: "doing", doing: "done" };
+  const quickFace = { todo: ["Start", "i-next"], doing: ["Done", "i-check"] };
+  const listOf = (column) => board.querySelector(`ul[data-column="${column}"]`);
+  const shape = (task, column) => {
+    const rank = task.querySelector(".task-rank");
+    if (rank) {
+      rank.classList.toggle("tcard-done", column === "done");
+      if (column === "done") rank.innerHTML = '<svg class="icon"><use href="#i-check"/></svg>';
+    }
+    let form = task.querySelector(".tcard-quick");
+    if (column === "done") { if (form) { task._quick = form; form.remove(); } return; }
+    if (!form) {
+      form = task._quick || Object.assign(document.createElement("form"), { method: "post", className: "tcard-quick", innerHTML: '<input type="hidden" name="next" value="/?tab=tasks"><input type="hidden" name="column"><button type="submit" class="kc-next"></button>' });
+      form.action = `/board/tasks/${task.dataset.task}`;
+      task.append(form);
+    }
+    form.querySelector("[name=column]").value = nextColumn[column];
+    const button = form.querySelector("button");
+    button.className = column === "doing" ? "kc-next kc-next-done" : "kc-next";
+    button.innerHTML = `${quickFace[column][0]}<svg class="icon" aria-hidden="true"><use href="#${quickFace[column][1]}"/></svg>`;
+  };
+  const tally = () => {
+    let open = 0;
+    board.querySelectorAll(".lane").forEach((lane) => {
+      const list = lane.querySelector("[data-column]");
+      const items = [...list.querySelectorAll("[data-task]")];
+      if (list.dataset.column !== "done") items.forEach((item, index) => { const rank = item.querySelector(".task-rank"); if (rank) rank.textContent = String(index + 1); });
+      if (list.dataset.column !== "done") open += items.length;
+      const count = lane.querySelector(".lane-count");
+      if (count) count.textContent = String(items.length);
+      let empty = lane.querySelector(".task-empty");
+      if (!empty) { empty = Object.assign(document.createElement("p"), { className: "task-empty", textContent: "Nothing here." }); lane.append(empty); }
+      empty.hidden = items.length > 0;
+    });
+    const tab = document.querySelector(".board-tabs .tab-count");
+    if (tab) tab.textContent = String(open);
+  };
+  const flip = (change, moving) => {
+    const cards = [...board.querySelectorAll("[data-task]")];
+    const before = new Map(cards.map((card) => [card, card.getBoundingClientRect()]));
+    change();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    cards.forEach((card) => {
+      const from = before.get(card);
+      const to = card.getBoundingClientRect();
+      const dx = from.left - to.left;
+      const dy = from.top - to.top;
+      if (card === moving) {
+        card.animate([{ transform: `translate(${dx}px, ${dy}px) scale(1.04)`, zIndex: 20 }, { transform: "translate(0, 0) scale(1.04)", offset: 0.7 }, { transform: "none" }], { duration: 520, easing: "cubic-bezier(0.34, 1.4, 0.64, 1)" });
+      } else if (dx || dy) {
+        card.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(0.34, 1.3, 0.64, 1)" });
+      }
+    });
+  };
+  const moveTask = (task, column, position, placeholder) => {
+    const fromList = task.parentElement;
+    const fromColumn = task.dataset.col || fromList.dataset.column;
+    const fromNext = placeholder ? null : task.nextElementSibling;
+    const origin = placeholder ? task._origin : { list: fromList, next: fromNext, column: fromColumn };
+    flip(() => {
+      if (placeholder) {
+        placeholder.replaceWith(task);
+        task.classList.remove("dragging");
+        task.style.cssText = "";
+      } else {
+        const list = listOf(column);
+        const others = [...list.querySelectorAll("[data-task]")].filter((item) => item !== task);
+        const at = position ? others[position - 1] : null;
+        if (at) at.before(task); else list.append(task);
+      }
+      task.dataset.col = column;
+      shape(task, column);
+      tally();
+    }, task);
+    const body = new FormData();
+    body.append("column", column);
+    if (position) body.append("position", String(position));
+    fetch(`/board/tasks/${task.dataset.task}`, { method: "POST", body, headers: { accept: "application/json" } })
+      .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); })
+      .catch(() => {
+        flip(() => {
+          if (origin.next && origin.next.parentElement === origin.list) origin.next.before(task); else origin.list.append(task);
+          task.dataset.col = origin.column;
+          shape(task, origin.column);
+          tally();
+        }, task);
+        boardToast("That didn't save. Check the connection and try again.");
+      });
+  };
+  board.querySelectorAll("[data-task]").forEach((task) => { task.dataset.col = task.parentElement.dataset.column; });
+  board.addEventListener("submit", (event) => {
+    const form = event.target.closest(".tcard-quick");
+    if (!form) return;
+    event.preventDefault();
+    const task = form.closest("[data-task]");
+    moveTask(task, form.querySelector("[name=column]").value, null, null);
+  });
   const startDrag = (task, x, y) => {
     const box = task.getBoundingClientRect();
     const offsetY = y - box.top;
@@ -1167,6 +1264,7 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
     const placeholder = document.createElement("li");
     placeholder.className = "task-placeholder";
     placeholder.style.height = `${box.height}px`;
+    task._origin = { list: task.parentElement, next: task.nextElementSibling, column: task.dataset.col };
     task.after(placeholder);
     task.classList.add("dragging");
     task.style.width = `${box.width}px`;
@@ -1193,22 +1291,14 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
         pointer = { x: px, y: py };
         place(px, py);
       },
-      async drop() {
+      drop() {
         dragging = null;
         justDragged = true;
         setTimeout(() => { justDragged = false; }, 400);
         board.querySelectorAll(".lane").forEach((lane) => lane.classList.remove("drop-target"));
         const list = placeholder.parentElement;
         const position = [...list.children].filter((item) => item.matches("[data-task]:not(.dragging)") || item === placeholder).indexOf(placeholder) + 1;
-        placeholder.replaceWith(task);
-        task.classList.remove("dragging");
-        task.style.cssText = "";
-        const body = new FormData();
-        body.append("column", list.dataset.column);
-        body.append("position", String(position));
-        await fetch(`/board/tasks/${task.dataset.task}`, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
-        sessionStorage.setItem("board-scroll", String(window.scrollY));
-        location.reload();
+        moveTask(task, list.dataset.column, position, placeholder);
       },
     };
     requestAnimationFrame(edge);
@@ -1265,16 +1355,74 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
   document.addEventListener("touchmove", (event) => { if (dragging) event.preventDefault(); }, { passive: false });
 });
 
-document.querySelectorAll("form[data-flip='yes']").forEach((form) => {
+function boardToast(text) {
+  let toast = document.querySelector(".board-toast");
+  if (!toast) {
+    toast = Object.assign(document.createElement("p"), { className: "board-toast", role: "status" });
+    document.body.append(toast);
+  }
+  toast.textContent = text;
+  toast.classList.add("is-shown");
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => toast.classList.remove("is-shown"), 4000);
+}
+
+document.querySelectorAll("form[data-board-form]").forEach((form) => {
   form.addEventListener("submit", (event) => {
     const card = form.closest(".kc");
-    if (!card || matchMedia("(prefers-reduced-motion: reduce)").matches || form.dataset.flipping) return;
+    if (!card) return;
     event.preventDefault();
-    form.dataset.flipping = "1";
-    sessionStorage.setItem("board-flip", card.dataset.dog);
-    sessionStorage.setItem("board-scroll", String(window.scrollY));
-    card.classList.add("kc-flip-out");
-    setTimeout(() => form.submit(), 260);
+    const statusField = form.querySelector("[name=status]");
+    const status = statusField.value;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const bump = (selector, by) => { const number = document.querySelector(`.board-counts ${selector} strong`); if (number) number.textContent = String(Number(number.textContent) + by); };
+    const name = card.querySelector(".kc-text strong")?.textContent || "";
+    const face = card.querySelector(".kc-open");
+    const body = new FormData(form);
+    const send = fetch(form.action, { method: "POST", body, headers: { accept: "application/json" } })
+      .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); });
+    const failed = () => {
+      boardToast("That didn't save. The board will reload.");
+      setTimeout(() => location.reload(), 1500);
+    };
+    if (status === "ready") {
+      card.classList.replace("kc-pending", "kc-ready");
+      const text = card.querySelector(".kc-text");
+      let state = text.querySelector(".kc-state");
+      if (!state) { state = Object.assign(document.createElement("span"), { className: "kc-state" }); text.append(state); }
+      state.textContent = "Ready to carry";
+      statusField.value = "fed";
+      const button = form.querySelector("button");
+      button.innerHTML = 'Fed<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>';
+      button.setAttribute("aria-label", `Mark ${name} fed`);
+      bump(".count-pending", -1);
+      bump(".count-ready", 1);
+      if (!calm) card.animate([{ transform: "scale(1)" }, { transform: "scale(1.035)", offset: 0.35 }, { transform: "scale(0.99)", offset: 0.7 }, { transform: "scale(1)" }], { duration: 420, easing: "ease-out" });
+      send.catch(failed);
+      return;
+    }
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "kc-open kc-back";
+    back.dataset.cardOpen = face.dataset.cardOpen;
+    back.setAttribute("aria-label", `${name}, fed`);
+    const dates = face.querySelector(".kc-dates")?.cloneNode(true);
+    back.innerHTML = '<span class="kc-body"><span class="kc-text"><strong></strong></span><span class="kc-fed-mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Fed</span></span>';
+    back.querySelector("strong").textContent = name;
+    if (dates) back.querySelector(".kc-body").prepend(dates);
+    back.addEventListener("click", () => document.getElementById(back.dataset.cardOpen)?.showModal());
+    const swap = () => {
+      face.replaceWith(back);
+      form.remove();
+      card.classList.remove("kc-ready", "kc-pending");
+      card.classList.add("kc-fed");
+      if (!calm) back.animate([{ transform: "perspective(900px) rotateY(-90deg)" }, { transform: "perspective(900px) rotateY(8deg)", offset: 0.7 }, { transform: "perspective(900px) rotateY(0)" }], { duration: 380, easing: "ease-out" });
+    };
+    bump(".count-ready", -1);
+    bump(".count-fed", 1);
+    if (calm) swap();
+    else face.animate([{ transform: "perspective(900px) rotateY(0)" }, { transform: "perspective(900px) rotateY(90deg)" }], { duration: 200, easing: "ease-in" }).finished.then(swap);
+    send.catch(failed);
   });
 });
 
