@@ -101,6 +101,7 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS assignee VARCHAR(120) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_spot VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS done_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS planned_at TIME"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_time TIME"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_time TIME"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
@@ -822,6 +823,23 @@ def board_state(request: Request, day: str = "", meal: str = ""):
     return {"version": board["version"] + hashlib.sha1(json.dumps(task_columns, sort_keys=True).encode()).hexdigest()[:8]}
 
 
+@app.get("/board/changes", dependencies=[Depends(require_viewer)])
+def board_changes(request: Request):
+    stamp = lambda value: hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    day, meal = board_core.current_round(LOCAL_TZ)
+    now = datetime.now(LOCAL_TZ)
+    with engine.connect() as conn:
+        board = board_core.build_board(conn, day, meal)
+        return {
+            "round": {"day": day.isoformat(), "meal": meal},
+            "feeding": board["version"],
+            "tasks": stamp(board_core.tasks(conn)),
+            "in_out": stamp(board_core.movements(conn, now.date(), board_core.MOVES_DAYS)),
+            "shifts": stamp(board_core.shifts(conn, now.date(), board_core.MOVES_DAYS, now)),
+            "requests": stamp(board_core.change_requests(conn)),
+        }
+
+
 @app.post("/board/status", dependencies=[Depends(require_board_writer)])
 def board_status(request: Request, dog_id: int = Form(...), status: str = Form(...), day: str = Form(""), meal: str = Form(""), next: str = Form("/")):
     chosen, meal = board_args(request, day, meal)
@@ -922,9 +940,9 @@ def board_assign_task(task_id: int, assignee: str = Form(""), next: str = Form("
 
 
 @app.post("/board/tasks", dependencies=[Depends(require_board_writer)])
-def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), assignee: str = Form(""), next: str = Form("/?tab=tasks")):
+def board_add_task(request: Request, title: str = Form(...), note: str = Form(""), column: str = Form("todo"), dog_id: str = Form(""), color: str = Form(""), due: str = Form(""), assignee: str = Form(""), planned_at: str = Form(""), zone: str = Form(""), next: str = Form("/?tab=tasks")):
     with engine.begin() as conn:
-        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, "", due, color, actor(request), assignee=assignee)
+        board_core.add_task(conn, title, column if column in board_core.COLUMNS else "todo", note, int(dog_id) if dog_id.isdigit() else None, zone, due, color, actor(request), assignee=assignee, planned_at=planned_at)
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
 
 

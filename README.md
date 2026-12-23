@@ -26,6 +26,9 @@ Dog photos and profiles for Happy Tails. Each dog has a page with its photos and
 
 ## Board through Claude
 
+`GET /board/changes` (signed in) returns one short fingerprint per area (`feeding`, `tasks`, `in_out`, `shifts`, `requests`) plus the current round, so a screen can poll it every 30 to 60 seconds and redraw only what changed.
+
+
 The MCP server (`mcp/`) reads and writes the board with the same code as the app, `mcp/board_core.py` (the app's Dockerfile copies it in). Tools: `get_board`, `set_feeding_status`, `mark_restocked`, `get_feeding_sheet`, `set_feeding_sheet`, `update_board_card`, `add_dog`, `set_board_zones`, `rename_board_zone`, `list_tasks`, `add_task`, `update_task`, `delete_task`.
 
 | Table | Columns |

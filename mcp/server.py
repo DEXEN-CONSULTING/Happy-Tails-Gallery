@@ -724,21 +724,21 @@ async def list_tasks() -> dict:
 
 
 @mcp.tool(annotations=writes("Add a task", destructive=False))
-async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "", position: int | None = None, assignee: str = "") -> dict:
-    """Add a task to the crew's Kanban. column is todo, doing or done; position is its priority in that column (1 = first, default last); note says why it matters or why it goes first; assignee is the volunteer's name (empty for anyone); dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
+async def add_task(title: str, column: str = "todo", note: str = "", dog: str | None = None, zone: str = "", due: str = "", color: str = "", position: int | None = None, assignee: str = "", at: str = "") -> dict:
+    """Add a task to the crew's Kanban. column is todo, doing or done; position is its priority in that column (1 = first, default last); at is the estimated time to do it (like 10:30 AM); zone is the spot it's in (like #3); note says why it matters or why it goes first; assignee is the volunteer's name (empty for anyone); dog is an id or name; due is YYYY-MM-DD; color is blue, lavender, pink, orange, green or yellow."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude", position, assignee)
+        task_id = board.add_task(connection, title, column, note, dog_id, zone, due, color, "Claude", position, assignee, at)
         return {"task_id": task_id, "tasks": board.tasks(connection)}
     return await on_board(work)
 
 
 @mcp.tool(annotations=writes("Update a task"))
-async def update_task(task_id: int, column: str | None = None, position: int | None = None, assignee: str | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
-    """Move a task to another column (todo, doing or done) or to another priority (position 1 = first in its column), assign it to a volunteer by name (empty string for anyone), or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
+async def update_task(task_id: int, column: str | None = None, position: int | None = None, assignee: str | None = None, at: str | None = None, title: str | None = None, note: str | None = None, dog: str | None = None, zone: str | None = None, due: str | None = None, color: str | None = None) -> dict:
+    """Move a task to another column (todo, doing or done) or to another priority (position 1 = first in its column), assign it to a volunteer by name (empty string for anyone), set its estimated time (at, like 10:30 AM, empty to clear), or change its title, note, dog (empty string to clear), spot, due date (empty to clear) or color. Only what you pass changes."""
     def work(connection):
         dog_id = board.find_dog(connection, dog) if dog else None
-        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position, assignee=assignee)
+        board.update_task(connection, task_id, title=title, column=column, note=note, dog_id=dog_id, clear_dog=dog == "", zone=zone, due=due, color=color, position=position, assignee=assignee, planned_at=at)
         return board.tasks(connection)
     return await on_board(work)
 

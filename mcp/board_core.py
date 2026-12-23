@@ -374,7 +374,7 @@ def build_board(conn, day: date, meal: str, cover=None):
 
 def tasks(conn, include_done_days: int = 2):
     since = datetime.now().astimezone() - timedelta(days=include_done_days)
-    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.assignee, t.updated_at
+    found = rows(conn, """SELECT t.id, t.title, t.note, t."column" AS col, t.color, t.dog_id, d.name AS dog, t.zone, t.due, t.position, t.created_by, t.assignee, t.planned_at, t.updated_at
         FROM board_tasks t LEFT JOIN dogs d ON d.id = t.dog_id
         WHERE t."column" != 'done' OR t.updated_at >= :since
         ORDER BY t.position, t.id""", since=since)
@@ -390,6 +390,7 @@ def tasks(conn, include_done_days: int = 2):
         "due": task["due"].isoformat() if task["due"] else None,
         "by": task["created_by"],
         "assignee": task["assignee"] or None,
+        "at": clock(task["planned_at"]),
     } for rank, task in enumerate([task for task in found if task["col"] == key], start=1)] for key in COLUMNS}
 
 
@@ -401,7 +402,7 @@ def place_task(conn, task_id: int, column: str, index: int | None):
         conn.execute(text('UPDATE board_tasks SET position = :position, "column" = :col WHERE id = :id'), {"position": position, "col": column, "id": other})
 
 
-def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None, assignee: str = ""):
+def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int | None = None, zone: str = "", due: str = "", color: str = "", by: str = "", position: int | None = None, assignee: str = "", planned_at: str = ""):
     title = title.strip()
     if not title:
         raise ValueError("A task needs a title")
@@ -415,12 +416,14 @@ def add_task(conn, title: str, column: str = "todo", note: str = "", dog_id: int
         "zone": zone.strip(), "due": date.fromisoformat(due) if due else None, "position": last, "by": by, "now": datetime.now().astimezone(),
     })
     task_id = rows(conn, "SELECT max(id) AS id FROM board_tasks")[0]["id"]
+    if planned_at:
+        conn.execute(text("UPDATE board_tasks SET planned_at = :at WHERE id = :id"), {"at": parse_time(planned_at), "id": task_id})
     if position is not None:
         place_task(conn, task_id, column, position - 1)
     return task_id
 
 
-def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None):
+def update_task(conn, task_id: int, title: str | None = None, column: str | None = None, note: str | None = None, dog_id: int | None = None, clear_dog: bool = False, zone: str | None = None, due: str | None = None, color: str | None = None, position: int | None = None, assignee: str | None = None, planned_at: str | None = None):
     found = rows(conn, 'SELECT "column" AS col FROM board_tasks WHERE id = :id', id=task_id)
     if not found:
         raise ValueError(f"No task with id {task_id}")
@@ -446,6 +449,8 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
         changes["color"] = color if color in FLAG_COLORS else ""
     if assignee is not None:
         changes["assignee"] = assignee.strip()[:120]
+    if planned_at is not None:
+        changes["planned_at"] = parse_time(planned_at)
     changes["updated_at"] = datetime.now().astimezone()
     params = {key.strip('"'): value for key, value in changes.items()}
     conn.execute(text(f"UPDATE board_tasks SET {', '.join(f'{key} = :{key.strip(chr(34))}' for key in changes)} WHERE id = :id"), {**params, "id": task_id})
