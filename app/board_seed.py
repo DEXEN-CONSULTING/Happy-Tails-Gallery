@@ -106,3 +106,29 @@ def seed(engine):
         conn.execute(text("UPDATE board_cards SET restocked = true WHERE day = :day AND meal = 'am'"), {"day": DAY})
         conn.execute(text("DELETE FROM app_settings WHERE name = :name"), {"name": SEED_KEY})
         conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": SEED_KEY, "value": SEED_VERSION})
+
+
+TIMES_KEY = "board_times"
+TIMES_VERSION = "2026-12-23"
+TIMES = {
+    "Candy": (None, "12:30 PM"), "Maui": (None, "5:00 PM"), "Seven": (None, "4:45 PM"), "Sascha": (None, "4:00 PM"), "Winnie": (None, "4:00 PM"),
+    "Toby": (None, "12:45 PM"), "Sheba": (None, "12:45 PM"), "Oakley": ("8:00 AM", "8:15 AM"), "Bailey": (None, "5:00 PM"), "Neo": (None, "12:45 PM"),
+    "Bamba": (None, "10:00 AM"), "Kirby": ("12:45 PM", "12:30 PM"), "Abbey": ("8:15 AM", "8:15 AM"), "Squid": ("12:45 PM", "12:45 PM"), "Roo": ("12:45 PM", "12:45 PM"),
+    "Sophie": ("12:00 PM", "8:15 AM"), "Ozzy": ("10:00 AM", "10:00 AM"), "Bella Boops": ("7:15 AM", "5:45 PM"), "Piper Luna": ("7:30 AM", "5:00 PM"),
+}
+
+
+def seed_times(engine):
+    with engine.begin() as conn:
+        done = core.rows(conn, "SELECT value FROM app_settings WHERE name = :name", name=TIMES_KEY)
+        if done and done[0]["value"] == TIMES_VERSION:
+            return
+        for name, (arrives, leaves) in TIMES.items():
+            try:
+                dog_id = core.find_dog(conn, name)
+            except ValueError:
+                continue
+            current = core.rows(conn, "SELECT arrival_time, departure_time FROM dogs WHERE id = :id", id=dog_id)[0]
+            core.update_dog(conn, dog_id, arrival_time=arrives if arrives and not current["arrival_time"] else None, departure_time=leaves if leaves and not current["departure_time"] else None)
+        conn.execute(text("DELETE FROM app_settings WHERE name = :name"), {"name": TIMES_KEY})
+        conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": TIMES_KEY, "value": TIMES_VERSION})

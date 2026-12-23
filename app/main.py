@@ -98,6 +98,8 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS flags VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feed_note TEXT NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS eats_last BOOLEAN NOT NULL DEFAULT false"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_time TIME"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_time TIME"))
     if "present" not in {column["name"] for column in inspect(connection).get_columns("dogs")}:
         connection.execute(text("ALTER TABLE dogs ADD COLUMN present BOOLEAN NOT NULL DEFAULT true"))
     if "box" not in {column["name"] for column in inspect(connection).get_columns("faces")}:
@@ -115,6 +117,7 @@ with engine.begin() as connection:
         connection.execute(text("UPDATE faces SET predicted_dog_id = dog_id WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND score >= 0.72"))
         connection.execute(text("UPDATE faces SET confirmed = true WHERE upload_id IS NOT NULL AND dog_id IS NOT NULL AND predicted_dog_id IS NULL"))
 board_seed.seed(engine)
+board_seed.seed_times(engine)
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
@@ -726,8 +729,8 @@ def board_args(request: Request, day: str, meal: str):
 
 def board_back(day: date, meal: str, tab: str = ""):
     params = [] if (day, meal) == board_core.current_round(LOCAL_TZ) else [f"day={day.isoformat()}", f"meal={meal}"]
-    if tab == "tasks":
-        params.append("tab=tasks")
+    if tab in ("tasks", "moves"):
+        params.append(f"tab={tab}")
     return "/" + ("?" + "&".join(params) if params else "")
 
 
@@ -743,8 +746,18 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         task_columns = board_core.tasks(conn)
         dogs = board_core.rows(conn, "SELECT id, name FROM dogs WHERE present ORDER BY lower(name)")
     live = (chosen, meal) == board_core.current_round(LOCAL_TZ)
+    now = datetime.now(LOCAL_TZ)
+    moves = []
+    if tab == "moves":
+        with engine.connect() as conn:
+            days = board_core.movements(conn, now.date(), board_core.MOVES_DAYS)
+        for offset, group in enumerate(days):
+            day_value = date.fromisoformat(group["day"])
+            for event in group["events"]:
+                event["past"] = offset == 0 and event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()
+            moves.append({"label": "Today" if offset == 0 else "Tomorrow" if offset == 1 else day_value.strftime("%A"), "date": day_value.strftime("%b %-d"), "events": group["events"]})
     return templates.TemplateResponse(request, "board.html", {
-        "board": board, "day": chosen, "meal": meal, "tab": "tasks" if tab == "tasks" else "feed", "live": live,
+        "board": board, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
@@ -822,7 +835,7 @@ def feeding_sheet(request: Request, dog_id: int, next: str = "/", db: Session = 
 def save_feeding_sheet(
     dog_id: int,
     meal: list[str] = Form([]), kind: list[str] = Form([]), spot: list[str] = Form([]), amount: list[str] = Form([]), what: list[str] = Form([]), note: list[str] = Form([]), unsure: list[str] = Form([]),
-    zone: str = Form(""), flags: list[str] = Form([]), feed_note: str = Form(""), eats_last: str = Form(""), departure: str = Form(""), next: str = Form("/"),
+    zone: str = Form(""), flags: list[str] = Form([]), feed_note: str = Form(""), eats_last: str = Form(""), departure: str = Form(""), arrival: str = Form(""), arrival_time: str = Form(""), departure_time: str = Form(""), next: str = Form("/"),
     db: Session = Depends(get_db),
 ):
     get_dog(dog_id, db)
@@ -830,7 +843,7 @@ def save_feeding_sheet(
     rows = [row for row in rows if row["amount"].strip() or row["what"].strip() or row["spot"].strip()]
     with engine.begin() as conn:
         board_core.set_sheet(conn, dog_id, rows, feed_note=feed_note, eats_last=bool(eats_last))
-        board_core.update_dog(conn, dog_id, zone=zone, flags=flags, departure=departure)
+        board_core.update_dog(conn, dog_id, zone=zone, flags=flags, departure=departure, arrival=arrival, arrival_time=arrival_time, departure_time=departure_time)
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
 
 

@@ -26,8 +26,12 @@
     <p class="small-text"><strong>Card flags</strong></p>
     <div class="flag-picker">{% for flag in flag_colors %}<label><input type="checkbox" name="flags" value="{{ flag }}"{% if flag in flags %} checked{% endif %}><span class="flag-dot flag-{{ flag }}" aria-hidden="true"></span>{{ flag|capitalize }}</label>{% endfor %}</div>
     <p class="muted small-text">Blue shows by itself on the day the dog goes home.</p>
-    <label for="departure" class="small-text"><strong>Goes home</strong></label>
-    <input id="departure" type="date" name="departure" value="{{ dog.departure.isoformat() if dog.departure else '' }}">
+    <div class="task-fields">
+      <label>Arrives<input type="date" name="arrival" value="{{ dog.arrival.isoformat() if dog.arrival else '' }}"></label>
+      <label>At<input type="time" name="arrival_time" value="{{ dog.arrival_time.strftime('%H:%M') if dog.arrival_time else '' }}"></label>
+      <label>Goes home<input type="date" name="departure" value="{{ dog.departure.isoformat() if dog.departure else '' }}"></label>
+      <label>At<input type="time" name="departure_time" value="{{ dog.departure_time.strftime('%H:%M') if dog.departure_time else '' }}"></label>
+    </div>
     <label for="feed_note" class="small-text"><strong>Always remember</strong></label>
     <textarea id="feed_note" name="feed_note" placeholder="Pill first, food an hour later">{{ dog.feed_note }}</textarea>
     <label class="flag-picker"><span><input type="checkbox" name="eats_last" value="1"{% if dog.eats_last %} checked{% endif %}> Feed last in the round</span></label>

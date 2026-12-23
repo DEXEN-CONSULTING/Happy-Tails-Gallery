@@ -1203,3 +1203,30 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
     });
   });
 });
+
+document.querySelectorAll("form[data-flip='yes']").forEach((form) => {
+  form.addEventListener("submit", (event) => {
+    const card = form.closest(".kc");
+    if (!card || matchMedia("(prefers-reduced-motion: reduce)").matches || form.dataset.flipping) return;
+    event.preventDefault();
+    form.dataset.flipping = "1";
+    sessionStorage.setItem("board-flip", card.dataset.dog);
+    sessionStorage.setItem("board-scroll", String(window.scrollY));
+    card.classList.add("kc-flip-out");
+    setTimeout(() => form.submit(), 260);
+  });
+});
+
+document.querySelectorAll(".status-picker form").forEach((form) => {
+  form.addEventListener("submit", () => {
+    if (form.querySelector("[name=status]")?.value === "fed") sessionStorage.setItem("board-flip", form.querySelector("[name=dog_id]").value);
+  });
+});
+
+(() => {
+  const flipped = sessionStorage.getItem("board-flip");
+  if (!flipped) return;
+  sessionStorage.removeItem("board-flip");
+  const card = document.querySelector(`.kc-fed[data-dog="${flipped}"]`);
+  if (card) card.classList.add("kc-flip-in");
+})();

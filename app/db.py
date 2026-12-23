@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 import os
-from datetime import date, datetime
+from datetime import date, datetime, time as dt_time
 
-from sqlalchemy import ARRAY, Boolean, Integer, Date, DateTime, Float, ForeignKey, LargeBinary, SmallInteger, String, Text, UniqueConstraint, create_engine, false, func, true
+from sqlalchemy import ARRAY, Boolean, Integer, Date, DateTime, Float, ForeignKey, LargeBinary, SmallInteger, String, Text, Time, UniqueConstraint, create_engine, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./happytails.db").replace("postgres://", "postgresql://", 1)
@@ -77,6 +77,8 @@ class Dog(Base):
     cover_crop: Mapped[str] = mapped_column(String(80), default="", server_default="")
     present: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     board_zone: Mapped[str] = mapped_column(String(80), default="", server_default="")
+    arrival_time: Mapped[dt_time | None] = mapped_column(Time)
+    departure_time: Mapped[dt_time | None] = mapped_column(Time)
     flags: Mapped[str] = mapped_column(String(80), default="", server_default="")
     feed_note: Mapped[str] = mapped_column(Text, default="", server_default="")
     eats_last: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

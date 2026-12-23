@@ -1154,3 +1154,28 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
   .kc-hover-red { color: #ffb4ab; font-weight: 600; }
 }
 @media (prefers-reduced-motion: reduce) { .kc-hover { transition: none; } }
+
+.kc-back .kc-body { min-height: 72px; padding: 12px 14px 12px 36px; background: var(--fed-tint); border-color: #cfe3d5; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08); }
+.kc-back .kc-text { padding-right: 0; flex: 1; }
+.kc-back .kc-text strong { font-size: 1.05rem; }
+.kc-fed-mark { display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px 4px 8px; border-radius: 999px; background: var(--fed); color: #fff; font-weight: 700; }
+.kc-fed-mark .icon { width: 18px; height: 18px; stroke-width: 3; }
+.kc-open { transform-origin: 50% 50%; }
+.kc-flip-out .kc-open { animation: kc-flip-out 0.26s ease-in forwards; }
+.kc-flip-in .kc-open { animation: kc-flip-in 0.34s ease-out; }
+@keyframes kc-flip-out { to { transform: perspective(900px) rotateY(90deg); } }
+@keyframes kc-flip-in { from { transform: perspective(900px) rotateY(-90deg); } to { transform: perspective(900px) rotateY(0); } }
+@media (prefers-reduced-motion: reduce) { .kc-flip-out .kc-open, .kc-flip-in .kc-open { animation: none; } }
+
+.moves-day { margin: 0 0 18px; }
+.moves-day h2 { margin: 0 0 8px; }
+.moves { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.move { display: grid; grid-template-columns: 82px auto 1fr; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
+.move-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.move-kind { padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+.move-arrives .move-kind { background: var(--fed-tint); color: var(--fed); }
+.move-leaves .move-kind { background: #dcefff; color: #1e5a85; }
+.move-dog { min-width: 0; overflow-wrap: anywhere; }
+.move-dog a { font-weight: 600; text-decoration: none; }
+.move-past { opacity: 0.55; }
+@media (max-width: 420px) { .move { grid-template-columns: 70px 1fr; } .move-dog { grid-column: 1 / -1; } }

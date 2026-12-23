@@ -60,12 +60,13 @@ Work fast first, then in full quality:
 Owner phone numbers and emails are never returned.
 
 It also runs the feeding board, the app's main screen, and the crew's Kanban of responsibilities. The crew talk and you keep both up to date:
-- The feeding board works in rounds by the clock (Toronto time): the morning round starts at 5 AM and the evening round at 1 PM, each with every dog that eats in it back to To feed. Leave day and meal out to work on the round happening now.
+- The feeding board works in rounds by the clock (Happy Tails time): a morning round and an evening round (by default from 5 AM and from 1 PM; get_board shows the times), each with every dog that eats in it back to To feed. Leave day and meal out to work on the round happening now.
 - get_board shows each spot (Holiday Room, #2, Husky Yard…) with its kennel cards for one meal: what each dog eats now, where it is kept (FR fridge, F1 pantry, F2 to F5, F6 freezer backup of the FR) and its state, To feed (pending), Ready to carry (ready) or Fed (fed).
 - set_feeding_status moves cards as they say it: "Seven is ready" is ready, "Seven ate" or "done" is fed. Several dogs go in one call.
 - Each time a dog served from the FR is fed, one portion moves from F6 to FR. get_board lists them under restock; remind the crew, and call mark_restocked when they say it's done.
 - set_feeding_sheet keeps what each dog eats with the amount for ONE meal and the meal (am or pm) on every line. Never store "x2": "1 patty x2" is one full patty each meal; "2 cups x2" is read as the day's total, so 1 cup each meal, until Lisa confirms. Put anything not yet confirmed in unsure, so the card shows Check with Lisa.
 - Blue flags show by themselves on the day a dog goes home. Other flag colors copy the paper tabs on the cards.
+- get_in_out lists arrivals and departures by time; set times with update_board_card (arrives_at, goes_home_at).
 - The Kanban has three columns, todo, doing and done, each in priority order (rank 1 goes first). Put what has to happen first at the top, with the reason in its note: list_tasks, add_task, update_task (column and position), delete_task.
 Dog arguments take an id or a name. When a name matches two dogs, the error lists them; ask which one before you go on."""
 
@@ -564,7 +565,7 @@ class FeedLine(BaseModel):
 async def get_board(day: str = "", meal: str = "") -> dict:
     """The feeding board for one meal: every spot with its kennel cards, what each dog eats now, its state (pending, ready, fed), who goes home today, the F6 to FR restock list and the counts.
 
-    Leave day and meal out for the round happening now (morning from 5 AM, evening from 1 PM, Toronto time). day is YYYY-MM-DD, today, tomorrow or yesterday; meal is am or pm."""
+    Leave day and meal out for the round happening now. day is YYYY-MM-DD, today, tomorrow or yesterday; meal is am or pm."""
     return await on_board(lambda connection: board_view(connection, day, meal))
 
 
@@ -618,23 +619,31 @@ async def set_feeding_sheet(dog: str, lines: list[FeedLine], always_remember: st
 
 
 @mcp.tool(annotations=writes("Update a kennel card"))
-async def update_board_card(dog: str, zone: str | None = None, flags: list[str] | None = None, goes_home: str | None = None, arrived: str | None = None, always_remember: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None) -> dict:
-    """Change a dog's card: its spot on the board (zone, a new name adds a spot), its paper flag colors (blue, lavender, pink, orange, green, yellow; the list replaces the old one), goes_home and arrived dates (YYYY-MM-DD, empty to clear), always_remember, eats_last, or checked_in (false takes it off the board). Only what you pass changes."""
+async def update_board_card(dog: str, zone: str | None = None, flags: list[str] | None = None, goes_home: str | None = None, goes_home_at: str | None = None, arrived: str | None = None, arrives_at: str | None = None, always_remember: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None) -> dict:
+    """Change a dog's card: its spot on the board (zone, a new name adds a spot), its paper flag colors (blue, lavender, pink, orange, green, yellow; the list replaces the old one), goes_home and arrived dates (YYYY-MM-DD, empty to clear), goes_home_at and arrives_at times (like 7:15 AM or 17:45, empty to clear), always_remember, eats_last, or checked_in (false takes it off the board). Only what you pass changes.
+
+    Times decide the rounds on those days: a dog arriving after the evening round starts only shows in the evening, and a dog going home before 5 PM (FEEDING_EVENING_IF_LEAVING_FROM) skips the evening round."""
     def work(connection):
         dog_id = board.find_dog(connection, dog)
-        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in)
-        info = board.rows(connection, "SELECT name, board_zone, flags, departure, present FROM dogs WHERE id = :id", id=dog_id)[0]
-        return {"dog_id": dog_id, "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]), "goes_home": str(info["departure"]) if info["departure"] else None, "checked_in": bool(info["present"])}
+        board.update_dog(connection, dog_id, zone=zone, flags=flags, departure=goes_home, arrival=arrived, feed_note=always_remember, eats_last=eats_last, checked_in=checked_in, arrival_time=arrives_at, departure_time=goes_home_at)
+        info = board.rows(connection, "SELECT name, board_zone, flags, arrival, arrival_time, departure, departure_time, present FROM dogs WHERE id = :id", id=dog_id)[0]
+        return {"dog_id": dog_id, "name": info["name"], "zone": info["board_zone"] or None, "flags": board.flag_list(info["flags"]), "arrived": str(info["arrival"]) if info["arrival"] else None, "arrives_at": board.clock(info["arrival_time"]), "goes_home": str(info["departure"]) if info["departure"] else None, "goes_home_at": board.clock(info["departure_time"]), "checked_in": bool(info["present"])}
     return await on_board(work)
 
 
 @mcp.tool(annotations=writes("Add a dog", destructive=False))
-async def add_dog(name: str, zone: str = "", arrived: str = "", goes_home: str = "", always_remember: str = "") -> dict:
-    """Add a new dog, checked in, with its spot on the board. Check list_dogs first so you don't add a dog that is already there. Then use set_feeding_sheet for what it eats."""
+async def add_dog(name: str, zone: str = "", arrived: str = "", arrives_at: str = "", goes_home: str = "", goes_home_at: str = "", always_remember: str = "") -> dict:
+    """Add a new dog with its spot on the board, its arrival and go-home dates (YYYY-MM-DD) and times (like 7:15 AM). It counts as checked in unless it arrives on a later day; it shows on the board from its arrival round. Check list_dogs first so you don't add a dog that is already there. Then use set_feeding_sheet for what it eats."""
     def work(connection):
-        dog_id = board.add_dog(connection, name, zone=zone, arrival=arrived, departure=goes_home, feed_note=always_remember)
+        dog_id = board.add_dog(connection, name, zone=zone, arrival=arrived, departure=goes_home, feed_note=always_remember, arrival_time=arrives_at, departure_time=goes_home_at, today=board.local_now(LOCAL_TZ).date())
         return {"dog_id": dog_id, "name": name.strip(), "zone": zone.strip() or None}
     return await on_board(work)
+
+
+@mcp.tool(annotations=read_only("Arrivals and departures"))
+async def get_in_out(days: int = 0) -> dict:
+    """Who arrives and who goes home, day by day from today, in order of time (dogs with no time last that day). days defaults to IN_OUT_DAYS (7)."""
+    return {"days": await on_board(lambda connection: board.movements(connection, board.local_now(LOCAL_TZ).date(), days or board.MOVES_DAYS))}
 
 
 @mcp.tool(annotations=writes("Set the board's spots"))

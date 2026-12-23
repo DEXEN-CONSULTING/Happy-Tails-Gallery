@@ -2,7 +2,16 @@
 {% block title %}Board · Happy Tails{% endblock %}
 {% macro dates(card) %}{% if card.arrival or card.departure %}<span class="kc-dates" title="Stay: {{ stay_range(card.arrival, card.departure) }}"><span>{{ stay_range(card.arrival, card.departure) }}</span></span>{% endif %}{% endmacro %}
 {% macro kennel_card(card, compact=False) %}
-<li class="kc kc-{{ card.status or 'off' }}{% if compact %} kc-compact{% endif %}" data-name="{{ card.name|lower }}">
+<li class="kc kc-{{ card.status or 'off' }}{% if compact %} kc-compact{% endif %}" data-name="{{ card.name|lower }}" data-dog="{{ card.dog_id }}">
+  {% if card.status == "fed" %}
+  <button type="button" class="kc-open kc-back" data-card-open="card-{{ card.dog_id }}" aria-label="{{ card.name }}, fed">
+    <span class="kc-body">
+      {{ dates(card) }}
+      <span class="kc-text"><strong>{{ card.name }}</strong></span>
+      <span class="kc-fed-mark"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Fed</span>
+    </span>
+  </button>
+  {% else %}
   <button type="button" class="kc-open" data-card-open="card-{{ card.dog_id }}" aria-label="{{ card.name }}{% if card.status %}, {{ statuses[card.status] }}{% else %}, doesn't eat this meal{% endif %}">
     <span class="kc-slip">
       {% if card.feed %}{% for item in card.feed %}<span class="{% if item.kind == 'medicine' %}kc-med{% endif %}">{{ item.line }}</span>{% endfor %}
@@ -21,7 +30,7 @@
     </span>
     {% if card.leaving_today or card.arrived_today or card.eats_last or card.feed_note or card.unsure or card.card_note %}
     <span class="kc-hover" aria-hidden="true">
-      {% if card.leaving_today %}<span class="kc-hover-line kc-hover-blue">Goes home today</span>{% elif card.arrived_today %}<span class="kc-hover-line">Arrived today</span>{% endif %}
+      {% if card.leaving_today %}<span class="kc-hover-line kc-hover-blue">Goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}</span>{% elif card.arrived_today %}<span class="kc-hover-line">Arrives today{% if card.arrival_time %} at {{ card.arrival_time }}{% endif %}</span>{% endif %}
       {% if card.eats_last %}<span class="kc-hover-line">Eats last</span>{% endif %}
       {% if card.feed_note %}<span class="kc-hover-line">{{ card.feed_note }}</span>{% endif %}
       {% for text in card.unsure %}<span class="kc-hover-line kc-hover-red">{{ text }}</span>{% endfor %}
@@ -29,8 +38,9 @@
     </span>
     {% endif %}
   </button>
+  {% endif %}
   {% if card.status and card.status != "fed" and not request.session.guest %}
-  <form method="post" action="/board/status" class="kc-quick" data-board-form>
+  <form method="post" action="/board/status" class="kc-quick" data-board-form data-flip="{{ 'yes' if card.status == 'ready' else '' }}">
     <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
     <input type="hidden" name="status" value="{{ 'ready' if card.status == 'pending' else 'fed' }}">
     <button type="submit" class="kc-next" aria-label="Mark {{ card.name }} {{ 'ready to carry' if card.status == 'pending' else 'fed' }}">{{ "Ready" if card.status == "pending" else "Fed" }}<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
@@ -42,14 +52,15 @@
 <div class="board-page wide">
   <header class="board-head">
     <div>
-      {% if tab == "feed" %}<p class="board-kicker">{{ meals[meal] }} round · {{ day.strftime("%A, %b %-d") }}</p>{% else %}<p class="board-kicker">Responsibilities, most important first</p>{% endif %}
-      <h1>{{ "Feeding" if tab == "feed" else "Kanban" }}</h1>
+      {% if tab == "feed" %}<p class="board-kicker">{{ meals[meal] }} round · {{ day.strftime("%A, %b %-d") }}</p>{% elif tab == "moves" %}<p class="board-kicker">Who arrives and who goes home, by time</p>{% else %}<p class="board-kicker">Responsibilities, most important first</p>{% endif %}
+      <h1>{{ "Feeding" if tab == "feed" else "In & out" if tab == "moves" else "Kanban" }}</h1>
     </div>
   </header>
 
   <nav class="tabs board-tabs" aria-label="Board">
     <a href="/"{% if tab == "feed" %} aria-current="page"{% endif %}>Feeding</a>
     <a href="/?tab=tasks"{% if tab == "tasks" %} aria-current="page"{% endif %}>Kanban{% if tasks.todo or tasks.doing %} <span class="tab-count">{{ tasks.todo|length + tasks.doing|length }}</span>{% endif %}</a>
+    <a href="/?tab=moves"{% if tab == "moves" %} aria-current="page"{% endif %}>In &amp; out</a>
   </nav>
 
   {% if tab == "feed" %}
@@ -90,7 +101,7 @@
     {% endif %}{% endfor %}
     {% if not board.eating %}<p class="steel-empty">Nobody eats this round yet. Tell Claude who eats what, or add a feeding sheet from a dog's page.</p>{% endif %}
   </div>
-  <p class="muted small-text board-next">{% if meal == "am" %}The evening round starts by itself at 1 PM.{% else %}The morning round starts by itself at 5 AM.{% endif %}</p>
+  <p class="muted small-text board-next">{% if meal == "am" %}The evening round starts by itself at {{ round_times.evening }}.{% else %}The morning round starts by itself at {{ round_times.morning }}.{% endif %}</p>
 
   {% if board.not_on_board %}
   <details class="off-meal">
@@ -143,6 +154,24 @@
   </dialog>
   {% endfor %}{% endfor %}
 
+  {% elif tab == "moves" %}
+  {% for group in moves %}
+  <section class="moves-day">
+    <h2>{{ group.label }} <span class="muted">{{ group.date }}</span></h2>
+    {% if group.events %}
+    <ol class="moves">
+      {% for event in group.events %}
+      <li class="move move-{{ event.kind }}{% if event.past %} move-past{% endif %}">
+        <span class="move-time">{{ event.time or "No time" }}</span>
+        <span class="move-kind">{{ "Arrives" if event.kind == "arrives" else "Goes home" }}</span>
+        <span class="move-dog"><a href="/dogs/{{ event.dog_id }}">{{ event.name }}</a>{% if event.zone %}<span class="muted"> · {{ event.zone }}</span>{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}<p class="muted">Nobody arrives or goes home.</p>{% endif %}
+  </section>
+  {% endfor %}
+  <p class="muted small-text">Times come from the kennel cards. Tell Claude a time, or set it on the dog's feeding sheet.</p>
   {% else %}
   {% if not request.session.guest %}
   <form method="post" action="/board/tasks" class="card task-add">

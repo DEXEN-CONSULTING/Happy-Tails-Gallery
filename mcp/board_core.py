@@ -5,8 +5,10 @@ Every function takes a SQLAlchemy connection and works in plain SQL on the app's
 
 import hashlib
 import json
+import os
+import re
 import secrets
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import text
 
@@ -17,8 +19,6 @@ KINDS = {"food": "Food", "medicine": "Medicine", "extra": "Extra"}
 FLAG_COLORS = ["blue", "lavender", "pink", "orange", "green", "yellow"]
 NO_ZONE = "No spot yet"
 LEAVING_FLAG = "blue"
-PM_FROM_HOUR = 13
-AM_FROM_HOUR = 5
 
 
 def rows(conn, sql: str, **params):
@@ -31,9 +31,9 @@ def local_now(tz):
 
 def current_round(tz):
     now = local_now(tz)
-    if now.hour < AM_FROM_HOUR:
+    if now.time() < MORNING_START:
         return now.date() - timedelta(days=1), "pm"
-    return now.date(), "am" if now.hour < PM_FROM_HOUR else "pm"
+    return now.date(), "am" if now.time() < EVENING_START else "pm"
 
 
 def current_meal(tz):
@@ -69,6 +69,46 @@ def as_meal(value, tz):
 
 def flag_list(value: str):
     return [flag for flag in (value or "").split(",") if flag in FLAG_COLORS]
+
+
+def parse_time(value):
+    if value is None or isinstance(value, time):
+        return value
+    text_value = str(value).strip().lower().replace(".", "")
+    if not text_value:
+        return None
+    found = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", text_value)
+    if not found:
+        raise ValueError(f"Can't read the time {value!r}. Use 7:15 AM or 17:45.")
+    hour, minute, half = int(found.group(1)), int(found.group(2) or 0), found.group(3)
+    if half == "pm" and hour < 12:
+        hour += 12
+    if half == "am" and hour == 12:
+        hour = 0
+    return time(hour, minute)
+
+
+MORNING_START = parse_time(os.getenv("FEEDING_MORNING_START", "5:00"))
+EVENING_START = parse_time(os.getenv("FEEDING_EVENING_START", "13:00"))
+PM_LEAVE_FROM = parse_time(os.getenv("FEEDING_EVENING_IF_LEAVING_FROM", "17:00"))
+AM_ARRIVE_BEFORE = parse_time(os.getenv("FEEDING_MORNING_IF_ARRIVING_BEFORE", "13:00"))
+MOVES_DAYS = int(os.getenv("IN_OUT_DAYS", "7"))
+
+
+def clock(value):
+    return value.strftime("%-I:%M %p") if value else None
+
+
+def in_round(dog: dict, day: date, meal: str):
+    if dog["arrival"] and dog["arrival"] > day:
+        return False
+    if dog["departure"] and dog["departure"] < day:
+        return False
+    if dog["arrival"] == day and meal == "am" and dog["arrival_time"] and dog["arrival_time"] >= AM_ARRIVE_BEFORE:
+        return False
+    if dog["departure"] == day and meal == "pm" and dog["departure_time"] and dog["departure_time"] < PM_LEAVE_FROM:
+        return False
+    return bool(dog["present"]) or dog["arrival"] == day
 
 
 def find_dog(conn, ref):
@@ -161,8 +201,12 @@ def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None
     update_dog(conn, dog_id, feed_note=feed_note, eats_last=eats_last)
 
 
-def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None):
+def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | None = None, departure: str | None = None, arrival: str | None = None, feed_note: str | None = None, eats_last: bool | None = None, checked_in: bool | None = None, arrival_time: str | None = None, departure_time: str | None = None):
     changes = {}
+    if arrival_time is not None:
+        changes["arrival_time"] = parse_time(arrival_time)
+    if departure_time is not None:
+        changes["departure_time"] = parse_time(departure_time)
     if zone is not None:
         changes["board_zone"] = ensure_zone(conn, zone) if zone.strip() != NO_ZONE else ""
     if flags is not None:
@@ -181,20 +225,24 @@ def update_dog(conn, dog_id: int, zone: str | None = None, flags: list[str] | No
         conn.execute(text(f"UPDATE dogs SET {', '.join(f'{key} = :{key}' for key in changes)} WHERE id = :id"), {**changes, "id": dog_id})
 
 
-def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str = "", feed_note: str = ""):
+def add_dog(conn, name: str, zone: str = "", arrival: str = "", departure: str = "", feed_note: str = "", arrival_time: str = "", departure_time: str = "", today: date | None = None):
     name = name.strip()
     if not name:
         raise ValueError("A dog needs a name")
+    arrives = date.fromisoformat(arrival) if arrival else None
     conn.execute(text("""INSERT INTO dogs (name, section, size, owner_name, owner_phone, owner_email, notes, share_token, cover_key, cover_crop, present, board_zone, flags, feed_note, eats_last, arrival, departure)
-        VALUES (:name, '', '', '', '', '', '', :token, '', '', true, :zone, '', :feed_note, false, :arrival, :departure)"""), {
+        VALUES (:name, '', '', '', '', '', '', :token, '', '', :present, :zone, '', :feed_note, false, :arrival, :departure)"""), {
+        "present": not arrives or not today or arrives <= today,
         "name": name,
         "token": secrets.token_urlsafe(16),
         "zone": ensure_zone(conn, zone) if zone else "",
         "feed_note": feed_note.strip(),
-        "arrival": date.fromisoformat(arrival) if arrival else None,
+        "arrival": arrives,
         "departure": date.fromisoformat(departure) if departure else None,
     })
-    return rows(conn, "SELECT max(id) AS id FROM dogs WHERE name = :name", name=name)[0]["id"]
+    dog_id = rows(conn, "SELECT max(id) AS id FROM dogs WHERE name = :name", name=name)[0]["id"]
+    update_dog(conn, dog_id, arrival_time=arrival_time or None, departure_time=departure_time or None)
+    return dog_id
 
 
 def set_status(conn, day: date, meal: str, dog_ids: list[int], status: str, by: str, note: str | None = None):
@@ -222,10 +270,11 @@ def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str
 
 
 def build_board(conn, day: date, meal: str, cover=None):
-    dogs = rows(conn, """SELECT d.id, d.name, d.board_zone, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.present, d.cover_photo_id, d.cover_key,
+    dogs = rows(conn, """SELECT d.id, d.name, d.board_zone, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
-        FROM dogs d WHERE d.present ORDER BY lower(d.name), d.id""")
+        FROM dogs d WHERE d.present OR d.arrival = :day ORDER BY lower(d.name), d.id""", day=day)
+    dogs = [dog for dog in dogs if in_round(dog, day, meal)]
     items = {}
     for item in rows(conn, "SELECT dog_id, id, meal, kind, spot, amount, what, note, unsure, position FROM feed_items ORDER BY position, id"):
         items.setdefault(item["dog_id"], []).append(item)
@@ -253,6 +302,8 @@ def build_board(conn, day: date, meal: str, cover=None):
             "arrived_today": dog["arrival"] == day,
             "arrival": dog["arrival"].isoformat() if dog["arrival"] else None,
             "departure": dog["departure"].isoformat() if dog["departure"] else None,
+            "arrival_time": clock(dog["arrival_time"]),
+            "departure_time": clock(dog["departure_time"]),
             "feed_note": dog["feed_note"],
             "eats_last": bool(dog["eats_last"]),
             "has_sheet": bool(dog_items),
@@ -292,6 +343,7 @@ def build_board(conn, day: date, meal: str, cover=None):
         "restock": restock,
         "not_on_board": unplaced,
         "leaving_today": [card["name"] for card in everyone if card["leaving_today"]],
+        "rounds": {"morning_starts": clock(MORNING_START), "evening_starts": clock(EVENING_START)},
     }
     board["version"] = hashlib.sha1(json.dumps(board, sort_keys=True, default=str).encode()).hexdigest()[:12]
     return board
@@ -372,3 +424,20 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
 
 def delete_task(conn, task_id: int):
     conn.execute(text("DELETE FROM board_tasks WHERE id = :id"), {"id": task_id})
+
+
+def movements(conn, start: date, days: int = 7):
+    end = start + timedelta(days=max(1, days) - 1)
+    found = rows(conn, """SELECT id, name, board_zone, present, arrival, departure, arrival_time, departure_time, feed_note FROM dogs
+        WHERE (arrival BETWEEN :start AND :end) OR (departure BETWEEN :start AND :end) ORDER BY lower(name), id""", start=start, end=end)
+    events = []
+    for dog in found:
+        for kind, day, moment in (("arrives", dog["arrival"], dog["arrival_time"]), ("leaves", dog["departure"], dog["departure_time"])):
+            if day and start <= day <= end:
+                events.append({"day": day.isoformat(), "kind": kind, "time": clock(moment), "sort": moment or time(23, 59, 59), "dog_id": dog["id"], "name": dog["name"], "zone": dog["board_zone"] or None, "checked_in": bool(dog["present"]), "note": dog["feed_note"]})
+    events.sort(key=lambda event: (event["day"], event["sort"], event["kind"] != "leaves", event["name"].lower()))
+    by_day = {}
+    for event in events:
+        event.pop("sort")
+        by_day.setdefault(event["day"], []).append(event)
+    return [{"day": (start + timedelta(days=offset)).isoformat(), "events": by_day.get((start + timedelta(days=offset)).isoformat(), [])} for offset in range((end - start).days + 1)]
