@@ -1610,7 +1610,7 @@ dialog { overscroll-behavior: contain; }
 .sync-modes label:hover { border-color: var(--field); }
 .sync-modes label:has(input:checked) { border-color: var(--lake); background: var(--lake-tint); box-shadow: inset 0 0 0 1px var(--lake); }
 
-/* Connect Instagot: three steps, each one ticks off when done */
+/* Connect InstaGod: three steps, each one ticks off when done */
 .connect-steps { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 12px; }
 .connect-step { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; padding: 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .connect-step h2 { margin: 6px 0 6px; font-size: 1.1rem; }

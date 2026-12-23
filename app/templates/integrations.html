@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Connect Instagot · Happy Tails{% endblock %}
+{% block title %}Connect InstaGod · Happy Tails{% endblock %}
 {% block content %}
 <a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
-<h1>Connect Instagot</h1>
-<p class="muted">Instagot makes the posts. With this connection it reads the gallery's best and most liked photos and tells the gallery which ones it approved. It can't change or delete photos.</p>
+<h1>Connect InstaGod</h1>
+<p class="muted">InstaGod makes the posts. With this connection it reads the gallery's best and most liked photos and tells the gallery which ones it approved. It can't change or delete photos.</p>
 
 <ol class="connect-steps" data-connect{% if made %} data-status-url="/integrations/status"{% endif %}>
   <li class="connect-step is-done">
@@ -23,9 +23,9 @@
       <div class="connect-copy connect-key"><code>{{ key }}</code><button class="button primary" type="button" data-copy="{{ key }}" data-copied="Copied"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy key</span></button></div>
       {% elif made %}
       <p class="muted">Made {{ made|board_time_any_day }}. For safety it isn't shown again.</p>
-      <form method="post" action="/integrations/instagot" data-confirm="Make a new key? Instagot stops working until you paste the new one there."><input type="hidden" name="action" value="make"><button class="button" type="submit">Make a new key</button></form>
+      <form method="post" action="/integrations/instagot" data-confirm="Make a new key? InstaGod stops working until you paste the new one there."><input type="hidden" name="action" value="make"><button class="button" type="submit">Make a new key</button></form>
       {% else %}
-      <p class="muted">It works like a password just for Instagot.</p>
+      <p class="muted">It works like a password just for InstaGod.</p>
       <form method="post" action="/integrations/instagot"><input type="hidden" name="action" value="make"><button class="primary" type="submit">Make the key</button></form>
       {% endif %}
     </div>
@@ -34,16 +34,16 @@
   <li class="connect-step{% if used %} is-done{% endif %}">
     <span class="connect-num" aria-hidden="true">3</span>
     <div>
-      <h2>Paste both in Instagot</h2>
-      <p>In Instagot's Happy Tails settings, paste the address where it asks for the gallery and the key where it asks for the gallery key, then save.</p>
+      <h2>Paste both in InstaGod</h2>
+      <p>In InstaGod's Happy Tails settings, paste the address where it asks for the gallery and the key where it asks for the gallery key, then save.</p>
       {% if made %}
-      <p class="connect-status{% if used %} is-on{% endif %}" data-connect-status>{% if used %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Connected. Instagot last read photos {{ used|board_time_any_day }}.{% else %}<span class="connect-wait" aria-hidden="true"></span>Waiting for Instagot to connect…{% endif %}</p>
+      <p class="connect-status{% if used %} is-on{% endif %}" data-connect-status>{% if used %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Connected. InstaGod last read photos {{ used|board_time_any_day }}.{% else %}<span class="connect-wait" aria-hidden="true"></span>Waiting for InstaGod to connect…{% endif %}</p>
       {% endif %}
     </div>
   </li>
 </ol>
 
 {% if made %}
-<form method="post" action="/integrations/instagot" class="connect-off" data-confirm="Disconnect Instagot? It won't be able to read photos until you make a new key."><input type="hidden" name="action" value="off"><button class="quiet danger-text" type="submit">Disconnect Instagot</button></form>
+<form method="post" action="/integrations/instagot" class="connect-off" data-confirm="Disconnect InstaGod? It won't be able to read photos until you make a new key."><input type="hidden" name="action" value="off"><button class="quiet danger-text" type="submit">Disconnect InstaGod</button></form>
 {% endif %}
 {% endblock %}

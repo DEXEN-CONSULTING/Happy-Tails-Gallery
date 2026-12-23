@@ -1648,7 +1648,7 @@ document.querySelectorAll("[data-connect][data-status-url]").forEach((steps) => 
     clearInterval(timer);
     status.classList.add("is-on");
     status.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>';
-    status.append(`Connected. Instagot read photos ${result.used}.`);
+    status.append(`Connected. InstaGod read photos ${result.used}.`);
     status.closest(".connect-step").classList.add("is-done");
   };
   const timer = setInterval(check, 5000);
