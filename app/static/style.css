@@ -1497,3 +1497,20 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .dsp-recent li > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsp-recent .dsp-initial { background: #2f74e0; }
 .dsp-recent time { flex: none; color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+
+/* While any window (dialog) is open, the page behind it stays still; only the window's own content may scroll */
+html { scrollbar-gutter: stable; }
+html:has(dialog[open]) { overflow: hidden; }
+html:has(dialog[open]) body { overflow: hidden; overscroll-behavior: none; }
+dialog { overscroll-behavior: contain; }
+.card-sheet { max-height: calc(100dvh - 20px); overflow-y: auto; padding: 16px 16px 18px; }
+.card-sheet .sheet-top { margin-bottom: 8px; }
+.card-sheet .feed-note { padding: 8px 12px; }
+.task-facts { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; margin: 10px 0; }
+.task-facts div { padding: 6px 10px; }
+.task-sheet-moves { margin: 10px 0; }
+.task-sheet-moves button { min-height: 48px; }
+.card-sheet .note-form { margin: 10px 0; }
+.card-sheet .actions { margin-top: 10px; }
+.task-delete { margin-top: 6px; }
+.task-delete button { min-height: 44px; }
