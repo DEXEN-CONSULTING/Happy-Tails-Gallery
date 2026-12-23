@@ -1567,3 +1567,11 @@ dialog { overscroll-behavior: contain; }
 .kanban .task-holding .tcard-open { transform: scale(0.98); transition: transform 0.3s ease; box-shadow: 0 0 0 3px var(--ready), 0 6px 16px rgba(0, 0, 0, 0.18); }
 .kanban .task.dragging { cursor: grabbing; }
 .kanban .task.dragging .tcard-open { cursor: grabbing; }
+
+/* Feeding: every kennel card the same size; the slip on top has a fixed space and shows at most two lines */
+.kc-grid .kc-open { padding-top: 38px; }
+.kc-grid .kc-slip { position: absolute; top: 0; left: 24%; max-width: 58%; margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: 52px; overflow: hidden; }
+.kc-grid .kc-slip > span { display: inline; }
+.kc-grid .kc-slip > span + span::before { content: " · "; }
+.kc-grid .kc:has(.kc-alert) .kc-slip { left: 52%; max-width: 36%; margin: 0; }
+.kc-grid .kc-body { height: 100%; }
