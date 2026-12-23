@@ -14,13 +14,20 @@
       {% if card.thumb_key %}<img class="kc-photo" src="{{ small_url(card.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="kc-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
       <span class="kc-text">
         <strong>{{ card.name }}</strong>
-        {% if card.leaving_today %}<span class="kc-tag kc-tag-blue">Goes home today</span>{% elif card.arrived_today %}<span class="kc-tag">Arrived today</span>{% endif %}
-        {% if card.eats_last %}<span class="kc-tag kc-tag-gold">Eats last</span>{% endif %}
-        {% if card.unsure %}<span class="kc-tag kc-tag-warn">Check with Lisa</span>{% endif %}
         {% if card.status and card.status != "pending" %}<span class="kc-state">{% if card.status == "fed" %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ statuses[card.status] }}</span>{% endif %}
       </span>
       {% if card.flags %}<span class="kc-flags" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
+      {% if card.unsure %}<span class="kc-alert"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Check with Lisa</span>{% endif %}
     </span>
+    {% if card.leaving_today or card.arrived_today or card.eats_last or card.feed_note or card.unsure or card.card_note %}
+    <span class="kc-hover" aria-hidden="true">
+      {% if card.leaving_today %}<span class="kc-hover-line kc-hover-blue">Goes home today</span>{% elif card.arrived_today %}<span class="kc-hover-line">Arrived today</span>{% endif %}
+      {% if card.eats_last %}<span class="kc-hover-line">Eats last</span>{% endif %}
+      {% if card.feed_note %}<span class="kc-hover-line">{{ card.feed_note }}</span>{% endif %}
+      {% for text in card.unsure %}<span class="kc-hover-line kc-hover-red">{{ text }}</span>{% endfor %}
+      {% if card.card_note %}<span class="kc-hover-line">Note: {{ card.card_note }}</span>{% endif %}
+    </span>
+    {% endif %}
   </button>
   {% if card.status and card.status != "fed" and not request.session.guest %}
   <form method="post" action="/board/status" class="kc-quick" data-board-form>
@@ -99,7 +106,7 @@
       {% if card.thumb_key %}<img class="avatar" src="{{ small_url(card.thumb_key) }}" alt="">{% endif %}
       <div>
         <h2 id="card-{{ card.dog_id }}-name">{{ card.name }}</h2>
-        <p class="muted">{{ card.zone }}{% if card.departure %} · Goes home {{ card.departure|board_date }}{% endif %}</p>
+        <p class="muted">{{ card.zone }}{% if card.leaving_today %} · Goes home today{% elif card.departure %} · Goes home {{ card.departure|board_date }}{% endif %}{% if card.arrived_today %} · Arrived today{% endif %}{% if card.eats_last %} · Eats last{% endif %}</p>
       </div>
       <button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>

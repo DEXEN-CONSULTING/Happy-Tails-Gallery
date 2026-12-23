@@ -1140,3 +1140,17 @@ html.viewer-open, html.viewer-open body { overflow: hidden; overscroll-behavior:
 .upload-attention { color: #9a6a00; font-weight: 700; }
 .upload-negative { color: #b3261e; font-weight: 700; }
 .upload-neutral { font-weight: 700; }
+
+.kc-alert { position: absolute; left: 30px; top: -11px; z-index: 2; display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px 3px 7px; border-radius: 6px; background: var(--danger); color: #fff; font-size: 0.74rem; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 6px rgba(179, 38, 30, 0.35); transform: rotate(-2deg); }
+.kc-alert .icon { width: 15px; height: 15px; stroke-width: 2.6; }
+.kc:has(.kc-alert) .kc-slip { margin-left: 52%; margin-right: 18%; }
+.kc-hover { display: none; }
+.unsure { color: var(--danger); }
+@media (hover: hover) and (pointer: fine) {
+  .kc-hover { position: absolute; left: 24px; right: 24px; top: calc(100% - 6px); z-index: 6; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 0.85rem; line-height: 1.35; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25); opacity: 0; visibility: hidden; transform: translateY(-4px); transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s; pointer-events: none; }
+  .kc-open:hover .kc-hover, .kc-open:focus-visible .kc-hover { opacity: 1; visibility: visible; transform: none; }
+  .kc:hover { z-index: 5; }
+  .kc-hover-blue { color: var(--flag-blue); font-weight: 700; }
+  .kc-hover-red { color: #ffb4ab; font-weight: 600; }
+}
+@media (prefers-reduced-motion: reduce) { .kc-hover { transition: none; } }
