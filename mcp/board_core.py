@@ -542,7 +542,7 @@ def update_task(conn, task_id: int, title: str | None = None, column: str | None
         if column == "done":
             conn.execute(text("INSERT INTO board_task_done (task_id, title, assignee, done_at) SELECT id, title, assignee, done_at FROM board_tasks WHERE id = :id"), {"id": task_id})
     if position is not None or (column is not None and column != found[0]["col"]):
-        place_task(conn, task_id, column or found[0]["col"], position - 1 if position is not None else None)
+        place_task(conn, task_id, column or found[0]["col"], position - 1 if position is not None else (0 if column == "done" else None))
         column = None
     changes = {}
     if title is not None:

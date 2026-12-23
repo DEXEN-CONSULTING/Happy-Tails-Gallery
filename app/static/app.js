@@ -1227,7 +1227,7 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
       } else {
         const list = listOf(column);
         const others = [...list.querySelectorAll("[data-task]")].filter((item) => item !== task);
-        const at = position ? others[position - 1] : null;
+        const at = position ? others[position - 1] : column === "done" ? others[0] : null;
         if (at) at.before(task); else list.append(task);
       }
       task.dataset.col = column;
