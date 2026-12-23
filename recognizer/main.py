@@ -76,7 +76,7 @@ QUALITY_AREA = float(os.getenv("QUALITY_AREA", "0.02"))
 QUALITY_VERSION = 1
 AUTO_FIX = os.getenv("AUTO_FIX", "measure")
 FIX_BATCH = int(os.getenv("FIX_BATCH", "300"))
-FIX_VERSION = 2
+FIX_VERSION = 3
 FIX_LIMIT = int(os.getenv("FIX_LIMIT", "0"))
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 quality_reported = False
@@ -436,7 +436,7 @@ def fix_needs(stats):
         needs.append("white_balance")
     if stats["dark"] > 0.3 and stats["middle"] < 45:
         needs.append("shadows")
-    if 1.5 < stats["chroma"] < 5:
+    if needs and 1.5 < stats["chroma"] < 9:
         needs.append("vibrance")
     return needs
 
@@ -482,6 +482,12 @@ def auto_fix(engine):
         return False
     with engine.begin() as connection:
         if connection.execute(text("select value from recognizer_settings where name = 'fix_version'")).scalar() != FIX_VERSION:
+            plain = connection.execute(text("select id, web_key, plain_web_key, plain_thumb_key from uploads where fix_detail = 'fixed: vibrance' and plain_web_key <> ''")).all()
+            for row in plain:
+                connection.execute(text("update dog_photos set web_key = :web, thumb_key = :thumb where upload_id = :id and web_key = :fixed"), {"web": row.plain_web_key, "thumb": row.plain_thumb_key, "id": row.id, "fixed": row.web_key})
+                connection.execute(text("update uploads set web_key = plain_web_key, thumb_key = plain_thumb_key, fixed_at = null where id = :id"), {"id": row.id})
+            if plain:
+                print(f"auto fix put back photos that only had color intensity raised count={len(plain)}", flush=True)
             connection.execute(text("update uploads set fix_checked_at = null, fix_detail = '' where fixed_at is null and fix_detail not like 'undone%'"))
             connection.execute(text("insert into recognizer_settings (name, value, updated_at) values ('fix_version', :value, now()) on conflict (name) do update set value = excluded.value, updated_at = now()"), {"value": FIX_VERSION})
         rows = connection.execute(text("select id, thumb_key from uploads where fix_checked_at is null and fixed_at is null and archived_at is null and status <> 'pending' order by id desc limit :limit"), {"limit": FIX_BATCH}).all()
