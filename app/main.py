@@ -974,7 +974,8 @@ def board_finish_round(request: Request, action: str = Form("finish")):
 def board_zone(request: Request, dog_id: int = Form(...), zone: str = Form(...), order: str = Form("")):
     with engine.begin() as conn:
         board_core.update_dog(conn, dog_id, zone=zone, by=actor(request))
-        board_core.order_zone(conn, [int(value) for value in order.split(",") if value.isdigit()], zone, actor(request))
+        if order:
+            board_core.order_zone(conn, [int(value) for value in order.split(",") if value.isdigit()], zone, actor(request))
     return {"ok": True}
 
 
@@ -1058,7 +1059,8 @@ def feeding_sheet(request: Request, dog_id: int, next: str = "/", db: Session = 
         items = board_core.sheet(conn, dog_id)
         zones = board_core.zone_names(conn)
         instructions = board_core.rows(conn, "SELECT feeding_text FROM dogs WHERE id = :id", id=dog_id)[0]["feeding_text"]
-    return templates.TemplateResponse(request, "feeding.html", {"dog": dog, "items": items, "instructions": instructions, "zones": zones, "meals": board_core.MEALS, "kinds": board_core.KINDS, "flag_colors": board_core.FLAG_COLORS, "flags": board_core.flag_list(dog.flags), "next": next if next.startswith("/") and not next.startswith("//") else "/"})
+    photos = dog.photos[:48]
+    return templates.TemplateResponse(request, "feeding.html", {"dog": dog, "items": items, "instructions": instructions, "photos": photos, "zones": zones, "meals": board_core.MEALS, "kinds": board_core.KINDS, "flag_colors": board_core.FLAG_COLORS, "flags": board_core.flag_list(dog.flags), "next": next if next.startswith("/") and not next.startswith("//") else "/"})
 
 
 @app.post("/dogs/{dog_id}/feeding", dependencies=[Depends(require_board_writer)])

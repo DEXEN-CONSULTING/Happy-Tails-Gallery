@@ -1833,8 +1833,62 @@ document.querySelectorAll("[data-fridge]").forEach((card) => {
     const arrive = short(datesSheet.querySelector("[name=arrival]").value);
     const leave = short(datesSheet.querySelector("[name=departure]").value);
     dates.querySelector("[data-dates-text]").textContent = arrive || leave ? `${arrive} – ${leave}`.trim() : "Add dates";
-    card.querySelector("[data-spot-text]").textContent = datesSheet.querySelector("[name=zone]").value.trim() || "No spot yet";
   };
+  const spot = card.querySelector("[data-spot-open]");
+  const spotSheet = card.querySelector("[data-spot-sheet]");
+  const pick = (zone) => {
+    const value = zone.trim();
+    if (!value) return;
+    const field = spotSheet.querySelector("[data-spot-value]");
+    const before = field.value;
+    field.value = value;
+    spotSheet.querySelectorAll("[data-spot-choice]").forEach((choice) => choice.setAttribute("aria-pressed", String(choice.dataset.spotChoice === value)));
+    close(spotSheet, spot, 0, () => { spot.querySelector("[data-spot-text]").textContent = value; });
+    if (!calm) spot.animate([{ transform: "scale(1)" }, { transform: "scale(1.25) rotate(-4deg)", offset: 0.4 }, { transform: "scale(1)" }], { duration: 480, delay: 320, easing: "ease-out" });
+    const body = new FormData();
+    body.append("dog_id", card.dataset.dog);
+    body.append("zone", value);
+    fetch("/board/zone", { method: "POST", body, headers: { accept: "application/json" } })
+      .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); })
+      .catch(() => {
+        field.value = before;
+        spot.querySelector("[data-spot-text]").textContent = before || "No spot yet";
+        boardToast("The spot didn't save. Check the connection and try again.");
+      });
+  };
+  const photo = card.querySelector("[data-photo-open]");
+  const photoSheet = card.querySelector("[data-photo-sheet]");
+  photo.addEventListener("click", () => open(photoSheet, photo, 0));
+  photoSheet.querySelector("[data-sheet-done]").addEventListener("click", () => close(photoSheet, photo, 0, () => {}));
+  photoSheet.addEventListener("click", (event) => { if (event.target === photoSheet) photoSheet.close(); });
+  photoSheet.querySelectorAll("[data-photo-choice]").forEach((choice) => choice.addEventListener("click", () => {
+    const width = Number(choice.dataset.w) || 1;
+    const height = Number(choice.dataset.h) || 1;
+    const shown = photo.querySelector("[data-photo-shown]");
+    const before = shown.outerHTML;
+    const image = Object.assign(document.createElement("img"), { className: "fridge-photo", src: choice.querySelector("img").src, alt: "" });
+    image.dataset.photoShown = "";
+    photoSheet.querySelectorAll("[data-photo-choice]").forEach((item) => item.setAttribute("aria-pressed", String(item === choice)));
+    close(photoSheet, photo, 0, () => shown.replaceWith(image));
+    if (!calm) image.animate([{ transform: "scale(0.6) rotate(-8deg)", opacity: 0.4 }, { transform: "scale(1.08) rotate(2deg)", offset: 0.7 }, { transform: "none", opacity: 1 }], { duration: 520, delay: 300, easing: "ease-out", fill: "backwards" });
+    const body = new FormData();
+    body.append("photo_id", choice.dataset.photoChoice);
+    body.append("left", String(width > height ? (1 - height / width) / 2 : 0));
+    body.append("top", String(height > width ? (1 - width / height) / 2 : 0));
+    body.append("size", "1");
+    fetch(`/dogs/${card.dataset.dog}/cover`, { method: "POST", body })
+      .then((response) => { if (!response.ok) throw new Error(); })
+      .catch(() => {
+        photo.querySelector("[data-photo-shown]").outerHTML = before;
+        boardToast("The photo didn't save. Check the connection and try again.");
+      });
+  }));
+  spot.addEventListener("click", () => open(spotSheet, spot, 0));
+  spotSheet.querySelectorAll("[data-spot-choice]").forEach((choice) => choice.addEventListener("click", () => pick(choice.dataset.spotChoice)));
+  spotSheet.querySelector("[data-spot-add]").addEventListener("click", () => pick(spotSheet.querySelector("[data-spot-new]").value));
+  spotSheet.querySelector("[data-spot-new]").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); pick(event.target.value); } });
+  spotSheet.querySelector("[data-sheet-done]").addEventListener("click", () => close(spotSheet, spot, 0, () => {}));
+  spotSheet.addEventListener("click", (event) => { if (event.target === spotSheet) spotSheet.close(); });
   paper.addEventListener("click", () => open(paperSheet, paper, -2));
   dates.addEventListener("click", () => open(datesSheet, dates, -90));
   paperSheet.querySelector("[data-sheet-done]").addEventListener("click", () => close(paperSheet, paper, -2, fillPaper));

@@ -4,9 +4,9 @@
 <a class="back" href="{{ next }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ "Feeding" if next.startswith("/?") or next == "/" else "Back" }}</a>
 <h1>{{ dog.name }}'s card</h1>
 {% set thumb = dog_thumb_map([dog.id]).get(dog.id) %}
-<form method="post" action="/dogs/{{ dog.id }}/feeding" class="board-page fridge" data-fridge>
+<form method="post" action="/dogs/{{ dog.id }}/feeding" class="board-page fridge" data-fridge data-dog="{{ dog.id }}">
   <input type="hidden" name="next" value="{{ next }}">
-  <p class="muted fridge-hint">Tap a tab to stick it on the card, the paper to write what it eats, and the dates to change the stay.</p>
+  <p class="muted fridge-hint">Tap a tab to stick it on the card, the paper to write what it eats, the photo to pick another, the spot to move it, and the dates to change the stay.</p>
   <div class="fridge-stage">
     <div class="fridge-card">
       <div class="fridge-tabs-on" data-tabs="on" aria-label="Tabs on the card">
@@ -15,8 +15,8 @@
       <button type="button" class="fridge-paper" data-paper aria-label="Write what {{ dog.name }} eats"><span data-paper-text>{{ instructions or "Tap to write what " ~ dog.name ~ " eats" }}</span></button>
       <div class="fridge-body">
         <button type="button" class="fridge-dates" data-dates-open aria-label="Change the stay dates"><span data-dates-text>{{ stay_range(dog.arrival.isoformat() if dog.arrival else None, dog.departure.isoformat() if dog.departure else None) if dog.arrival or dog.departure else "Add dates" }}</span></button>
-        {% if thumb %}<img class="fridge-photo" src="{{ small_url(thumb) }}" alt="">{% else %}<span class="fridge-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
-        <span class="fridge-name"><strong>{{ dog.name }}</strong><span class="fridge-spot" data-spot-text>{{ dog.section or "No spot yet" }}</span></span>
+        <button type="button" class="fridge-photo-button" data-photo-open aria-label="Choose {{ dog.name }}'s photo">{% if thumb %}<img class="fridge-photo" src="{{ small_url(thumb) }}" alt="" data-photo-shown>{% else %}<span class="fridge-photo kc-photo-empty" data-photo-shown><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}</button>
+        <span class="fridge-name"><strong>{{ dog.name }}</strong><button type="button" class="fridge-spot" data-spot-open aria-label="Change {{ dog.name }}'s spot"><span data-spot-text>{{ dog.section or "No spot yet" }}</span></button></span>
       </div>
     </div>
     <div class="fridge-tabs-off" data-tabs="off" aria-label="Tabs to add">
@@ -32,6 +32,24 @@
     <div class="fridge-sheet-buttons"><button type="button" class="primary" data-sheet-done>Put it on the card</button></div>
   </dialog>
 
+  <dialog class="fridge-sheet fridge-photo-sheet" data-photo-sheet aria-label="{{ dog.name }}'s photo">
+    <p class="fridge-sheet-title">Pick {{ dog.name }}'s photo</p>
+    {% if photos %}
+    <div class="fridge-photos">{% for photo in photos %}<button type="button" class="fridge-photo-choice" data-photo-choice="{{ photo.id }}" data-w="{{ photo.width }}" data-h="{{ photo.height }}"{% if photo.id == dog.cover_photo_id %} aria-pressed="true"{% endif %}><img src="{{ small_url(photo.thumb_key) }}" alt="" loading="lazy"></button>{% endfor %}</div>
+    {% else %}
+    <p class="muted">There are no photos of {{ dog.name }} in the gallery yet. Once some are added, you can pick one here.</p>
+    {% endif %}
+    <div class="fridge-sheet-buttons"><button type="button" class="button" data-sheet-done>Cancel</button></div>
+  </dialog>
+
+  <dialog class="fridge-sheet fridge-spot-sheet" data-spot-sheet aria-label="Where {{ dog.name }} stays">
+    <p class="fridge-sheet-title">Where does {{ dog.name }} stay?</p>
+    <input type="hidden" name="zone" value="{{ dog.section }}" data-spot-value>
+    <div class="fridge-spots">{% for zone in zones %}<button type="button" class="fridge-spot-choice" data-spot-choice="{{ zone }}"{% if zone == dog.section %} aria-pressed="true"{% endif %}>{{ zone }}</button>{% endfor %}</div>
+    <div class="add-row"><input data-spot-new placeholder="New spot" autocomplete="off" aria-label="New spot"><button type="button" class="button" data-spot-add>Use it</button></div>
+    <div class="fridge-sheet-buttons"><button type="button" class="button" data-sheet-done>Cancel</button></div>
+  </dialog>
+
   <dialog class="fridge-sheet fridge-date-sheet" data-dates-sheet aria-label="{{ dog.name }}'s stay">
     <p class="fridge-sheet-title">{{ dog.name }}'s stay</p>
     <div class="task-fields">
@@ -40,8 +58,6 @@
       <label>Goes home<input type="date" name="departure" value="{{ dog.departure.isoformat() if dog.departure else '' }}"></label>
       <label>At<input type="time" name="departure_time" value="{{ dog.departure_time.strftime('%H:%M') if dog.departure_time else '' }}"></label>
     </div>
-    <label>Spot<input name="zone" value="{{ dog.section }}" list="zones" placeholder="Holiday Room, #2, Husky Yard" autocomplete="off"></label>
-    <datalist id="zones">{% for zone in zones %}<option value="{{ zone }}">{% endfor %}</datalist>
     <label>Always remember<textarea name="feed_note" rows="2" placeholder="Pill first, food an hour later">{{ dog.feed_note }}</textarea></label>
     <label class="fridge-check"><input type="checkbox" name="eats_last" value="1"{% if dog.eats_last %} checked{% endif %}> Feed last in the round</label>
     <div class="fridge-sheet-buttons"><button type="button" class="primary" data-sheet-done>Put the card back</button></div>
