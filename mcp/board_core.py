@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 
 MEALS = {"am": "Morning", "pm": "Evening"}
-STATUSES = {"pending": "To feed", "ready": "Ready to carry", "fed": "Fed"}
+STATUSES = {"pending": "To feed", "ready": "Ready to carry", "fed": "Fed", "skipped": "Didn't eat"}
 COLUMNS = {"todo": "To do", "doing": "Doing", "done": "Done"}
 KINDS = {"food": "Food", "medicine": "Medicine", "extra": "Extra"}
 FLAG_COLORS = ["blue", "lavender", "pink", "orange", "green", "yellow"]
@@ -259,7 +259,82 @@ def item_line(item: dict):
     return f"{item['spot']} · {words}" if item["spot"] and words else item["spot"] or words
 
 
-def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None, eats_last: bool | None = None, by: str = ""):
+MEAL_WORDS = {"am": r"morning|am|a\.m\.|breakfast", "pm": r"evening|pm|p\.m\.|dinner|supper|night", "both": r"each meal|every meal|both meals|both|am and pm|am ?/ ?pm|x ?2|2 ?x(?: ?(?:a )?day)?|twice(?: a day)?"}
+AMOUNT = re.compile(r"(?i)^((?:half of\s+)?(?:\d+(?:[.,]\d+)?(?:\s+\d+/\d+)?|\d+/\d+|½|¼|¾|one|two|three|half|a)(?:\s+(?:cups?|patty|patties|pills?|tablets?|capsules?|scoops?|cans?|bags?|tbsp|tsp|ml|g|grams?|pieces?|portions?|handfuls?|slices?|treats?|drops?))?)(?:\s+(.*))?$")
+MEDICINE = re.compile(r"(?i)\b(pills?|tablets?|capsules?|medicine|meds|medication|4cyte|drops)\b")
+
+
+def sheet_text(items: list[dict]):
+    lines, used = [], set()
+    for index, item in enumerate(items):
+        if index in used:
+            continue
+        twin = next((other for other, match in enumerate(items) if other not in used and other != index and item["meal"] == "am" and match["meal"] == "pm" and all(match[key] == item[key] for key in ("kind", "spot", "amount", "what", "note", "unsure"))), None)
+        if twin is not None:
+            used.add(twin)
+        label = "Each meal" if twin is not None else MEALS[item["meal"]]
+        head = f"{label}, {item['spot']}" if item["spot"] else label
+        words = " ".join(part for part in (item["amount"], item["what"]) if part)
+        if item["kind"] == "medicine" and not MEDICINE.search(words):
+            words += " (medicine)"
+        if item["kind"] == "extra":
+            words += " (extra)"
+        tail = (f". Note: {item['note']}" if item["note"] else "") + (f". Check with Lisa: {item['unsure']}" if item["unsure"] else "")
+        lines.append(f"{head}: {words}{tail}")
+    return "\n".join(lines)
+
+
+def read_sheet(instructions: str):
+    items = []
+    for raw in instructions.splitlines():
+        line = raw.strip().lstrip("-•*").strip()
+        if not line:
+            continue
+        unsure, note = "", ""
+        found = re.search(r"(?i)\.?\s*check with lisa:?\s*(.*)$", line)
+        if found:
+            unsure, line = found.group(1).strip() or "Check with Lisa", line[:found.start()].strip()
+        found = re.search(r"(?i)\.?\s*note:\s*(.*)$", line)
+        if found:
+            note, line = found.group(1).strip(), line[:found.start()].strip()
+        meals, spot = [], ""
+        found = re.match(rf"(?i)^({'|'.join(MEAL_WORDS.values())})\s*(?:,\s*([^:]{{1,40}}?))?\s*[:\-–]\s*", line)
+        if found:
+            word = found.group(1).lower()
+            meals = next([key] if key != "both" else ["am", "pm"] for key, pattern in MEAL_WORDS.items() if re.fullmatch(pattern, word))
+            spot, line = (found.group(2) or "").strip(), line[found.end():]
+        else:
+            for key in ("both", "am", "pm"):
+                found = re.search(rf"(?i)\b({MEAL_WORDS[key]})\b\.?", line)
+                if found:
+                    meals = ["am", "pm"] if key == "both" else [key]
+                    if key == "both":
+                        line = (line[:found.start()] + line[found.end():]).strip(" ,.")
+                    break
+        if not spot:
+            found = re.search(r"(?i)(?:\(|\b(?:from|in)\s+)?\b(FR|F[1-6])\b\)?", line)
+            if found:
+                spot, line = found.group(1).upper(), (line[:found.start()] + line[found.end():]).strip(" ,.")
+        kind = "food"
+        if re.search(r"(?i)\s*\(medicine\)$", line):
+            kind, line = "medicine", re.sub(r"(?i)\s*\(medicine\)$", "", line)
+        elif re.search(r"(?i)\s*\(extra\)$", line):
+            kind, line = "extra", re.sub(r"(?i)\s*\(extra\)$", "", line)
+        elif MEDICINE.search(line):
+            kind = "medicine"
+        found = AMOUNT.match(line.strip())
+        amount, what = (found.group(1).strip(), (found.group(2) or "").strip()) if found else ("", line.strip())
+        if not meals and not amount and not spot:
+            meals, kind = ["am", "pm"], "extra" if kind == "food" else kind
+        elif not meals:
+            meals = ["am", "pm"]
+            unsure = unsure or "No meal written, so it shows in both"
+        for meal in meals:
+            items.append({"meal": meal, "kind": kind, "spot": spot, "amount": amount, "what": what, "note": note, "unsure": unsure})
+    return items
+
+
+def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None, eats_last: bool | None = None, by: str = "", instructions: str | None = None):
     before = [f"{MEALS[item['meal']]}: {item_line(item)}" for item in sheet(conn, dog_id)]
     conn.execute(text("DELETE FROM feed_items WHERE dog_id = :id"), {"id": dog_id})
     for position, item in enumerate(items):
@@ -279,7 +354,9 @@ def set_sheet(conn, dog_id: int, items: list[dict], feed_note: str | None = None
             "unsure": (item.get("unsure") or "").strip()[:240],
             "position": position,
         })
-    after = [f"{MEALS[item['meal']]}: {item_line(item)}" for item in sheet(conn, dog_id)]
+    saved = sheet(conn, dog_id)
+    conn.execute(text("UPDATE dogs SET feeding_text = :text WHERE id = :id"), {"text": sheet_text(saved) if instructions is None else instructions.strip(), "id": dog_id})
+    after = [f"{MEALS[item['meal']]}: {item_line(item)}" for item in saved]
     if after != before:
         record_change(conn, by, "feeding", "Feeding sheet now: " + ("; ".join(after) or "empty"), "dog", dog_id, dog_id)
     update_dog(conn, dog_id, feed_note=feed_note, eats_last=eats_last, by=by)

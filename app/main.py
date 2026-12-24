@@ -114,6 +114,9 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS eats_last BOOLEAN NOT NULL DEFAULT false"))
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS assignee VARCHAR(120) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_spot VARCHAR(80) NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feeding_text TEXT NOT NULL DEFAULT ''"))
+    for found in board_core.rows(connection, "SELECT DISTINCT dogs.id FROM dogs JOIN feed_items ON feed_items.dog_id = dogs.id WHERE dogs.feeding_text = ''"):
+        connection.execute(text("UPDATE dogs SET feeding_text = :text WHERE id = :id"), {"text": board_core.sheet_text(board_core.sheet(connection, found["id"])), "id": found["id"]})
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS done_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS planned_at TIME"))
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS repeat VARCHAR(4) NOT NULL DEFAULT ''"))
@@ -928,10 +931,12 @@ async def board_pending_seen(request: Request):
 
 
 @app.post("/board/status", dependencies=[Depends(require_board_writer)])
-def board_status(request: Request, dog_id: int = Form(...), status: str = Form(...), day: str = Form(""), meal: str = Form(""), next: str = Form("/")):
+def board_status(request: Request, dog_id: int = Form(...), status: str = Form(...), day: str = Form(""), meal: str = Form(""), note: str = Form(""), next: str = Form("/")):
     chosen, meal = board_args(request, day, meal)
     with engine.begin() as conn:
         board_core.set_status(conn, chosen, meal, [dog_id], status, actor(request))
+        if status == "skipped" and note.strip():
+            board_core.set_card_note(conn, chosen, meal, dog_id, note, actor(request))
     if "application/json" in request.headers.get("accept", ""):
         return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
@@ -1041,22 +1046,21 @@ def feeding_sheet(request: Request, dog_id: int, next: str = "/", db: Session = 
     with engine.connect() as conn:
         items = board_core.sheet(conn, dog_id)
         zones = board_core.zone_names(conn)
-    return templates.TemplateResponse(request, "feeding.html", {"dog": dog, "items": items, "zones": zones, "meals": board_core.MEALS, "kinds": board_core.KINDS, "flag_colors": board_core.FLAG_COLORS, "flags": board_core.flag_list(dog.flags), "next": next if next.startswith("/") and not next.startswith("//") else "/"})
+        instructions = board_core.rows(conn, "SELECT feeding_text FROM dogs WHERE id = :id", id=dog_id)[0]["feeding_text"]
+    return templates.TemplateResponse(request, "feeding.html", {"dog": dog, "items": items, "instructions": instructions, "zones": zones, "meals": board_core.MEALS, "kinds": board_core.KINDS, "flag_colors": board_core.FLAG_COLORS, "flags": board_core.flag_list(dog.flags), "next": next if next.startswith("/") and not next.startswith("//") else "/"})
 
 
 @app.post("/dogs/{dog_id}/feeding", dependencies=[Depends(require_board_writer)])
 def save_feeding_sheet(
     request: Request,
     dog_id: int,
-    meal: list[str] = Form([]), kind: list[str] = Form([]), spot: list[str] = Form([]), amount: list[str] = Form([]), what: list[str] = Form([]), note: list[str] = Form([]), unsure: list[str] = Form([]),
+    instructions: str = Form(""),
     zone: str = Form(""), flags: list[str] = Form([]), feed_note: str = Form(""), eats_last: str = Form(""), departure: str = Form(""), arrival: str = Form(""), arrival_time: str = Form(""), departure_time: str = Form(""), next: str = Form("/"),
     db: Session = Depends(get_db),
 ):
     get_dog(dog_id, db)
-    rows = [dict(zip(("meal", "kind", "spot", "amount", "what", "note", "unsure"), values)) for values in zip(meal, kind, spot, amount, what, note, unsure)]
-    rows = [row for row in rows if row["amount"].strip() or row["what"].strip() or row["spot"].strip()]
     with engine.begin() as conn:
-        board_core.set_sheet(conn, dog_id, rows, feed_note=feed_note, eats_last=bool(eats_last), by=actor(request))
+        board_core.set_sheet(conn, dog_id, board_core.read_sheet(instructions), feed_note=feed_note, eats_last=bool(eats_last), by=actor(request), instructions=instructions)
         board_core.update_dog(conn, dog_id, zone=zone, flags=flags, departure=departure, arrival=arrival, arrival_time=arrival_time, departure_time=departure_time, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
 

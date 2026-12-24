@@ -1658,3 +1658,27 @@ dialog { overscroll-behavior: contain; }
 .tcard-thaw-mark { background: #2f74c0; color: #fff; }
 .tcard-thaw-mark .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; }
 .tcard-thaw-tag { padding: 2px 8px; border-radius: 999px; background: #2f74c0; color: #fff; font-weight: 700; font-size: 0.8rem; }
+
+/* Didn't eat: its own red look, so the next shift keeps an eye on the dog */
+.board-page { --skip: #b3372f; --skip-tint: #fbe9e7; }
+.kc-skipped .kc-body { background: var(--skip-tint); box-shadow: 0 0 0 3px var(--skip), 0 6px 16px rgba(179, 55, 47, 0.22); }
+.kc-skipped .kc-state { color: var(--skip); }
+.kc-skip-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--skip); font-size: 0.82rem; line-height: 1.25; }
+.board-counts .count-skipped { background: var(--skip-tint); border-color: #f0c9c4; }
+.board-counts .count-skipped strong { color: var(--skip); }
+.status-picker { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 480px) { .status-picker { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.status-picker button[aria-pressed="true"].status-skipped { border-color: var(--skip); background: var(--skip); color: #fff; }
+.skip-note { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--skip-tint); color: var(--skip); }
+.skip-sheet { width: min(420px, calc(100% - 20px)); margin: auto; }
+.skip-sheet h2 { margin: 0 0 12px; }
+.skip-sheet textarea { width: 100%; margin-top: 6px; }
+.skip-buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.skip-buttons button { min-width: 104px; min-height: 48px; }
+
+/* Feeding sheet: one free text field */
+.feeding-text { width: 100%; min-height: 180px; font-size: 1.05rem; line-height: 1.5; }
+.feeding-read-title { margin: 18px 0 8px; font-size: 1rem; }
+.feeding-read { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.feeding-read li { padding: 10px 12px; border-radius: 12px; background: var(--cream); }
+.feeding-read .block { display: block; margin-top: 4px; }

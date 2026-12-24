@@ -27,6 +27,7 @@
       <span class="kc-text">
         <strong>{{ card.name }}</strong>
         {% if card.status and card.status != "pending" %}<span class="kc-state">{% if card.status == "fed" %}<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{% endif %}{{ statuses[card.status] }}</span>{% endif %}
+        {% if card.status == "skipped" and card.card_note %}<span class="kc-skip-note">{{ card.card_note }}</span>{% endif %}
       </span>
       {% if card.flags %}<span class="kc-flags" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
       {% if card.unsure %}<span class="kc-alert"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Check with Lisa</span>{% endif %}
@@ -90,6 +91,7 @@
     <li class="count-pending"><strong>{{ board.counts.pending }}</strong> to feed</li>
     <li class="count-ready"><strong>{{ board.counts.ready }}</strong> ready to carry</li>
     <li class="count-fed"><strong>{{ board.counts.fed }}</strong> fed</li>
+    {% if board.counts.skipped %}<li class="count-skipped"><strong>{{ board.counts.skipped }}</strong> didn't eat</li>{% endif %}
   </ul>
 
 
@@ -142,11 +144,16 @@
     {% if card.status and can_edit and live %}
     <div class="status-picker" role="group" aria-label="Status">
       {% for key, label in statuses.items() %}
+      {% if key == "skipped" %}
+      <button type="button" class="status-skipped" data-card-open="skip-{{ card.dog_id }}"{% if card.status == key %} aria-pressed="true"{% endif %}>{{ label }}</button>
+      {% else %}
       <form method="post" action="/board/status"><input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="{{ key }}">
         <button type="submit" class="status-{{ key }}"{% if card.status == key %} aria-pressed="true"{% endif %}>{{ label }}</button></form>
+      {% endif %}
       {% endfor %}
     </div>
     {% endif %}
+    {% if card.status == "skipped" and card.card_note %}<p class="skip-note"><strong>Didn't eat:</strong> {{ card.card_note }}</p>{% endif %}
     {% if card.updated_by and card.status %}<p class="muted small-text">Last change by {{ card.updated_by }}{% if card.updated_at %} at {{ card.updated_at|board_time }}{% endif %}.</p>{% endif %}
     {% if can_edit %}
     <form method="post" action="/board/note" class="note-form">
@@ -160,6 +167,17 @@
     </div>
     {% elif card.card_note %}<p class="feed-note">{{ card.card_note }}</p>{% endif %}
   </dialog>
+  {% if card.status and can_edit and live %}
+  <dialog class="card-sheet skip-sheet" id="skip-{{ card.dog_id }}" aria-labelledby="skip-{{ card.dog_id }}-title">
+    <form method="post" action="/board/status">
+      <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="skipped">
+      <h2 id="skip-{{ card.dog_id }}-title">{{ card.name }} didn't eat</h2>
+      <label for="skip-{{ card.dog_id }}-note">What happened?</label>
+      <textarea id="skip-{{ card.dog_id }}-note" name="note" rows="3" placeholder="Didn't touch it, left half…" data-open-focus>{{ card.card_note if card.status == "skipped" else "" }}</textarea>
+      <div class="skip-buttons"><button type="button" class="button" data-card-close>Cancel</button><button type="submit" class="primary">OK</button></div>
+    </form>
+  </dialog>
+  {% endif %}
   {% endfor %}{% endfor %}
 
   {% elif tab == "moves" %}

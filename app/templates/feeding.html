@@ -1,21 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ dog.name }}'s feeding sheet · Happy Tails{% endblock %}
-{% macro row(item, index) %}
-<fieldset class="feeding-row">
-  <legend class="sr-only">Item {{ index + 1 }}</legend>
-  <label>Meal<select name="meal">{% for key, label in meals.items() %}<option value="{{ key }}"{% if item.meal == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-  <label>Kind<select name="kind">{% for key, label in kinds.items() %}<option value="{{ key }}"{% if item.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-  <label>Where<input name="spot" value="{{ item.spot }}" list="spots" placeholder="FR, F1…F6" autocomplete="off"></label>
-  <label>Amount, this meal<input name="amount" value="{{ item.amount }}" placeholder="1 cup, 1 patty" autocomplete="off"></label>
-  <label class="wide-field">What<input name="what" value="{{ item.what }}" placeholder="kibble, raw patty, pill" autocomplete="off"></label>
-  <label class="wide-field">Note<input name="note" value="{{ item.note }}" autocomplete="off"></label>
-  <label class="wide-field">Still to check<input name="unsure" value="{{ item.unsure }}" placeholder="Leave empty when it's confirmed" autocomplete="off"></label>
-</fieldset>
-{% endmacro %}
 {% block content %}
 <a class="back" href="{{ next }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ "Feeding" if next.startswith("/?") or next == "/" else "Back" }}</a>
 <h1>{{ dog.name }}'s feeding sheet</h1>
-<p class="muted">Write the amount for one meal, so nobody has to work out what "x2" means. To take a line out, empty its Where, Amount and What.</p>
 <form method="post" action="/dogs/{{ dog.id }}/feeding">
   <input type="hidden" name="next" value="{{ next }}">
   <section class="card">
@@ -38,9 +25,17 @@
   </section>
   <section class="card">
     <h2>What it eats</h2>
-    <datalist id="spots">{% for spot in ["FR", "F1", "F2", "F3", "F4", "F5", "F6"] %}<option value="{{ spot }}">{% endfor %}</datalist>
-    {% for item in items %}{{ row(item, loop.index0) }}{% endfor %}
-    {% for extra in range(3) %}{{ row({"meal": "am" if extra == 0 else "pm", "kind": "food", "spot": "", "amount": "", "what": "", "note": "", "unsure": ""}, items|length + extra) }}{% endfor %}
+    <label for="instructions" class="sr-only">Feeding instructions</label>
+    <textarea id="instructions" name="instructions" class="feeding-text" rows="8" placeholder="Write it any way you like. For example:&#10;Morning, F1: 1 cup kibble&#10;Evening, FR: 1 raw patty&#10;Pill before breakfast">{{ instructions }}</textarea>
+    <p class="muted small-text">One thing per line. Say the meal (morning, evening, x2 or each meal) and where it's kept (FR, F1 to F6) and the board reads it. "x2" means that amount at each meal. Anything unclear shows on the card as Check with Lisa.</p>
+    {% if items %}
+    <h3 class="feeding-read-title">What the board shows</h3>
+    <ul class="feeding-read">
+      {% for key, label in meals.items() %}{% set lines = items|selectattr("meal", "equalto", key)|list %}
+      <li><strong>{{ label }}</strong>{% if lines %}{% for item in lines %}<span class="block">{% if item.spot %}<span class="kc-tag">{{ item.spot }}</span> {% endif %}{{ item.amount }} {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="muted"> · {{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="unsure block">Check with Lisa: {{ item.unsure }}</span>{% endif %}</span>{% endfor %}{% else %}<span class="muted block">Nothing</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </section>
   <div class="actions"><button class="primary" type="submit">Save feeding sheet</button></div>
 </form>

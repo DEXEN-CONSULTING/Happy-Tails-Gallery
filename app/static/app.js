@@ -1449,7 +1449,7 @@ document.querySelectorAll("form[data-board-form]").forEach((form) => {
       card.classList.add("kc-fed");
       if (!calm) back.animate([{ transform: "perspective(900px) rotateY(-90deg)" }, { transform: "perspective(900px) rotateY(8deg)", offset: 0.7 }, { transform: "perspective(900px) rotateY(0)" }], { duration: 380, easing: "ease-out" });
     };
-    bump(".count-ready", -1);
+    bump(card.classList.contains("kc-skipped") ? ".count-skipped" : ".count-ready", -1);
     bump(".count-fed", 1);
     if (calm) swap();
     else face.animate([{ transform: "perspective(900px) rotateY(0)" }, { transform: "perspective(900px) rotateY(90deg)" }], { duration: 200, easing: "ease-in" }).finished.then(swap);
