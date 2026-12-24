@@ -230,11 +230,6 @@ def start_brief():
     brief.start()
 
 
-@app.get("/brief/preview", dependencies=[Depends(require_admin)])
-def brief_preview():
-    return brief.preview()
-
-
 @app.on_event("startup")
 def make_small_photos():
     threading.Thread(target=storage.fill_minis, daemon=True).start()
@@ -261,6 +256,11 @@ def require_admin(request: Request):
 def require_staff(request: Request):
     if not request.session.get("admin") and not request.session.get("staff"):
         raise HTTPException(status_code=303, headers={"Location": "/login"})
+
+
+@app.get("/brief/preview", dependencies=[Depends(require_admin)])
+def brief_preview():
+    return brief.preview()
 
 
 def setting(name: str, db: Session, default: str = ""):
