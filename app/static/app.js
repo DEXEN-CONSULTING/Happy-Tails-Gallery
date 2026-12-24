@@ -1898,3 +1898,181 @@ document.querySelectorAll("[data-fridge]").forEach((card) => {
   datesSheet.addEventListener("close", fillDates);
   [paperSheet, datesSheet].forEach((sheet) => sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.querySelector("[data-sheet-done]").click(); }));
 });
+
+document.querySelectorAll("dialog[data-kcs]").forEach((sheet) => {
+  const dog = sheet.dataset.kcs;
+  const meal = sheet.dataset.meal;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let state = null;
+  let dirty = false;
+  const load = async () => {
+    if (state) return state;
+    const response = await fetch(`/dogs/${dog}/card`, { headers: { accept: "application/json" } });
+    if (!response.ok) throw new Error();
+    state = await response.json();
+    return state;
+  };
+  const appear = (element) => {
+    element.hidden = false;
+    if (!calm) element.animate([{ opacity: 0, transform: "translateY(-10px) scale(0.98)" }, { opacity: 1, transform: "none" }], { duration: 220, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+  };
+  const panels = [...sheet.querySelectorAll("[data-kcs-panel]")];
+  const paper = sheet.querySelector("[data-kcs-paper]");
+  const closePanels = () => {
+    panels.forEach((panel) => { panel.hidden = true; });
+    if (paper) paper.hidden = false;
+  };
+  const make = (tag, className, text) => Object.assign(document.createElement(tag), className ? { className } : {}, text ? { textContent: text } : {});
+  const apply = (next) => {
+    state = next;
+    dirty = true;
+    sheet.querySelector("[data-kcs-dates]").textContent = next.dates;
+    sheet.querySelector("[data-kcs-zone]").textContent = next.zone || "No spot yet";
+    const tabs = sheet.querySelector("[data-kcs-tabs]");
+    tabs.querySelectorAll("[data-kcs-flag]").forEach((tab) => tab.remove());
+    const add = tabs.querySelector("[data-kcs-add]");
+    next.flags.forEach((flag) => {
+      const tab = make("button", `flag flag-${flag} fridge-tab`);
+      tab.type = "button";
+      tab.dataset.kcsFlag = flag;
+      tab.setAttribute("aria-label", `Take off the ${flag} tab`);
+      add.before(tab);
+    });
+    const list = paper.querySelector(".kcs-lines") || make("ul", "kcs-lines");
+    list.replaceChildren(...next.lines[meal].map((item) => {
+      const line = make("li", `feed-${item.kind}`);
+      if (item.spot) { line.append(make("span", "kcs-at", item.spot), " "); }
+      line.append(`${item.amount} ${item.what}`.trim());
+      if (item.kind === "medicine") line.append(" ", make("span", "kc-tag kc-tag-med", "Medicine"));
+      if (item.note) line.append(make("span", "kcs-small", item.note));
+      if (item.unsure) line.append(make("span", "kcs-unsure", `Check with Lisa: ${item.unsure}`));
+      return line;
+    }));
+    paper.querySelectorAll(":scope > .kcs-small").forEach((note) => { if (!note.closest(".kcs-lines")) note.remove(); });
+    if (!list.parentElement) paper.querySelector(".kcs-paper-title").after(list);
+    if (!next.lines[meal].length) list.replaceChildren(make("li", "kcs-small", `Nothing this ${meal === "am" ? "morning" : "evening"}.`));
+  };
+  const save = async (fields) => {
+    const body = new FormData();
+    Object.entries(fields).forEach(([key, value]) => [].concat(value).forEach((item) => body.append(key, item)));
+    const response = await fetch(`/dogs/${dog}/card`, { method: "POST", body, headers: { accept: "application/json" } }).catch(() => null);
+    if (!response || !response.ok) { boardToast("That didn't save. Check the connection and try again."); return false; }
+    apply(await response.json());
+    return true;
+  };
+  const open = async (name) => {
+    closePanels();
+    const panel = sheet.querySelector(`[data-kcs-panel="${name}"]`);
+    try { await load(); } catch { boardToast("Couldn't load the card. Check the connection."); return; }
+    if (name === "dates") ["arrival", "departure", "arrival_time", "departure_time"].forEach((key) => { panel.querySelector(`[name=${key}]`).value = state[key]; });
+    if (name === "paper") {
+      panel.querySelector("[name=instructions]").value = state.instructions;
+      panel.querySelector("[name=feed_note]").value = state.feed_note;
+      panel.querySelector("[name=eats_last]").checked = state.eats_last;
+      paper.hidden = true;
+    }
+    if (name === "spot") {
+      const spots = panel.querySelector("[data-kcs-spots]");
+      spots.replaceChildren(...state.zones.map((zone) => {
+        const choice = make("button", "fridge-spot-choice", zone);
+        choice.type = "button";
+        choice.setAttribute("aria-pressed", String(zone === state.zone));
+        choice.addEventListener("click", async () => { if (await save({ zone })) closePanels(); });
+        return choice;
+      }));
+    }
+    if (name === "photo") {
+      const grid = panel.querySelector("[data-kcs-photos]");
+      panel.querySelector("[data-kcs-no-photos]").hidden = state.photos.length > 0;
+      grid.replaceChildren(...state.photos.map((photo) => {
+        const choice = make("button", "fridge-photo-choice");
+        choice.type = "button";
+        choice.setAttribute("aria-pressed", String(photo.id === state.cover));
+        const image = make("img");
+        image.src = photo.thumb;
+        image.alt = "";
+        image.loading = "lazy";
+        choice.append(image);
+        choice.addEventListener("click", async () => {
+          const body = new FormData();
+          body.append("photo_id", photo.id);
+          body.append("left", String(photo.w > photo.h ? (1 - photo.h / photo.w) / 2 : 0));
+          body.append("top", String(photo.h > photo.w ? (1 - photo.w / photo.h) / 2 : 0));
+          body.append("size", "1");
+          const response = await fetch(`/dogs/${dog}/cover`, { method: "POST", body }).catch(() => null);
+          if (!response || !response.ok) { boardToast("The photo didn't save. Check the connection and try again."); return; }
+          const shown = sheet.querySelector("[data-kcs-photo]");
+          const fresh = make("img", "fridge-photo");
+          fresh.src = photo.thumb;
+          fresh.alt = "";
+          fresh.dataset.kcsPhoto = "";
+          shown.replaceWith(fresh);
+          if (!calm) fresh.animate([{ transform: "scale(0.6) rotate(-8deg)", opacity: 0.4 }, { transform: "scale(1.08)", offset: 0.7 }, { transform: "none", opacity: 1 }], { duration: 480, easing: "ease-out" });
+          state.cover = photo.id;
+          dirty = true;
+          closePanels();
+        });
+        return choice;
+      }));
+    }
+    appear(panel);
+    panel.querySelector("textarea, input")?.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+  };
+  sheet.querySelectorAll("[data-kcs-open]").forEach((button) => button.addEventListener("click", () => open(button.dataset.kcsOpen)));
+  sheet.querySelectorAll("[data-kcs-cancel]").forEach((button) => button.addEventListener("click", closePanels));
+  sheet.querySelectorAll("[data-kcs-save]").forEach((button) => button.addEventListener("click", async () => {
+    const kind = button.dataset.kcsSave;
+    const panel = button.closest("[data-kcs-panel]");
+    const fields = kind === "dates" ? Object.fromEntries(["arrival", "departure", "arrival_time", "departure_time"].map((key) => [key, panel.querySelector(`[name=${key}]`).value]))
+      : kind === "spot" ? { zone: panel.querySelector("[data-kcs-new-spot]").value.trim() }
+      : { instructions: panel.querySelector("[name=instructions]").value, feed_note: panel.querySelector("[name=feed_note]").value, eats_last: panel.querySelector("[name=eats_last]").checked ? "1" : "0" };
+    if (kind === "spot" && !fields.zone) return;
+    button.disabled = true;
+    const done = await save(fields);
+    button.disabled = false;
+    if (done) {
+      closePanels();
+      if (kind === "paper" && !calm) paper.animate([{ transform: "rotate(-0.6deg) translateY(-14px) scale(1.02)", opacity: 0.6 }, { transform: "rotate(-0.6deg)", opacity: 1 }], { duration: 320, easing: "cubic-bezier(0.34, 1.3, 0.64, 1)" });
+    }
+  }));
+  const tabs = sheet.querySelector("[data-kcs-tabs]");
+  const palette = sheet.querySelector("[data-kcs-palette]");
+  const add = sheet.querySelector("[data-kcs-add]");
+  const setFlags = async (flags) => save({ flags, flags_set: "1" });
+  if (tabs && palette && add) {
+    add.addEventListener("click", async () => {
+      if (!palette.hidden) { palette.hidden = true; add.setAttribute("aria-expanded", "false"); return; }
+      try { await load(); } catch { return; }
+      palette.querySelectorAll("[data-kcs-pick]").forEach((pick) => { pick.hidden = state.flags.includes(pick.dataset.kcsPick); });
+      palette.hidden = false;
+      add.setAttribute("aria-expanded", "true");
+      if (!calm) [...palette.querySelectorAll("[data-kcs-pick]:not([hidden])")].forEach((pick, index) => pick.animate([{ opacity: 0, transform: "translateY(16px) rotate(-6deg)" }, { opacity: 1, transform: "none" }], { duration: 260, delay: index * 40, easing: "cubic-bezier(0.34, 1.4, 0.64, 1)", fill: "backwards" }));
+    });
+    palette.addEventListener("click", async (event) => {
+      const pick = event.target.closest("[data-kcs-pick]");
+      if (!pick) return;
+      const from = pick.getBoundingClientRect();
+      if (!calm) await palette.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-6px)" }], { duration: 140, easing: "ease-in" }).finished;
+      palette.hidden = true;
+      if (!(await setFlags([...state.flags, pick.dataset.kcsPick]))) return;
+      const landed = tabs.querySelector(`[data-kcs-flag="${pick.dataset.kcsPick}"]`);
+      if (landed && !calm) { const to = landed.getBoundingClientRect(); landed.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) rotate(-10deg) scale(1.1)` }, { transform: "translateY(-8px)", offset: 0.75 }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(0.34, 1.3, 0.64, 1)" }); }
+      palette.hidden = true;
+      add.setAttribute("aria-expanded", "false");
+    });
+    tabs.addEventListener("click", async (event) => {
+      const tab = event.target.closest("[data-kcs-flag]");
+      if (!tab) return;
+      try { await load(); } catch { return; }
+      if (!calm) await tab.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-30px) rotate(12deg)", opacity: 0 }], { duration: 220, easing: "ease-in" }).finished;
+      if (!(await setFlags(state.flags.filter((flag) => flag !== tab.dataset.kcsFlag)))) tab.style.opacity = "";
+      palette.querySelectorAll("[data-kcs-pick]").forEach((pick) => { pick.hidden = state.flags.includes(pick.dataset.kcsPick); });
+    });
+  }
+  sheet.addEventListener("close", () => {
+    closePanels();
+    if (palette) palette.hidden = true;
+    if (dirty) { sessionStorage.setItem("board-scroll", String(window.scrollY)); location.reload(); }
+  });
+});

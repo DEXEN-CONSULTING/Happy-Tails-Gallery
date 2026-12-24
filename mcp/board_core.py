@@ -501,6 +501,7 @@ def build_board(conn, day: date, meal: str, cover=None):
             "name": dog["name"],
             "zone": dog["section"] or NO_ZONE,
             "flags": flags,
+            "own_flags": flag_list(dog["flags"]),
             "leaving_today": leaving,
             "arrived_today": dog["arrival"] == day,
             "arrival": dog["arrival"].isoformat() if dog["arrival"] else None,

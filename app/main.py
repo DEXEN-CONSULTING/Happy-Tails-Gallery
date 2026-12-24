@@ -882,7 +882,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         "shift_days": shift_days, "crew": crew, "me": request.session.get("person") or "", "history": history,
         "can_edit": can_edit_board(request), "changes": pending, "changed": changed,
         "board": board, "early": early, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
-        "meals": board_core.MEALS, "statuses": board_core.STATUSES, "repeats": board_core.REPEATS, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
+        "meals": board_core.MEALS, "statuses": board_core.STATUSES, "flag_colors": board_core.FLAG_COLORS, "repeats": board_core.REPEATS, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
     })
@@ -965,6 +965,40 @@ def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), 
     if "application/json" in request.headers.get("accept", ""):
         return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
+
+
+def card_state(dog_id: int, db: Session):
+    dog = get_dog(dog_id, db)
+    with engine.connect() as conn:
+        found = board_core.rows(conn, "SELECT flags, section, arrival, departure, arrival_time, departure_time, feed_note, eats_last, feeding_text FROM dogs WHERE id = :id", id=dog_id)[0]
+        items = board_core.sheet(conn, dog_id)
+        zones = board_core.zone_names(conn)
+    return {
+        "flags": board_core.flag_list(found["flags"]), "zone": found["section"], "zones": zones,
+        "arrival": found["arrival"].isoformat() if found["arrival"] else "", "departure": found["departure"].isoformat() if found["departure"] else "",
+        "arrival_time": found["arrival_time"].strftime("%H:%M") if found["arrival_time"] else "", "departure_time": found["departure_time"].strftime("%H:%M") if found["departure_time"] else "",
+        "dates": stay_range(found["arrival"], found["departure"]) if found["arrival"] or found["departure"] else "No dates",
+        "feed_note": found["feed_note"], "eats_last": bool(found["eats_last"]), "instructions": found["feeding_text"],
+        "lines": {meal: [{key: item[key] for key in ("kind", "spot", "amount", "what", "note", "unsure")} for item in items if item["meal"] == meal] for meal in board_core.MEALS},
+        "cover": dog.cover_photo_id, "photos": [{"id": photo.id, "thumb": storage.small_url(photo.thumb_key), "w": photo.width, "h": photo.height} for photo in dog.photos[:48]],
+    }
+
+
+@app.get("/dogs/{dog_id}/card", dependencies=[Depends(require_board_writer)])
+def card_read(dog_id: int, db: Session = Depends(get_db)):
+    return card_state(dog_id, db)
+
+
+@app.post("/dogs/{dog_id}/card", dependencies=[Depends(require_board_writer)])
+def card_write(request: Request, dog_id: int, flags: list[str] = Form([]), flags_set: str = Form(""), zone: str | None = Form(None), arrival: str | None = Form(None), departure: str | None = Form(None), arrival_time: str | None = Form(None), departure_time: str | None = Form(None), feed_note: str | None = Form(None), eats_last: str | None = Form(None), instructions: str | None = Form(None), db: Session = Depends(get_db)):
+    get_dog(dog_id, db)
+    with engine.begin() as conn:
+        if instructions is not None:
+            board_core.set_sheet(conn, dog_id, board_core.read_sheet(instructions), feed_note=feed_note, eats_last=eats_last == "1" if eats_last is not None else None, by=actor(request), instructions=instructions)
+        board_core.update_dog(conn, dog_id, zone=zone, flags=flags if flags_set else None, arrival=arrival, departure=departure, arrival_time=arrival_time, departure_time=departure_time,
+                              feed_note=feed_note if instructions is None else None, eats_last=(eats_last == "1") if eats_last is not None and instructions is None else None, by=actor(request))
+    db.expire_all()
+    return card_state(dog_id, db)
 
 
 @app.post("/board/finish-round", dependencies=[Depends(require_board_writer)])

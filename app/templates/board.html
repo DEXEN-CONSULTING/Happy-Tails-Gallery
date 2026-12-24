@@ -128,28 +128,68 @@
   {% endif %}
 
   {% for lane in board.zones %}{% for card in lane.cards if card.eats_now %}
-  <dialog class="card-sheet kcs" id="card-{{ card.dog_id }}" aria-labelledby="card-{{ card.dog_id }}-name">
+  <dialog class="card-sheet kcs" id="card-{{ card.dog_id }}" aria-labelledby="card-{{ card.dog_id }}-name" data-kcs="{{ card.dog_id }}" data-meal="{{ meal }}">
     <button type="button" class="bround kcs-close" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     <div class="kcs-grid">
       <div class="kcs-left">
+        {% set edit = can_edit %}
         <div class="fridge-card kcs-card">
-          {% if card.flags %}<div class="fridge-tabs-on" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }} fridge-tab"></span>{% endfor %}</div>{% endif %}
+          <div class="fridge-tabs-on kcs-tabs" data-kcs-tabs>
+            {% for flag in card.flags %}{% if edit and not (flag == "blue" and card.leaving_today and "blue" not in card.own_flags) %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-kcs-flag="{{ flag }}" aria-label="Take off the {{ flag }} tab"></button>{% else %}<span class="flag flag-{{ flag }} fridge-tab" aria-hidden="true"></span>{% endif %}{% endfor %}
+            {% if edit %}<button type="button" class="kcs-tab-add" data-kcs-add aria-label="Add a tab" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>{% endif %}
+          </div>
+          {% if edit %}<div class="kcs-palette" data-kcs-palette hidden>{% for flag in flag_colors %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-kcs-pick="{{ flag }}" aria-label="Stick the {{ flag }} tab on"></button>{% endfor %}</div>{% endif %}
           <div class="fridge-body kcs-body kcs-{{ card.status or 'off' }}">
-            <span class="fridge-dates"><span>{% if card.arrival or card.departure %}{{ stay_range(card.arrival, card.departure) }}{% else %}No dates{% endif %}</span></span>
-            {% if card.thumb_key %}<img class="fridge-photo" src="{{ small_url(card.thumb_key) }}" alt="">{% else %}<span class="fridge-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
-            <span class="fridge-name"><strong id="card-{{ card.dog_id }}-name">{{ card.name }}</strong><span class="kcs-spot">{{ card.zone }}</span>
+            {% if edit %}<button type="button" class="fridge-dates" data-kcs-open="dates" aria-label="Change the stay dates">{% else %}<span class="fridge-dates">{% endif %}<span data-kcs-dates>{% if card.arrival or card.departure %}{{ stay_range(card.arrival, card.departure) }}{% else %}No dates{% endif %}</span>{% if edit %}</button>{% else %}</span>{% endif %}
+            {% if edit %}<button type="button" class="fridge-photo-button" data-kcs-open="photo" aria-label="Choose {{ card.name }}'s photo">{% endif %}{% if card.thumb_key %}<img class="fridge-photo" src="{{ small_url(card.thumb_key) }}" alt="" data-kcs-photo>{% else %}<span class="fridge-photo kc-photo-empty" data-kcs-photo><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}{% if edit %}</button>{% endif %}
+            <span class="fridge-name"><strong id="card-{{ card.dog_id }}-name">{{ card.name }}</strong>{% if edit %}<button type="button" class="kcs-spot kcs-spot-button" data-kcs-open="spot" aria-label="Change {{ card.name }}'s spot"><span data-kcs-zone>{{ card.zone }}</span></button>{% else %}<span class="kcs-spot">{{ card.zone }}</span>{% endif %}
               <span class="kcs-facts">{% if card.leaving_today %}Goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}{% elif card.departure %}Goes home {{ card.departure|board_date }}{% endif %}{% if card.arrived_today %} · Arrived today{% endif %}{% if card.eats_last %} · Eats last{% endif %}</span>
             </span>
           </div>
         </div>
+        {% if edit %}
+        <div class="kcs-edit" data-kcs-panel="dates" hidden>
+          <p class="kcs-edit-title">Stay</p>
+          <div class="task-fields">
+            <label>Arrives<input type="date" name="arrival"></label>
+            <label>At<input type="time" name="arrival_time"></label>
+            <label>Goes home<input type="date" name="departure"></label>
+            <label>At<input type="time" name="departure_time"></label>
+          </div>
+          <div class="kcs-edit-buttons"><button type="button" class="button" data-kcs-cancel>Cancel</button><button type="button" class="primary" data-kcs-save="dates">Save</button></div>
+        </div>
+        <div class="kcs-edit" data-kcs-panel="spot" hidden>
+          <p class="kcs-edit-title">Where does {{ card.name }} stay?</p>
+          <div class="fridge-spots" data-kcs-spots></div>
+          <div class="add-row"><input data-kcs-new-spot placeholder="New spot" autocomplete="off" aria-label="New spot"><button type="button" class="button" data-kcs-save="spot">Use it</button></div>
+          <div class="kcs-edit-buttons"><button type="button" class="button" data-kcs-cancel>Cancel</button></div>
+        </div>
+        <div class="kcs-edit" data-kcs-panel="photo" hidden>
+          <p class="kcs-edit-title">Pick {{ card.name }}'s photo</p>
+          <div class="fridge-photos" data-kcs-photos></div>
+          <p class="muted" data-kcs-no-photos hidden>There are no photos of {{ card.name }} in the gallery yet.</p>
+          <div class="kcs-edit-buttons"><button type="button" class="button" data-kcs-cancel>Cancel</button></div>
+        </div>
+        {% endif %}
         {% set found = changed.get("dog:" ~ card.dog_id, []) %}{% if found %}<div class="sheet-changes">{{ change_lines(found) }}{{ seen_form(found) }}</div>{% endif %}
-        <div class="kcs-paper">
+        <div class="kcs-paper" data-kcs-paper>
+          {% if can_edit %}<button type="button" class="kcs-paper-edit" data-kcs-open="paper" aria-label="Write what {{ card.name }} eats"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>{% endif %}
           <p class="kcs-paper-title">{{ meals[meal] }}</p>
           {% if card.feed %}
           <ul class="kcs-lines">{% for item in card.feed %}<li class="feed-{{ item.kind }}">{% if item.spot %}<span class="kcs-at">{{ item.spot }}</span> {% endif %}{{ item.amount }} {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="kcs-small">{{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="kcs-unsure">Check with Lisa: {{ item.unsure }}</span>{% endif %}</li>{% endfor %}</ul>
           {% else %}<p class="kcs-small">Nothing this {{ "morning" if meal == "am" else "evening" }}.</p>{% endif %}
           {% if card.other_meal %}<p class="kcs-small">{{ "Evening" if meal == "am" else "Morning" }}: {{ card.other_meal|join(", ") }}</p>{% endif %}
         </div>
+        {% if can_edit %}
+        <div class="kcs-paper kcs-paper-writing" data-kcs-panel="paper" hidden>
+          <label class="kcs-paper-title" for="kcs-text-{{ card.dog_id }}">What {{ card.name }} eats</label>
+          <textarea id="kcs-text-{{ card.dog_id }}" name="instructions" rows="6" placeholder="Morning, F1: 1 cup kibble&#10;Evening, FR: 1 raw patty"></textarea>
+          <p class="kcs-hint">One thing per line, with the meal (morning, evening, x2 or each meal) and where it's kept. "x2" means that amount at each meal.</p>
+          <label class="kcs-hint-label">Always remember<input name="feed_note" placeholder="Pill first, food an hour later" autocomplete="off"></label>
+          <label class="fridge-check"><input type="checkbox" name="eats_last" value="1"> Feed last in the round</label>
+          <div class="kcs-edit-buttons"><button type="button" class="button" data-kcs-cancel>Cancel</button><button type="button" class="primary" data-kcs-save="paper">Put it on the card</button></div>
+        </div>
+        {% endif %}
         {% if card.feed_note %}<p class="feed-note">{{ card.feed_note }}</p>{% endif %}
         {% if card.needs_restock %}<p class="small-text kcs-thaw"><svg class="icon inline" aria-hidden="true"><use href="#i-snow"/></svg> Served from the FR: move one portion from F6 to FR after.</p>{% endif %}
       </div>
@@ -176,7 +216,6 @@
           <div class="add-row"><input id="note-{{ card.dog_id }}" name="note" value="{{ card.card_note }}" placeholder="Didn't finish, left half" autocomplete="off"><button type="submit" class="button">Save</button></div>
         </form>
         <div class="actions kcs-actions">
-          <a class="button" href="/dogs/{{ card.dog_id }}/feeding?next={{ back|urlencode }}"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit card</a>
           <a class="button" href="/dogs/{{ card.dog_id }}"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>Dog page</a>
         </div>
         {% elif card.card_note %}<p class="feed-note">{{ card.card_note }}</p>{% endif %}
