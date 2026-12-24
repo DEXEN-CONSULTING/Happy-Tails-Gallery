@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ title }}</title>
+</head>
+<body style="margin:0;background:#f7f3ec;font-family:Poppins,Helvetica,Arial,sans-serif;color:#2b2d29">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="width:100%;max-width:560px;border-radius:14px;overflow:hidden">
+<tr><td bgcolor="#2f4a3c" style="padding:24px 28px;text-align:center">
+<div style="font-family:'Libre Caslon Text',Georgia,serif;font-size:24px;font-weight:700;letter-spacing:3px;color:#f7f3ec">HAPPY TAILS</div>
+<div style="margin-top:6px;font-size:11px;font-weight:600;letter-spacing:3px;color:#c4a06a">PET RESORT &amp; CAMP · MUSKOKA</div>
+</td></tr>
+<tr><td style="padding:28px 28px 32px 28px;font-size:16px;line-height:1.55">
+<div style="font-size:22px;font-weight:600;color:#2f4a3c;margin-bottom:12px">{{ title }}</div>
+{% if body %}<p style="margin:0 0 12px 0">{{ body }}</p>{% endif %}
+{% if post %}
+<div style="font-size:12px;font-weight:600;letter-spacing:2px;color:#7e602f">{{ post.kind | upper }}</div>
+{% if post.image %}<img src="{{ post.image }}" alt="" style="display:block;width:100%;height:auto;border-radius:10px;margin:8px 0 14px 0">{% endif %}
+<div style="color:#5e6259;font-size:15px;white-space:pre-line">{{ post.caption }}</div>
+{% endif %}
+{% if form %}
+<form method="post" action="/brief/action">
+<input type="hidden" name="t" value="{{ form.token }}">
+{% if not form.approve %}
+<label for="note" style="display:block;margin:18px 0 6px 0;font-weight:600">What should change? <span style="font-weight:400;color:#5e6259">(optional)</span></label>
+<textarea id="note" name="note" maxlength="200" rows="3" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #7d8b95;border-radius:10px;font:inherit;font-size:16px"></textarea>
+{% endif %}
+<button type="submit" style="margin-top:18px;width:100%;min-height:52px;border:2px solid #2f4a3c;border-radius:10px;background:{{ '#2f4a3c' if form.approve else '#ffffff' }};color:{{ '#f7f3ec' if form.approve else '#2f4a3c' }};font:600 17px Poppins,Helvetica,Arial,sans-serif">{{ "Approve this post" if form.approve else "Reject this post" }}</button>
+</form>
+{% else %}
+<p style="margin-top:20px"><a href="{{ review_url }}" style="color:#7e602f;font-weight:600">Open the review page</a></p>
+{% endif %}
+</td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

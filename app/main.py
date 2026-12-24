@@ -29,7 +29,7 @@ from starlette.middleware.sessions import SessionMiddleware
 sys.path.append(str(Path(__file__).resolve().parent.parent / "mcp"))
 
 import board_core
-from app import board_seed, storage
+from app import board_seed, brief, storage
 from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, UploadEvent, Visit, engine
 
 BASE_DIR = Path(__file__).parent
@@ -163,6 +163,7 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
+app.include_router(brief.router)
 templates.env.globals["photo_url"] = storage.url
 templates.env.globals["small_url"] = storage.small_url
 templates.env.globals["asset_version"] = ASSET_VERSION
@@ -222,6 +223,16 @@ def backfill_upload_log():
 @app.on_event("startup")
 def wake_recognizer():
     start_recognizer()
+
+
+@app.on_event("startup")
+def start_brief():
+    brief.start()
+
+
+@app.get("/brief/preview", dependencies=[Depends(require_admin)])
+def brief_preview():
+    return brief.preview()
 
 
 @app.on_event("startup")
