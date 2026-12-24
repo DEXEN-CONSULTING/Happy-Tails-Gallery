@@ -1458,9 +1458,9 @@ document.querySelectorAll("form[data-board-form]").forEach((form) => {
   });
 });
 
-document.querySelectorAll(".status-picker form").forEach((form) => {
+document.querySelectorAll(".status-picker form, .skip-sheet form").forEach((form) => {
   form.addEventListener("submit", () => {
-    if (form.querySelector("[name=status]")?.value === "fed") sessionStorage.setItem("board-flip", form.querySelector("[name=dog_id]").value);
+    if (["fed", "skipped"].includes(form.querySelector("[name=status]")?.value)) sessionStorage.setItem("board-flip", form.querySelector("[name=dog_id]").value);
   });
 });
 
@@ -1468,7 +1468,7 @@ document.querySelectorAll(".status-picker form").forEach((form) => {
   const flipped = sessionStorage.getItem("board-flip");
   if (!flipped) return;
   sessionStorage.removeItem("board-flip");
-  const card = document.querySelector(`.kc-fed[data-dog="${flipped}"]`);
+  const card = document.querySelector(`.kc-fed[data-dog="${flipped}"], .kc-skipped[data-dog="${flipped}"]`);
   if (card) card.classList.add("kc-flip-in");
 })();
 
@@ -2082,5 +2082,18 @@ document.querySelectorAll("form[data-out-form][data-out-early]").forEach((form) 
   form.addEventListener("change", () => {
     detail.required = form.querySelector("[name=reason]:checked")?.value === "Something else";
     detail.placeholder = detail.required ? "Tell the team what happened" : "Owner picked up early, wrong date on the card…";
+  });
+});
+
+document.querySelectorAll("dialog[data-unseen]").forEach((sheet) => {
+  sheet.addEventListener("close", () => {
+    const ids = sheet.dataset.unseen.split(",").map(Number).filter(Boolean);
+    if (!ids.length) return;
+    delete sheet.dataset.unseen;
+    fetch("/board/pending/seen", { method: "POST", keepalive: true, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ ids }) }).catch(() => {});
+    sheet.querySelectorAll(".kcs-changed").forEach((part) => part.classList.remove("kcs-changed"));
+    const card = document.querySelector(`.kc[data-dog="${sheet.dataset.kcs}"]`);
+    card?.classList.remove("is-changed");
+    ids.forEach((id) => document.querySelector(`.pending-changes [data-change="${id}"]`)?.remove());
   });
 });

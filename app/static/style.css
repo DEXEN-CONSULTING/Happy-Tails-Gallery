@@ -1861,3 +1861,9 @@ dialog { overscroll-behavior: contain; }
 .out-reason { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 600; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
 .out-reason:has(input:checked) { border-color: #1e5a85; background: #eaf3fb; }
 .out-sheet textarea { width: 100%; margin-top: 6px; }
+
+/* Didn't eat flips like Fed; what changed is outlined in blue inside the card */
+.kc-skipped .kc-back .kc-body { background: var(--skip-tint); box-shadow: 0 0 0 3px var(--skip), 0 6px 16px rgba(179, 55, 47, 0.22); }
+.kc-skip-mark { background: var(--skip); }
+.kc-back .kc-text { display: grid; gap: 2px; min-width: 0; }
+.kcs-changed { outline: 3px solid var(--change); outline-offset: 4px; border-radius: 6px; box-shadow: 0 0 0 7px rgba(47, 116, 224, 0.12); transition: outline-color 0.4s ease, box-shadow 0.4s ease; }
