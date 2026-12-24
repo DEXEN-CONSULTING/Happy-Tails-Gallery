@@ -707,7 +707,7 @@ def move_done(dog, kind: str, day: date, today: date):
     return day == today and not dog["present"]
 
 
-def mark_move(conn, dog_id: int, kind: str, done: bool = True, by: str = "", now: datetime | None = None):
+def mark_move(conn, dog_id: int, kind: str, done: bool = True, by: str = "", now: datetime | None = None, reason: str = ""):
     if kind not in ("arrives", "leaves"):
         raise ValueError("kind is arrives or leaves")
     now = now or local_now(TZ)
@@ -744,7 +744,7 @@ def mark_move(conn, dog_id: int, kind: str, done: bool = True, by: str = "", now
     conn.execute(text(f"UPDATE dogs SET {', '.join(f'{key} = :{key}' for key in changes)} WHERE id = :id"), {**changes, "id": dog_id})
     if done:
         conn.execute(text("INSERT INTO dog_visits (dog_id, action, person) VALUES (:id, :action, :person)"), {"id": dog_id, "action": "check_in" if kind == "arrives" else "check_out", "person": (by or "")[:120]})
-    record_change(conn, by, "in_out", what, "dog", dog_id, dog_id)
+    record_change(conn, by, "in_out", what + (f". Why: {reason.strip()[:300]}" if reason.strip() else ""), "dog", dog_id, dog_id)
     return dog_id
 
 

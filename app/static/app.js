@@ -2076,3 +2076,11 @@ document.querySelectorAll("dialog[data-kcs]").forEach((sheet) => {
     if (dirty) { sessionStorage.setItem("board-scroll", String(window.scrollY)); location.reload(); }
   });
 });
+
+document.querySelectorAll("form[data-out-form][data-out-early]").forEach((form) => {
+  const detail = form.querySelector("[name=detail]");
+  form.addEventListener("change", () => {
+    detail.required = form.querySelector("[name=reason]:checked")?.value === "Something else";
+    detail.placeholder = detail.required ? "Tell the team what happened" : "Owner picked up early, wrong date on the card…";
+  });
+});

@@ -207,6 +207,7 @@
           {% endfor %}
         </div>
         {% elif card.status %}<p class="kcs-status-now">{{ statuses[card.status] }}</p>{% endif %}
+        {% if can_edit and live %}<button type="button" class="kcs-checkout" data-card-open="out-{{ card.dog_id }}"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg><span><strong>Check out</strong><span class="kcs-checkout-sub">{% if card.leaving_today %}Goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}{% elif card.departure %}Due {{ card.departure|board_date }}{% else %}No go-home date{% endif %}</span></span></button>{% endif %}
         {% if card.status == "skipped" and card.card_note %}<p class="skip-note"><strong>Didn't eat:</strong> {{ card.card_note }}</p>{% endif %}
         {% if card.updated_by and card.status %}<p class="muted small-text">Last change by {{ card.updated_by }}{% if card.updated_at %} at {{ card.updated_at|board_time }}{% endif %}.</p>{% endif %}
         {% if can_edit %}
@@ -222,6 +223,27 @@
       </div>
     </div>
   </dialog>
+  {% if can_edit and live %}
+  <dialog class="card-sheet skip-sheet out-sheet" id="out-{{ card.dog_id }}" aria-labelledby="out-{{ card.dog_id }}-title">
+    <form method="post" action="/board/in-out" data-out-form{% if not card.leaving_today %} data-out-early{% endif %}>
+      <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="kind" value="leaves"><input type="hidden" name="done" value="1"><input type="hidden" name="next" value="{{ back }}">
+      <h2 id="out-{{ card.dog_id }}-title">Check out {{ card.name }}?</h2>
+      {% if card.leaving_today %}
+      <p class="muted">{{ card.name }} goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}. This takes {{ card.name }} off the board.</p>
+      {% else %}
+      <p class="muted">{% if card.departure %}{{ card.name }} isn't due to go home until {{ card.departure|board_date }}.{% else %}{{ card.name }} has no go-home date.{% endif %} Why is {{ card.name }} going home now?</p>
+      <div class="out-reasons" role="radiogroup" aria-label="Reason">
+        <label class="out-reason"><input type="radio" name="reason" value="Leaving early" required><span>Leaving early</span></label>
+        <label class="out-reason"><input type="radio" name="reason" value="The dates were wrong"><span>The dates were wrong</span></label>
+        <label class="out-reason"><input type="radio" name="reason" value="Something else"><span>Something else</span></label>
+      </div>
+      <label for="out-{{ card.dog_id }}-detail">Details{% if card.departure %} (optional){% endif %}</label>
+      <textarea id="out-{{ card.dog_id }}-detail" name="detail" rows="2" placeholder="Owner picked up early, wrong date on the card…"></textarea>
+      {% endif %}
+      <div class="skip-buttons"><button type="button" class="button" data-card-close>Cancel</button><button type="submit" class="primary">Check out</button></div>
+    </form>
+  </dialog>
+  {% endif %}
   {% if card.status and can_edit and live %}
   <dialog class="card-sheet skip-sheet" id="skip-{{ card.dog_id }}" aria-labelledby="skip-{{ card.dog_id }}-title">
     <form method="post" action="/board/status">

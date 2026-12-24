@@ -1043,11 +1043,11 @@ def board_move_note(request: Request, dog_id: int = Form(...), note: str = Form(
 
 
 @app.post("/board/in-out", dependencies=[Depends(require_board_writer)])
-def board_in_out(request: Request, dog_id: int = Form(...), kind: str = Form(...), done: str = Form("1"), next: str = Form("/?tab=moves")):
+def board_in_out(request: Request, dog_id: int = Form(...), kind: str = Form(...), done: str = Form("1"), reason: str = Form(""), detail: str = Form(""), next: str = Form("/?tab=moves")):
     if kind not in ("arrives", "leaves"):
         raise HTTPException(status_code=400)
     with engine.begin() as conn:
-        board_core.mark_move(conn, dog_id, kind, done == "1", actor(request), datetime.now(LOCAL_TZ))
+        board_core.mark_move(conn, dog_id, kind, done == "1", actor(request), datetime.now(LOCAL_TZ), reason=": ".join(part for part in (reason.strip(), detail.strip()) if part))
     if "application/json" in request.headers.get("accept", ""):
         return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=moves", status_code=303)

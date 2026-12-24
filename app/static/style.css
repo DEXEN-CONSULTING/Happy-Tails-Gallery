@@ -1847,3 +1847,17 @@ dialog { overscroll-behavior: contain; }
 .kcs-tabs .fridge-tab, .kcs-tab-add { height: 84px; }
 .kcs-palette { top: -34px; }
 .kcs-paper-writing .kcs-edit-buttons button { font-size: 1rem; font-family: "Poppins", sans-serif; }
+
+/* Check out from the card detail */
+.kcs-checkout { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 16px 12px 24px; position: relative; border: 1px solid #d9d9d4; border-radius: 6px; background: #fff; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14); color: var(--ink); text-align: left; transition: transform 0.18s ease, box-shadow 0.18s ease; }
+.kcs-checkout::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: 6px 0 0 6px; background: var(--flag-blue); }
+.kcs-checkout .icon { width: 28px; height: 28px; color: #1e5a85; flex: none; }
+.kcs-checkout > span { display: grid; gap: 2px; }
+.kcs-checkout strong { font-size: 1.1rem; }
+.kcs-checkout-sub { font-size: 0.88rem; color: var(--muted); }
+.kcs-checkout:hover { transform: translateY(-2px) rotate(-0.4deg); box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18); }
+@media (max-width: 899px) { .kcs-checkout { order: 3; } }
+.out-reasons { display: grid; gap: 8px; margin: 4px 0 12px; }
+.out-reason { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); font-weight: 600; cursor: pointer; transition: border-color 0.15s ease, background-color 0.15s ease; }
+.out-reason:has(input:checked) { border-color: #1e5a85; background: #eaf3fb; }
+.out-sheet textarea { width: 100%; margin-top: 6px; }
