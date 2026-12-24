@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Best pictures · Happy Tails{% endblock %}
+{% block content %}
+<h1>Best pictures</h1>
+<p class="muted">{% if chosen %}The photos {{ chosen }} liked, the ones the team liked most first.{% else %}The photos the team liked most, first.{% endif %} {{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }}.</p>
+{% if people %}
+<nav class="dog-chips" aria-label="Liked by">
+  <a href="/best" class="dog-chip{% if not chosen %} is-on{% endif %}"{% if not chosen %} aria-current="page"{% endif %}>Everyone</a>
+  {% for row in people %}<a href="/best?by={{ row.person|urlencode }}" class="dog-chip{% if chosen == row.person %} is-on{% endif %}"{% if chosen == row.person %} aria-current="page"{% endif %}>Liked by {{ row.person }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% if dog.photos %}{% include "_gallery.html" %}{% else %}<p class="muted">No likes yet. Open a photo, tap the menu and choose Like.</p>{% endif %}
+{% endblock %}

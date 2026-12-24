@@ -1226,6 +1226,27 @@ def my_likes(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(request, "likes.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "public": True, "everyone": dog_choices(db), "like_roles": " and ".join(role.title() for role in LIKE_PRIORITY_ROLES)})
 
 
+@app.get("/best", dependencies=[Depends(require_viewer)])
+def best_pictures(request: Request, by: str = "", db: Session = Depends(get_db)):
+    people = db.execute(text("SELECT person, count(*) AS likes FROM photo_likes WHERE person <> 'Earlier likes' GROUP BY person ORDER BY lower(person) LIKE 'lisa%' DESC, count(*) DESC, lower(person)")).all()
+    chosen = next((row.person for row in people if row.person == by), "")
+    rows = db.execute(text("SELECT upload_id, photo_id, count(*) AS likes, array_agg(person ORDER BY created_at) FILTER (WHERE person <> 'Earlier likes') AS liked_by, max(created_at) AS latest FROM photo_likes WHERE (CAST(:by AS TEXT) = '' OR coalesce(upload_id, -photo_id) IN (SELECT coalesce(upload_id, -photo_id) FROM photo_likes WHERE person = :by)) GROUP BY upload_id, photo_id ORDER BY count(*) DESC, max(created_at) DESC LIMIT 300"), {"by": chosen}).all()
+    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_([row.upload_id for row in rows if row.upload_id] or [-1]), Upload.archived_at.is_(None)))}
+    loose = {photo.id: photo for photo in db.scalars(select(Photo).options(selectinload(Photo.dog)).where(Photo.id.in_([row.photo_id for row in rows if row.photo_id and not row.upload_id] or [-1]), Photo.archived_at.is_(None)))}
+    names = {}
+    for row in db.execute(text("SELECT p.upload_id, d.name FROM dog_photos p JOIN dogs d ON d.id = p.dog_id WHERE p.upload_id = ANY(:ids) AND p.archived_at IS NULL ORDER BY p.id"), {"ids": list(uploads) or [-1]}):
+        names.setdefault(row.upload_id, []).append(row.name)
+    photos = []
+    for row in rows:
+        image = uploads.get(row.upload_id) if row.upload_id else loose.get(row.photo_id)
+        if image is None:
+            continue
+        dogs = ", ".join(dict.fromkeys(names.get(row.upload_id, []))) if row.upload_id else image.dog.name
+        image.names = f"{row.likes} like{'' if row.likes == 1 else 's'}" + (f" · {dogs}" if dogs else "")
+        photos.append(image)
+    return templates.TemplateResponse(request, "best.html", {"dog": SimpleNamespace(name="Happy Tails", photos=photos), "photo_groups": [("Most liked first", photos)] if photos else [], "people": people, "chosen": chosen, "public": True, "everyone": dog_choices(db) if request.session.get("admin") or request.session.get("staff") else []})
+
+
 @app.get("/group-photos", dependencies=[Depends(require_viewer)])
 def group_photos(request: Request, db: Session = Depends(get_db)):
     many = select(Face.upload_id).where(Face.upload_id.is_not(None), Face.excluded == "").group_by(Face.upload_id).having(func.count(Face.id) >= MANY_DOGS)

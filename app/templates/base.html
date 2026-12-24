@@ -78,6 +78,7 @@
             {% if request.session.admin %}<a href="/display"><svg class="icon" aria-hidden="true"><use href="#i-board"/></svg>Live screen</a>{% endif %}
             <a href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>All dogs</a>
             <a href="/photos"><svg class="icon" aria-hidden="true"><use href="#i-image"/></svg>All photos</a>
+            <a href="/best"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>Best pictures</a>
             {% if not request.session.guest %}<a href="/likes"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>My likes</a>{% endif %}
             {% if request.session.guest %}
             <a href="/albums"><svg class="icon" aria-hidden="true"><use href="#i-album"/></svg>Albums</a>
