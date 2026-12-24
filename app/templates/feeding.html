@@ -2,41 +2,61 @@
 {% block title %}{{ dog.name }}'s feeding sheet · Happy Tails{% endblock %}
 {% block content %}
 <a class="back" href="{{ next }}"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>{{ "Feeding" if next.startswith("/?") or next == "/" else "Back" }}</a>
-<h1>{{ dog.name }}'s feeding sheet</h1>
-<form method="post" action="/dogs/{{ dog.id }}/feeding">
+<h1>{{ dog.name }}'s card</h1>
+{% set thumb = dog_thumb_map([dog.id]).get(dog.id) %}
+<form method="post" action="/dogs/{{ dog.id }}/feeding" class="board-page fridge" data-fridge>
   <input type="hidden" name="next" value="{{ next }}">
-  <section class="card">
-    <h2>On the board</h2>
-    <label for="zone">Spot</label>
-    <input id="zone" name="zone" value="{{ dog.section }}" list="zones" placeholder="Holiday Room, #2, Husky Yard" autocomplete="off">
-    <datalist id="zones">{% for zone in zones %}<option value="{{ zone }}">{% endfor %}</datalist>
-    <p class="small-text"><strong>Card flags</strong></p>
-    <div class="flag-picker">{% for flag in flag_colors %}<label><input type="checkbox" name="flags" value="{{ flag }}"{% if flag in flags %} checked{% endif %}><span class="flag-dot flag-{{ flag }}" aria-hidden="true"></span>{{ flag|capitalize }}</label>{% endfor %}</div>
-    <p class="muted small-text">Blue shows by itself on the day the dog goes home.</p>
+  <p class="muted fridge-hint">Tap a tab to stick it on the card, the paper to write what it eats, and the dates to change the stay.</p>
+  <div class="fridge-stage">
+    <div class="fridge-card">
+      <div class="fridge-tabs-on" data-tabs="on" aria-label="Tabs on the card">
+        {% for flag in flag_colors if flag in flags %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-tab aria-label="Take off the {{ flag }} tab"><input type="checkbox" name="flags" value="{{ flag }}" checked hidden></button>{% endfor %}
+      </div>
+      <button type="button" class="fridge-paper" data-paper aria-label="Write what {{ dog.name }} eats"><span data-paper-text>{{ instructions or "Tap to write what " ~ dog.name ~ " eats" }}</span></button>
+      <div class="fridge-body">
+        <button type="button" class="fridge-dates" data-dates-open aria-label="Change the stay dates"><span data-dates-text>{{ stay_range(dog.arrival.isoformat() if dog.arrival else None, dog.departure.isoformat() if dog.departure else None) if dog.arrival or dog.departure else "Add dates" }}</span></button>
+        {% if thumb %}<img class="fridge-photo" src="{{ small_url(thumb) }}" alt="">{% else %}<span class="fridge-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+        <span class="fridge-name"><strong>{{ dog.name }}</strong><span class="fridge-spot" data-spot-text>{{ dog.section or "No spot yet" }}</span></span>
+      </div>
+    </div>
+    <div class="fridge-tabs-off" data-tabs="off" aria-label="Tabs to add">
+      {% for flag in flag_colors if flag not in flags %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-tab aria-label="Stick the {{ flag }} tab on"><input type="checkbox" name="flags" value="{{ flag }}" hidden></button>{% endfor %}
+    </div>
+  </div>
+  <p class="muted small-text fridge-hint">The blue tab also shows by itself on the day the dog goes home.</p>
+
+  <dialog class="fridge-sheet fridge-paper-sheet" data-paper-sheet aria-label="What {{ dog.name }} eats">
+    <label for="instructions" class="fridge-sheet-title">What {{ dog.name }} eats</label>
+    <textarea id="instructions" name="instructions" class="feeding-text" rows="9" placeholder="Write it any way you like. For example:&#10;Morning, F1: 1 cup kibble&#10;Evening, FR: 1 raw patty&#10;Pill before breakfast">{{ instructions }}</textarea>
+    <p class="muted small-text">One thing per line, with the meal (morning, evening, x2 or each meal) and where it's kept (FR, F1 to F6). "x2" means that amount at each meal. Anything unclear shows as Check with Lisa.</p>
+    <div class="fridge-sheet-buttons"><button type="button" class="primary" data-sheet-done>Put it on the card</button></div>
+  </dialog>
+
+  <dialog class="fridge-sheet fridge-date-sheet" data-dates-sheet aria-label="{{ dog.name }}'s stay">
+    <p class="fridge-sheet-title">{{ dog.name }}'s stay</p>
     <div class="task-fields">
       <label>Arrives<input type="date" name="arrival" value="{{ dog.arrival.isoformat() if dog.arrival else '' }}"></label>
       <label>At<input type="time" name="arrival_time" value="{{ dog.arrival_time.strftime('%H:%M') if dog.arrival_time else '' }}"></label>
       <label>Goes home<input type="date" name="departure" value="{{ dog.departure.isoformat() if dog.departure else '' }}"></label>
       <label>At<input type="time" name="departure_time" value="{{ dog.departure_time.strftime('%H:%M') if dog.departure_time else '' }}"></label>
     </div>
-    <label for="feed_note" class="small-text"><strong>Always remember</strong></label>
-    <textarea id="feed_note" name="feed_note" placeholder="Pill first, food an hour later">{{ dog.feed_note }}</textarea>
-    <label class="flag-picker"><span><input type="checkbox" name="eats_last" value="1"{% if dog.eats_last %} checked{% endif %}> Feed last in the round</span></label>
-  </section>
+    <label>Spot<input name="zone" value="{{ dog.section }}" list="zones" placeholder="Holiday Room, #2, Husky Yard" autocomplete="off"></label>
+    <datalist id="zones">{% for zone in zones %}<option value="{{ zone }}">{% endfor %}</datalist>
+    <label>Always remember<textarea name="feed_note" rows="2" placeholder="Pill first, food an hour later">{{ dog.feed_note }}</textarea></label>
+    <label class="fridge-check"><input type="checkbox" name="eats_last" value="1"{% if dog.eats_last %} checked{% endif %}> Feed last in the round</label>
+    <div class="fridge-sheet-buttons"><button type="button" class="primary" data-sheet-done>Put the card back</button></div>
+  </dialog>
+
+  <div class="actions"><button class="primary" type="submit">Save card</button></div>
+  {% if items %}
   <section class="card">
-    <h2>What it eats</h2>
-    <label for="instructions" class="sr-only">Feeding instructions</label>
-    <textarea id="instructions" name="instructions" class="feeding-text" rows="8" placeholder="Write it any way you like. For example:&#10;Morning, F1: 1 cup kibble&#10;Evening, FR: 1 raw patty&#10;Pill before breakfast">{{ instructions }}</textarea>
-    <p class="muted small-text">One thing per line. Say the meal (morning, evening, x2 or each meal) and where it's kept (FR, F1 to F6) and the board reads it. "x2" means that amount at each meal. Anything unclear shows on the card as Check with Lisa.</p>
-    {% if items %}
     <h3 class="feeding-read-title">What the board shows</h3>
     <ul class="feeding-read">
       {% for key, label in meals.items() %}{% set lines = items|selectattr("meal", "equalto", key)|list %}
       <li><strong>{{ label }}</strong>{% if lines %}{% for item in lines %}<span class="block">{% if item.spot %}<span class="kc-tag">{{ item.spot }}</span> {% endif %}{{ item.amount }} {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="muted"> · {{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="unsure block">Check with Lisa: {{ item.unsure }}</span>{% endif %}</span>{% endfor %}{% else %}<span class="muted block">Nothing</span>{% endif %}</li>
       {% endfor %}
     </ul>
-    {% endif %}
   </section>
-  <div class="actions"><button class="primary" type="submit">Save feeding sheet</button></div>
+  {% endif %}
 </form>
 {% endblock %}

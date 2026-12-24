@@ -1786,3 +1786,60 @@ document.querySelectorAll("[data-feed-drag]").forEach((steel) => {
   });
   document.addEventListener("touchmove", (event) => { if (dragging) event.preventDefault(); }, { passive: false });
 });
+
+document.querySelectorAll("[data-fridge]").forEach((card) => {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const on = card.querySelector('[data-tabs="on"]');
+  const off = card.querySelector('[data-tabs="off"]');
+  card.querySelectorAll("[data-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const box = tab.querySelector("input");
+      const from = tab.getBoundingClientRect();
+      box.checked = !box.checked;
+      const color = box.value;
+      (box.checked ? on : off).append(tab);
+      tab.setAttribute("aria-label", box.checked ? `Take off the ${color} tab` : `Stick the ${color} tab on`);
+      if (calm) return;
+      const to = tab.getBoundingClientRect();
+      tab.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) rotate(${box.checked ? -12 : 12}deg) scale(1.1)` }, { transform: `translateY(${box.checked ? -10 : 0}px) rotate(0) scale(1.05)`, offset: 0.75 }, { transform: getComputedStyle(tab).transform === "none" ? "none" : getComputedStyle(tab).transform }], { duration: 520, easing: "cubic-bezier(0.34, 1.3, 0.64, 1)" });
+    });
+  });
+  const open = (sheet, trigger, turn) => {
+    sheet.showModal();
+    sheet.querySelector("textarea, input")?.focus({ preventScroll: true });
+    if (calm) return;
+    const from = trigger.getBoundingClientRect();
+    const to = sheet.getBoundingClientRect();
+    const scale = Math.max(0.08, from.width / to.width);
+    sheet.animate([{ transform: `translate(${from.left + from.width / 2 - (to.left + to.width / 2)}px, ${from.top + from.height / 2 - (to.top + to.height / 2)}px) scale(${scale}) rotate(${turn}deg)`, opacity: 0.6 }, { transform: "none", opacity: 1 }], { duration: 420, easing: "cubic-bezier(0.25, 1, 0.4, 1.08)" });
+  };
+  const close = (sheet, trigger, turn, after) => {
+    after();
+    if (calm) { sheet.close(); return; }
+    const from = sheet.getBoundingClientRect();
+    const to = trigger.getBoundingClientRect();
+    sheet.animate([{ transform: "none", opacity: 1 }, { transform: `translate(${to.left + to.width / 2 - (from.left + from.width / 2)}px, ${to.top + to.height / 2 - (from.top + from.height / 2)}px) scale(${Math.max(0.08, to.width / from.width)}) rotate(${turn}deg)`, opacity: 0.4 }], { duration: 320, easing: "ease-in" }).finished.then(() => sheet.close());
+  };
+  const paper = card.querySelector("[data-paper]");
+  const paperSheet = card.querySelector("[data-paper-sheet]");
+  const dates = card.querySelector("[data-dates-open]");
+  const datesSheet = card.querySelector("[data-dates-sheet]");
+  const short = (value) => value ? new Date(`${value}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+  const fillPaper = () => {
+    const text = paperSheet.querySelector("textarea").value.trim();
+    paper.querySelector("[data-paper-text]").textContent = text || paper.getAttribute("aria-label").replace("Write", "Tap to write");
+  };
+  const fillDates = () => {
+    const arrive = short(datesSheet.querySelector("[name=arrival]").value);
+    const leave = short(datesSheet.querySelector("[name=departure]").value);
+    dates.querySelector("[data-dates-text]").textContent = arrive || leave ? `${arrive} – ${leave}`.trim() : "Add dates";
+    card.querySelector("[data-spot-text]").textContent = datesSheet.querySelector("[name=zone]").value.trim() || "No spot yet";
+  };
+  paper.addEventListener("click", () => open(paperSheet, paper, -2));
+  dates.addEventListener("click", () => open(datesSheet, dates, -90));
+  paperSheet.querySelector("[data-sheet-done]").addEventListener("click", () => close(paperSheet, paper, -2, fillPaper));
+  datesSheet.querySelector("[data-sheet-done]").addEventListener("click", () => close(datesSheet, dates, -90, fillDates));
+  paperSheet.addEventListener("close", fillPaper);
+  datesSheet.addEventListener("close", fillDates);
+  [paperSheet, datesSheet].forEach((sheet) => sheet.addEventListener("click", (event) => { if (event.target === sheet) sheet.querySelector("[data-sheet-done]").click(); }));
+});

@@ -1687,3 +1687,42 @@ dialog { overscroll-behavior: contain; }
 .round-finish { display: grid; justify-items: center; gap: 6px; margin: 18px auto 6px; text-align: center; }
 .round-finish .primary, .round-finish .button { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 22px; }
 .round-finish p { margin: 0; }
+
+/* Dog's card page: the paper kennel card from the fridge */
+.fridge { display: block; }
+.fridge-hint { margin: 4px 0 12px; }
+.fridge-stage { display: grid; gap: 18px; justify-items: center; padding: 34px 12px 22px; border-radius: 18px; background: var(--steel); background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.35), transparent 60%); }
+@media (min-width: 720px) { .fridge-stage { grid-template-columns: minmax(0, 1fr) auto; align-items: center; justify-items: stretch; padding: 40px 28px 28px; } }
+.fridge-card { position: relative; width: min(100%, 460px); justify-self: center; padding-top: 34px; }
+.fridge-body { position: relative; display: flex; align-items: center; gap: 16px; min-height: 150px; padding: 26px 18px 20px 54px; background: #fff; border: 1px solid #d9d9d4; border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); z-index: 1; }
+.fridge-photo { width: 92px; height: 92px; border-radius: 50%; object-fit: cover; flex: none; border: 2px solid #eee; display: grid; place-items: center; background: #f0f0ec; }
+.fridge-name { display: grid; gap: 4px; min-width: 0; }
+.fridge-name strong { font-size: 1.5rem; overflow-wrap: anywhere; }
+.fridge-spot { font-family: var(--hand); font-size: 1.4rem; color: var(--marker); }
+.fridge-dates { position: absolute; left: 8px; top: 10px; bottom: 10px; width: 30px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-right: 1px dashed #cfcfc8; background: none; border-radius: 4px; cursor: pointer; }
+.fridge-dates span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 0.78rem; font-weight: 700; color: #4b4e48; white-space: nowrap; }
+.fridge-dates:hover, .fridge-dates:focus-visible { background: #f3f6fb; }
+.fridge-tabs-on { position: absolute; top: 0; right: 22px; display: flex; gap: 4px; z-index: 0; min-height: 80px; }
+.fridge-tabs-off { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.4); min-height: 104px; min-width: 120px; align-content: center; }
+@media (min-width: 720px) { .fridge-tabs-off { flex-direction: column; flex-wrap: wrap; max-height: 260px; } }
+.fridge-tab { width: 18px; height: 84px; padding: 0; border: 0; cursor: pointer; transition: transform 0.15s ease; }
+.fridge-tabs-off .fridge-tab { width: 22px; height: 80px; transform: rotate(-4deg); }
+.fridge-tabs-off .fridge-tab:nth-child(even) { transform: rotate(5deg); }
+.fridge-tab:hover { transform: translateY(-4px); }
+.fridge-tab:focus-visible { outline: 3px solid var(--lake); outline-offset: 2px; }
+.fridge-paper { position: absolute; z-index: 2; top: 6px; left: 22%; right: 30%; max-height: 86px; overflow: hidden; padding: 6px 12px 8px; border: 1px solid #e7e1d2; border-radius: 3px; background: #fffdf6; box-shadow: 0 3px 6px rgba(0, 0, 0, 0.16); transform: rotate(-1.5deg); text-align: left; font-family: var(--hand); font-weight: 600; font-size: 1.15rem; line-height: 1.15; color: #263a8f; white-space: pre-line; cursor: pointer; }
+.fridge-paper:hover { transform: rotate(-1.5deg) translateY(-2px); box-shadow: 0 6px 12px rgba(0, 0, 0, 0.18); }
+.fridge-paper span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.fridge-card:has(.fridge-paper) .fridge-body { padding-top: 70px; }
+.fridge-sheet { width: min(520px, calc(100% - 20px)); max-height: calc(100dvh - 30px); overflow-y: auto; margin: auto; padding: 18px; border: 0; color: var(--ink); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35); }
+.fridge-sheet::backdrop { background: rgba(20, 24, 20, 0.45); }
+.fridge-paper-sheet { background: #fffdf6; border-radius: 4px; background-image: repeating-linear-gradient(to bottom, transparent 0 31px, rgba(38, 58, 143, 0.12) 31px 32px); }
+.fridge-paper-sheet textarea { width: 100%; border: 0; background: transparent; font-family: var(--hand); font-size: 1.4rem; line-height: 32px; color: #263a8f; resize: vertical; box-shadow: none; }
+.fridge-paper-sheet textarea:focus { outline: none; }
+.fridge-date-sheet { background: #fff; border-radius: 10px; gap: 12px; }
+.fridge-date-sheet[open] { display: grid; }
+.fridge-sheet-title { margin: 0 0 8px; font-weight: 700; font-size: 1.15rem; display: block; }
+.fridge-sheet-buttons { display: flex; justify-content: flex-end; margin-top: 12px; }
+.fridge-sheet-buttons .primary { min-height: 50px; padding: 0 20px; }
+.fridge-check { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.fridge + .actions, .fridge .actions { margin-top: 16px; }
