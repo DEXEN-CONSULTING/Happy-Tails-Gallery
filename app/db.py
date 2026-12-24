@@ -158,6 +158,7 @@ class Upload(Base):
     keep_id: Mapped[int | None] = mapped_column()
     liked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    old_import: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fix_detail: Mapped[str] = mapped_column(Text, default="", server_default="")
     plain_web_key: Mapped[str] = mapped_column(String(300), default="", server_default="")

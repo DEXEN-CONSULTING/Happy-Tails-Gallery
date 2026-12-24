@@ -100,6 +100,8 @@ with engine.begin() as connection:
     for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
+    for column in ("old_import BOOLEAN NOT NULL DEFAULT false", "photo_date TIMESTAMP WITH TIME ZONE", "date_source VARCHAR(20) NOT NULL DEFAULT ''"):
+        connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     for column in ("fix_checked_at TIMESTAMP WITH TIME ZONE", "fixed_at TIMESTAMP WITH TIME ZONE", "fix_detail TEXT NOT NULL DEFAULT ''", "plain_web_key VARCHAR(300) NOT NULL DEFAULT ''", "plain_thumb_key VARCHAR(300) NOT NULL DEFAULT ''"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     for column in ("quality_hidden_at TIMESTAMP WITH TIME ZONE", "quality_reason VARCHAR(20) NOT NULL DEFAULT ''", "quality_checked_at TIMESTAMP WITH TIME ZONE", "dog_focus REAL", "dog_share REAL", "dog_area REAL"):
@@ -1771,7 +1773,7 @@ def note_upload(db: Session, batch: str, upload_id, filename: str, event: str, d
     print(f"upload batch={batch or '-'} file={filename!r} upload={upload_id or '-'} event={event} {detail}".rstrip(), flush=True)
 
 
-def store_upload(upload_file: UploadFile, status: str, db: Session, batch: str = "", person: str = ""):
+def store_upload(upload_file: UploadFile, status: str, db: Session, batch: str = "", person: str = "", old: bool = False):
     filename = Path(upload_file.filename or "photo.jpg").name
     data = upload_file.file.read()
     digest = hashlib.sha256(data).hexdigest()
@@ -1801,6 +1803,7 @@ def store_upload(upload_file: UploadFile, status: str, db: Session, batch: str =
         taken_at=trusted_date(taken),
         camera_taken_at=taken,
         status=status,
+        old_import=old,
     )
     try:
         storage.put(upload.original_key, data, upload.content_type)
@@ -1823,12 +1826,12 @@ def upload_batch(request: Request, batch: str):
 
 
 @app.post("/inbox", dependencies=[Depends(require_staff)])
-def inbox_upload(request: Request, files: list[UploadFile], batch: str = Form(""), index: int = Form(0), total: int = Form(0), db: Session = Depends(get_db)):
+def inbox_upload(request: Request, files: list[UploadFile], batch: str = Form(""), index: int = Form(0), total: int = Form(0), old: str = Form(""), db: Session = Depends(get_db)):
     batch, person = upload_batch(request, batch), actor(request)
     if index == 1 and not db.scalar(select(UploadEvent.id).where(UploadEvent.batch == batch, UploadEvent.event == "started")):
         note_upload(db, batch, None, "", "started", f"{total} photo{'' if total == 1 else 's'} chosen", person)
         db.commit()
-    results = [store_upload(upload_file, "pending", db, batch, person) for upload_file in files]
+    results = [store_upload(upload_file, "pending", db, batch, person, old == "1") for upload_file in files]
     added = sum(new for _, new in results)
     return JSONResponse({"added": added, "duplicates": len(files) - added, "of": [upload.id for upload, new in results if not new], "batch": batch})
 

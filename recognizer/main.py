@@ -3,6 +3,7 @@ import os
 import threading
 import time
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 import boto3
 import cv2
@@ -69,6 +70,12 @@ REFERENCE_WEIGHT = float(os.getenv("REFERENCE_WEIGHT", "0.7"))
 BACKGROUND_BATCH = int(os.getenv("BACKGROUND_BATCH", "200"))
 SHARPNESS_VERSION = 2
 QUALITY_GATE = os.getenv("QUALITY_GATE", "measure")
+STAY_FILTER = os.getenv("STAY_FILTER", "on") == "on"
+STAY_MARGIN_DAYS = int(os.getenv("STAY_MARGIN_DAYS", "1"))
+CAMERA_TRUST_DAYS = float(os.getenv("CAMERA_TRUST_DAYS", "14"))
+BATCH_SPREAD_HOURS = float(os.getenv("BATCH_SPREAD_HOURS", "48"))
+TIME_ZONE = os.getenv("TIME_ZONE", "America/Toronto")
+LOCAL_TZ = ZoneInfo(TIME_ZONE)
 QUALITY_BATCH = int(os.getenv("QUALITY_BATCH", "200"))
 QUALITY_FOCUS = float(os.getenv("QUALITY_FOCUS", "40"))
 QUALITY_SHARE = float(os.getenv("QUALITY_SHARE", "0.3"))
@@ -875,6 +882,79 @@ def lookalike_recheck(connection, refs, twins, match):
         print(f"look-alike photos sent to the swipe count={len(items)}", flush=True)
 
 
+def photo_dates(connection):
+    connection.execute(text("alter table uploads add column if not exists photo_date timestamptz"))
+    connection.execute(text("alter table uploads add column if not exists date_source varchar(20) not null default ''"))
+    connection.execute(text("alter table uploads add column if not exists old_import boolean not null default false"))
+    rows = connection.execute(text("select u.id, u.created_at, u.camera_taken_at, u.old_import, coalesce((select e.batch from upload_events e where e.upload_id = u.id and e.batch <> '' order by e.id limit 1), '') as batch from uploads u where u.status = 'pending' and u.photo_date is null")).all() if events_ready else []
+    batches = {}
+    for row in rows:
+        batches.setdefault(row.batch or f"single {row.id}", []).append(row)
+    for name, members in batches.items():
+        whole = connection.execute(text("select u.created_at, u.camera_taken_at from uploads u where u.id in (select e.upload_id from upload_events e where e.batch = :batch and e.upload_id is not null)"), {"batch": name}).all() if not name.startswith("single ") else [(row.created_at, row.camera_taken_at) for row in members]
+        plausible = lambda camera, uploaded: camera is not None and uploaded - timedelta(days=CAMERA_TRUST_DAYS) <= camera <= uploaded + timedelta(hours=1)
+        odd = [camera for uploaded, camera in whole if camera is not None and not plausible(camera, uploaded)]
+        shift = None
+        if odd and len(odd) >= 0.8 * len(whole) and max(odd) - min(odd) <= timedelta(hours=BATCH_SPREAD_HOURS):
+            shift = max(odd) - min(uploaded for uploaded, _ in whole)
+        for row in members:
+            if row.old_import and row.camera_taken_at is not None:
+                moment, source = row.camera_taken_at, "old_photo"
+            elif plausible(row.camera_taken_at, row.created_at):
+                moment, source = row.camera_taken_at, "camera"
+            elif row.camera_taken_at is not None and shift is not None:
+                moment, source = row.camera_taken_at - shift, "camera_fixed"
+            else:
+                moment, source = row.created_at, "upload"
+            connection.execute(text("update uploads set photo_date = :moment, date_source = :source, taken_at = case when :fixed then :moment else taken_at end where id = :id"), {"moment": moment, "source": source, "fixed": source == "camera_fixed", "id": row.id})
+            if source == "camera_fixed":
+                note(connection, row.id, "date_fixed", f"camera clock was about {abs(shift).days} days {abs(shift).seconds // 3600} h {'behind' if shift < timedelta(0) else 'ahead'} for the whole card; date set to {moment.astimezone(LOCAL_TZ):%b %d %H:%M}")
+            elif source == "upload" and row.camera_taken_at is not None:
+                note(connection, row.id, "date_fixed", f"camera date {row.camera_taken_at.astimezone(LOCAL_TZ):%b %d %Y %H:%M} doesn't fit the upload, so the upload date is used for sorting")
+
+
+def dogs_here(connection, moment, cache):
+    day = moment.astimezone(LOCAL_TZ).date()
+    if day not in cache:
+        cache[day] = set(connection.execute(text("""
+            select d.id
+            from dogs d
+            where (
+                (d.arrival is null or d.arrival - cast(:margin as integer) <= cast(:day as date))
+                and (
+                    d.present
+                    or coalesce(d.departure, (select max(v.created_at at time zone :zone)::date from dog_visits v where v.dog_id = d.id and v.action = 'check_out'), (select max(coalesce(p.taken_at, p.created_at) at time zone :zone)::date from dog_photos p where p.dog_id = d.id)) + cast(:margin as integer) >= cast(:day as date)
+                    or (d.departure is null and not exists (select 1 from dog_visits v where v.dog_id = d.id and v.action = 'check_out') and not exists (select 1 from dog_photos p where p.dog_id = d.id))
+                )
+            )
+            or exists (
+                select 1
+                from faces f
+                join uploads u on u.id = f.upload_id
+                where f.dog_id = d.id
+                    and f.confirmed
+                    and (coalesce(u.photo_date, u.taken_at, u.created_at) at time zone :zone)::date between cast(:day as date) - cast(:margin as integer) and cast(:day as date) + cast(:margin as integer)
+            )
+        """), {"day": day, "margin": STAY_MARGIN_DAYS, "zone": TIME_ZONE}).scalars())
+    return cache[day]
+
+
+def stay_choice(vector, refs, here, match, margin, twins):
+    everyone = best_dog(vector, refs, match, margin, twins)
+    if not STAY_FILTER or not here:
+        return everyone, None
+    present = [ref for ref in refs if ref[0] in here]
+    result = best_dog(vector, present, match, margin, twins)
+    scores = {}
+    for dog_id, ref, _ in refs:
+        scores[dog_id] = max(scores.get(dog_id, -1.0), float(ref @ vector))
+    away = max((dog_id for dog_id in scores if dog_id not in here), key=scores.get, default=None)
+    best_here = max((scores[dog_id] for dog_id in scores if dog_id in here), default=-1.0)
+    if away is not None and scores[away] >= match and scores[away] - best_here >= TIE_GAP:
+        return (None, scores[away], []), away
+    return result, None
+
+
 def best_dog(vector, refs, match, margin, twins=frozenset()):
     if not refs:
         return None, 0.0, []
@@ -1152,7 +1232,9 @@ def run():
                 connection.execute(text("update dog_photos set indexed = true, people = :people where id = :id"), {"people": people, "id": photo.id})
             print(f"indexed photo={photo.id} dogs={len(vectors)} people={people} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
-            uploads = connection.execute(text("select id, web_key from uploads where status = 'pending' order by id")).all()
+            photo_dates(connection)
+            uploads = connection.execute(text("select id, web_key, coalesce(photo_date, created_at) as moment, old_import from uploads where status = 'pending' order by id")).all()
+        stays = {}
         for upload in uploads:
             started = time.perf_counter()
             try:
@@ -1168,9 +1250,13 @@ def run():
                 matched = []
                 for vector, box in zip(vectors if people else [], boxes):
                     connection.execute(text("insert into faces (upload_id, group_key, excluded, score, box, vector, created_at) values (:upload_id, -1, 'person', 0, :box, :vector, now())"), {"upload_id": upload.id, "box": box, "vector": vector.astype(np.float32).tobytes()})
+                here = None if upload.old_import else dogs_here(connection, upload.moment, stays)
+                away_names = []
                 for vector, box in zip(vectors if not people else [], boxes):
-                    dog_id, score, candidates = best_dog(vector, refs, match, margin, twins) if len(vectors) < MANY_DOGS else (None, 0.0, [])
+                    (dog_id, score, candidates), away = stay_choice(vector, refs, here, match, margin, twins) if len(vectors) < MANY_DOGS else ((None, 0.0, []), None)
                     group_key = None if len(vectors) < MANY_DOGS else -2
+                    if away is not None:
+                        away_names.append(away)
                     if dog_id is None and not candidates and group_key is None:
                         sims = [(key, float(ref @ vector)) for key, ref in unnamed]
                         key, sim = max(sims, key=lambda item: item[1], default=(None, 0.0))
@@ -1197,6 +1283,9 @@ def run():
                 asking, waiting = matched.count("ask"), len(vectors) - len(matched) if len(vectors) < MANY_DOGS else 0
                 parts = [f"{len(vectors)} dog{'' if len(vectors) == 1 else 's'} found" if vectors else "no dog found", f"{people} people" if people else "", f"named {', '.join(found)}" if found else "", f"{asking} not sure, sent to the swipe" if asking else "", f"{waiting} unknown, waiting for a name" if waiting else "", "more than one dog, not sorted to a dog and kept in All photos unless the others turn out to be in the background" if len(vectors) >= MANY_DOGS else ""]
                 note(connection, upload.id, "group" if len(vectors) >= MANY_DOGS else "recognized" if found else "swipe" if asking else "unnamed" if waiting else "no_dog", "; ".join(part for part in parts if part))
+                if away_names:
+                    gone = dict(connection.execute(text("select id, name from dogs where id = any(:ids)"), {"ids": away_names}).all())
+                    note(connection, upload.id, "away_lookalike", f"looks like {', '.join(gone.get(dog_id, 'a dog') for dog_id in away_names)}, who wasn't here on {upload.moment.astimezone(LOCAL_TZ):%b %d}; left for a person to name in Unnamed instead of tagging")
             print(f"sorted upload={upload.id} dogs={len(vectors)} people={people} matched={','.join(matched) or '-'} ms={(time.perf_counter() - started) * 1000:.0f}", flush=True)
         with engine.begin() as connection:
             mode = connection.execute(text("select value from recognizer_settings where name = 'people_mode'")).scalar()
@@ -1225,13 +1314,16 @@ def run():
             twins = look_alikes(connection, refs)
             lookalike_recheck(connection, refs, twins, match)
             pack = 0
-            for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
+            stays = {}
+            for face in connection.execute(text("select f.id, f.upload_id, f.vector, f.not_dogs, f.group_key, coalesce(u.photo_date, u.taken_at, u.created_at) as moment, u.old_import, (select count(*) from faces o where o.upload_id = f.upload_id and o.excluded <> 'background') as dogs from faces f join uploads u on u.id = f.upload_id where f.dog_id is null and f.predicted_dog_id is null and f.upload_id is not null and (f.group_key > 0 or f.group_key = -2 or (f.group_key is null and cardinality(f.candidates) > 0))")).all():
                 if face.dogs >= MANY_DOGS:
                     if face.group_key != -2:
                         connection.execute(text("update faces set candidates = '{}', group_key = -2 where id = :id"), {"id": face.id})
                         pack += 1
                     continue
-                dog_id, score, candidates = best_dog(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], match, margin, twins)
+                (dog_id, score, candidates), away = stay_choice(np.frombuffer(face.vector, dtype=np.float32), [ref for ref in refs if ref[0] not in face.not_dogs], None if face.old_import else dogs_here(connection, face.moment, stays), match, margin, twins)
+                if away is not None and face.group_key is None and candidates:
+                    candidates = []
                 if dog_id is not None:
                     connection.execute(text("update faces set dog_id = :dog_id, predicted_dog_id = :dog_id, group_key = null, candidates = '{}', score = :score where id = :id"), {"dog_id": dog_id, "score": score, "id": face.id})
                     link(connection, face.upload_id, dog_id)

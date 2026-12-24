@@ -58,6 +58,7 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
       const body = new FormData();
       body.append("files", file);
       body.append("batch", batch);
+      if (form.querySelector("input[name=old]")?.checked) body.append("old", "1");
       body.append("index", index + 1);
       body.append("total", files.length);
       let response = null;
