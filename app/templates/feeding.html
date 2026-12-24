@@ -64,15 +64,5 @@
   </dialog>
 
   <div class="actions"><button class="primary" type="submit">Save card</button></div>
-  {% if items %}
-  <section class="card">
-    <h3 class="feeding-read-title">What the board shows</h3>
-    <ul class="feeding-read">
-      {% for key, label in meals.items() %}{% set lines = items|selectattr("meal", "equalto", key)|list %}
-      <li><strong>{{ label }}</strong>{% if lines %}{% for item in lines %}<span class="block">{% if item.spot %}<span class="kc-tag">{{ item.spot }}</span> {% endif %}{{ item.amount }} {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="muted"> · {{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="unsure block">Check with Lisa: {{ item.unsure }}</span>{% endif %}</span>{% endfor %}{% else %}<span class="muted block">Nothing</span>{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </section>
-  {% endif %}
 </form>
 {% endblock %}

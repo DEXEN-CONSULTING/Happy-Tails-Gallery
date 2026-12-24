@@ -711,7 +711,7 @@ def mark_move(conn, dog_id: int, kind: str, done: bool = True, by: str = "", now
         raise ValueError("kind is arrives or leaves")
     now = now or local_now(TZ)
     today = now.astimezone(TZ).date()
-    found = rows(conn, "SELECT id, name, present, arrival, departure, arrived_at, left_at FROM dogs WHERE id = :id", id=dog_id)
+    found = rows(conn, "SELECT id, name, present, arrival, departure, arrived_at, left_at, arrival_was, departure_was FROM dogs WHERE id = :id", id=dog_id)
     if not found:
         raise ValueError("No such dog")
     dog = found[0]
@@ -719,23 +719,27 @@ def mark_move(conn, dog_id: int, kind: str, done: bool = True, by: str = "", now
     if kind == "arrives" and done:
         changes = {"arrived_at": now, "present": True, "left_at": None}
         if not dog["arrival"] or dog["arrival"] > today:
-            changes["arrival"] = today
+            changes["arrival"], changes["arrival_was"] = today, dog["arrival"]
         what = f"Arrived at {clock(now.astimezone(TZ).time())}" + (f" (was due {shown(dog['arrival'])})" if "arrival" in changes and dog["arrival"] else "")
     elif kind == "arrives":
         if not dog["arrived_at"]:
             return dog_id
         changes = {"arrived_at": None}
-        what = "Arrival mark taken off (not here yet)"
+        if dog["arrival_was"]:
+            changes["arrival"], changes["arrival_was"] = dog["arrival_was"], None
+        what = "Arrival mark taken off (not here yet)" + (f", due {shown(dog['arrival_was'])} again" if dog["arrival_was"] else "")
     elif done:
         changes = {"left_at": now, "present": False}
         if not dog["departure"] or dog["departure"] > today:
-            changes["departure"] = today
+            changes["departure"], changes["departure_was"] = today, dog["departure"]
         what = f"Went home at {clock(now.astimezone(TZ).time())}" + (f" (was due {shown(dog['departure'])})" if "departure" in changes and dog["departure"] else "")
     else:
         if dog["present"] and not dog["left_at"]:
             return dog_id
         changes = {"left_at": None, "present": True}
-        what = "Still here (gone home mark taken off)"
+        if dog["departure_was"]:
+            changes["departure"], changes["departure_was"] = dog["departure_was"], None
+        what = "Still here (gone home mark taken off)" + (f", goes home {shown(dog['departure_was'])} again" if dog["departure_was"] else "")
     conn.execute(text(f"UPDATE dogs SET {', '.join(f'{key} = :{key}' for key in changes)} WHERE id = :id"), {**changes, "id": dog_id})
     if done:
         conn.execute(text("INSERT INTO dog_visits (dog_id, action, person) VALUES (:id, :action, :person)"), {"id": dog_id, "action": "check_in" if kind == "arrives" else "check_out", "person": (by or "")[:120]})

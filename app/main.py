@@ -117,6 +117,8 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_spot VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feeding_text TEXT NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_order INTEGER NOT NULL DEFAULT 0"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_was DATE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_was DATE"))
     for found in board_core.rows(connection, "SELECT DISTINCT dogs.id FROM dogs JOIN feed_items ON feed_items.dog_id = dogs.id WHERE dogs.feeding_text = ''"):
         connection.execute(text("UPDATE dogs SET feeding_text = :text WHERE id = :id"), {"text": board_core.sheet_text(board_core.sheet(connection, found["id"])), "id": found["id"]})
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS done_at TIMESTAMP WITH TIME ZONE"))

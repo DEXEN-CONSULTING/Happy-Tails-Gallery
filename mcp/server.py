@@ -99,6 +99,8 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS left_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feeding_text TEXT NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_order INTEGER NOT NULL DEFAULT 0"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_was DATE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_was DATE"))
 
 
 def query(sql: str, **params):
