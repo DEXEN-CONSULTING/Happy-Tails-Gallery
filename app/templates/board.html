@@ -92,25 +92,10 @@
     <li class="count-fed"><strong>{{ board.counts.fed }}</strong> fed</li>
   </ul>
 
-  {% if board.restock %}
-  <section class="restock" aria-label="Freezer to fridge">
-    <svg class="icon" aria-hidden="true"><use href="#i-snow"/></svg>
-    <div>
-      <p><strong>Move one portion from F6 to FR</strong> for each dog served from the fridge:</p>
-      <ul class="restock-list">
-        {% for dog in board.restock %}<li>
-          <span>{{ dog.name }}</span>
-          {% if can_edit and live %}<form method="post" action="/board/restock"><input type="hidden" name="dog_id" value="{{ dog.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button" aria-label="Moved {{ dog.name }}'s portion">Moved</button></form>{% endif %}
-        </li>{% endfor %}
-      </ul>
-    </div>
-    {% if board.restock|length > 1 and can_edit and live %}<form method="post" action="/board/restock"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="button">All moved</button></form>{% endif %}
-  </section>
-  {% endif %}
 
-  <div class="steel">
+  <div class="steel"{% if can_edit %} data-feed-drag{% endif %}>
     {% for lane in board.zones %}{% set eating = lane.cards|selectattr("eats_now")|list %}{% if eating %}
-    <section class="zone" data-section>
+    <section class="zone" data-section data-zone="{{ lane.name }}">
       <h2 class="zone-name">{{ lane.name }}</h2>
       <ul class="kc-grid">{% for card in eating %}{{ kennel_card(card) }}{% endfor %}</ul>
     </section>
@@ -359,8 +344,30 @@
   <div class="kanban steel" data-kanban>
     {% for key, label in columns.items() %}
     <section class="lane lane-task-{{ key }}">
-      <h2 class="zone-name">{{ label }} <span class="lane-count">{{ tasks[key]|length }}</span></h2>
+      {% set thaw = board.restock if key == "todo" and live else [] %}
+      <h2 class="zone-name">{{ label }} <span class="lane-count">{{ tasks[key]|length + thaw|length }}</span></h2>
       <ul class="task-list" data-column="{{ key }}">
+        {% if thaw %}{% set thumbs = dog_thumb_map(thaw|map(attribute="dog_id")|list) %}{% endif %}
+        {% for item in thaw %}
+        <li class="tcard tcard-thaw" data-thaw="{{ item.dog_id }}">
+          <div class="tcard-open">
+            <span class="task-rank tcard-thaw-mark" aria-hidden="true"><svg class="icon"><use href="#i-snow"/></svg></span>
+            <span class="tcard-main">
+              <span class="tcard-title">Thaw {{ item.name }}'s food</span>
+              <span class="tcard-meta">
+                <span class="tcard-thaw-tag">F6 → FR</span>
+                <span class="tcard-dog">{% if thumbs.get(item.dog_id) %}<img src="{{ small_url(thumbs[item.dog_id]) }}" alt="" loading="lazy">{% else %}<svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>{% endif %}{{ item.name }}</span>
+              </span>
+              {% if item.zone and item.zone != "No spot yet" %}<span class="tcard-zone">{{ item.zone }}</span>{% endif %}
+            </span>
+          </div>
+          {% if can_edit %}
+          <form method="post" action="/board/restock" class="tcard-quick" data-thaw-form><input type="hidden" name="dog_id" value="{{ item.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="/?tab=tasks">
+            <button type="submit" class="kc-next kc-next-done" aria-label="Moved one portion of {{ item.name }}'s food from F6 to FR">Done<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg></button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
         {% for task in tasks[key] %}
         {% set found = changed.get("task:" ~ task.id, []) %}
         <li class="task tcard{% if task.color %} task-{{ task.color }}{% endif %}{% if found %} is-changed{% endif %}" data-task="{{ task.id }}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
@@ -388,7 +395,7 @@
         </li>
         {% endfor %}
       </ul>
-      {% if not tasks[key] %}<p class="task-empty">Nothing here.</p>{% endif %}
+      {% if not tasks[key] and not thaw %}<p class="task-empty">Nothing here.</p>{% endif %}
     </section>
     {% endfor %}
   </div>

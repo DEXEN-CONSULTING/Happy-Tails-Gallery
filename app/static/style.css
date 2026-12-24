@@ -1643,3 +1643,18 @@ dialog { overscroll-behavior: contain; }
 .fixed-pair img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .fixed-pair span { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 0.72rem; }
 .fixed-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+
+/* Feeding board: drag a dog to another section */
+[data-feed-drag] .kc { touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+[data-feed-drag] .kc .kc-open { cursor: grab; }
+.kc.dragging { position: fixed; z-index: 50; pointer-events: none; transform: rotate(1.5deg); filter: drop-shadow(0 16px 24px rgba(0, 0, 0, 0.28)); }
+.kc.dragging .kc-open { cursor: grabbing; }
+.kc-placeholder { border: 2px dashed var(--field); border-radius: 8px; background: rgba(255, 255, 255, 0.45); }
+.zone.drop-target { outline: 3px solid var(--lake); outline-offset: 6px; border-radius: 12px; }
+.kc-holding .kc-body { transform: scale(0.98); transition: transform 0.3s ease; box-shadow: 0 0 0 3px var(--ready), 0 6px 16px rgba(0, 0, 0, 0.18); }
+
+/* Kanban: thaw cards (F6 → FR) are always blue */
+.tcard-thaw .tcard-open { background: #e8f1fc; border-color: #b9d2f1; border-left-color: #2f74c0; }
+.tcard-thaw-mark { background: #2f74c0; color: #fff; }
+.tcard-thaw-mark .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; }
+.tcard-thaw-tag { padding: 2px 8px; border-radius: 999px; background: #2f74c0; color: #fff; font-weight: 700; font-size: 0.8rem; }

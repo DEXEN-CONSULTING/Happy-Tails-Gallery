@@ -1148,7 +1148,7 @@ document.querySelectorAll("dialog.card-sheet").forEach((sheet) => {
 
 document.querySelectorAll("[data-board-live]").forEach((marker) => {
   let version = "";
-  const busy = () => document.querySelector("dialog[open]") || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName) || document.querySelector("details.task-more[open]");
+  const busy = () => document.querySelector("dialog[open], .dragging") || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName) || document.querySelector("details.task-more[open]");
   const check = async () => {
     if (document.hidden) return;
     const response = await fetch(marker.dataset.boardLive, { headers: { accept: "application/json" } }).catch(() => null);
@@ -1201,19 +1201,20 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
     board.querySelectorAll(".lane").forEach((lane) => {
       const list = lane.querySelector("[data-column]");
       const items = [...list.querySelectorAll("[data-task]")];
+      const all = items.length + list.querySelectorAll("[data-thaw]").length;
       if (list.dataset.column !== "done") items.forEach((item, index) => { const rank = item.querySelector(".task-rank"); if (rank) rank.textContent = String(index + 1); });
       if (list.dataset.column !== "done") open += items.length;
       const count = lane.querySelector(".lane-count");
-      if (count) count.textContent = String(items.length);
+      if (count) count.textContent = String(all);
       let empty = lane.querySelector(".task-empty");
       if (!empty) { empty = Object.assign(document.createElement("p"), { className: "task-empty", textContent: "Nothing here." }); lane.append(empty); }
-      empty.hidden = items.length > 0;
+      empty.hidden = all > 0;
     });
     const tab = document.querySelector(".board-tabs .tab-count");
     if (tab) tab.textContent = String(open);
   };
   const flip = (change, moving) => {
-    const cards = [...board.querySelectorAll("[data-task]")];
+    const cards = [...board.querySelectorAll("[data-task], [data-thaw]")];
     const before = new Map(cards.map((card) => [card, card.getBoundingClientRect()]));
     change();
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -1266,6 +1267,21 @@ document.querySelectorAll("[data-kanban]").forEach((board) => {
   };
   board.querySelectorAll("[data-task]").forEach((task) => { task.dataset.col = task.parentElement.dataset.column; });
   board.addEventListener("submit", (event) => {
+    const thaw = event.target.closest("[data-thaw-form]");
+    if (thaw) {
+      event.preventDefault();
+      const card = thaw.closest("[data-thaw]");
+      const list = card.parentElement;
+      const next = card.nextElementSibling;
+      flip(() => { card.remove(); tally(); }, null);
+      fetch(thaw.action, { method: "POST", body: new FormData(thaw), headers: { accept: "application/json" } })
+        .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); })
+        .catch(() => {
+          flip(() => { if (next && next.parentElement === list) next.before(card); else list.prepend(card); tally(); }, null);
+          boardToast("That didn't save. Check the connection and try again.");
+        });
+      return;
+    }
     const form = event.target.closest(".tcard-quick");
     if (!form) return;
     event.preventDefault();
@@ -1652,4 +1668,102 @@ document.querySelectorAll("[data-connect][data-status-url]").forEach((steps) => 
     status.closest(".connect-step").classList.add("is-done");
   };
   const timer = setInterval(check, 5000);
+});
+
+document.querySelectorAll("[data-feed-drag]").forEach((steel) => {
+  let dragging = null;
+  let justDragged = false;
+  const sections = () => [...steel.querySelectorAll("[data-zone]")];
+  const save = (card, from, to) => {
+    const body = new FormData();
+    body.append("dog_id", card.dataset.dog);
+    body.append("zone", to.dataset.zone);
+    fetch("/board/zone", { method: "POST", body, headers: { accept: "application/json" } })
+      .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); })
+      .catch(() => {
+        from.list.insertBefore(card, from.next && from.next.parentElement === from.list ? from.next : null);
+        boardToast(`${card.querySelector("strong")?.textContent || "That dog"} didn't move. Check the connection and try again.`);
+      });
+  };
+  const startDrag = (card, x, y) => {
+    const box = card.getBoundingClientRect();
+    const offset = { x: x - box.left, y: y - box.top };
+    const from = { list: card.parentElement, next: card.nextElementSibling, section: card.closest("[data-zone]") };
+    const placeholder = Object.assign(document.createElement("li"), { className: "kc-placeholder" });
+    placeholder.style.height = `${box.height}px`;
+    card.after(placeholder);
+    card.classList.add("dragging");
+    card.style.width = `${box.width}px`;
+    navigator.vibrate?.(15);
+    let target = from.section;
+    let pointer = { x, y };
+    const place = (px, py) => {
+      card.style.left = `${px - offset.x}px`;
+      card.style.top = `${py - offset.y}px`;
+      const over = document.elementFromPoint(px, py)?.closest("[data-zone]");
+      if (over) target = over;
+      sections().forEach((section) => section.classList.toggle("drop-target", section === target && target !== from.section));
+      const list = target.querySelector(".kc-grid");
+      if (target === from.section) from.list.insertBefore(placeholder, card.nextSibling);
+      else if (placeholder.parentElement !== list) list.append(placeholder);
+    };
+    place(x, y);
+    const edge = () => {
+      if (!dragging) return;
+      const step = pointer.y < 80 ? -14 : pointer.y > window.innerHeight - 80 ? 14 : 0;
+      if (step) { window.scrollBy(0, step); place(pointer.x, pointer.y); }
+      requestAnimationFrame(edge);
+    };
+    dragging = {
+      move(px, py) { pointer = { x: px, y: py }; place(px, py); },
+      drop() {
+        dragging = null;
+        justDragged = true;
+        setTimeout(() => { justDragged = false; }, 400);
+        sections().forEach((section) => section.classList.remove("drop-target"));
+        const before = card.getBoundingClientRect();
+        placeholder.replaceWith(card);
+        card.classList.remove("dragging");
+        card.style.cssText = "";
+        const after = card.getBoundingClientRect();
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          card.animate([{ transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(1.04)` }, { transform: "scale(1.04)", offset: 0.7 }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(0.34, 1.4, 0.64, 1)" });
+        }
+        if (target !== from.section) save(card, from, target);
+      },
+    };
+    requestAnimationFrame(edge);
+  };
+  steel.querySelectorAll(".kc[data-dog]").forEach((card) => {
+    card.addEventListener("pointerdown", (event) => {
+      if (event.button > 0 || event.target.closest(".kc-quick") || dragging) return;
+      const touch = event.pointerType !== "mouse";
+      const start = { x: event.clientX, y: event.clientY };
+      let last = start;
+      let hold = null;
+      const cleanup = () => {
+        clearTimeout(hold);
+        card.classList.remove("kc-holding");
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+      };
+      const begin = () => { hold = null; card.classList.remove("kc-holding"); startDrag(card, last.x, last.y); };
+      const move = (moveEvent) => {
+        last = { x: moveEvent.clientX, y: moveEvent.clientY };
+        if (dragging) { dragging.move(last.x, last.y); return; }
+        const far = Math.hypot(last.x - start.x, last.y - start.y);
+        if (touch && hold && far > 8) { cleanup(); return; }
+        if (!touch && far > 6) begin();
+      };
+      const up = () => { cleanup(); if (dragging) dragging.drop(); };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+      if (touch) { card.classList.add("kc-holding"); hold = setTimeout(begin, 350); }
+    });
+    card.addEventListener("click", (event) => { if (justDragged) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
+    card.addEventListener("contextmenu", (event) => { if (dragging || card.classList.contains("kc-holding")) event.preventDefault(); });
+  });
+  document.addEventListener("touchmove", (event) => { if (dragging) event.preventDefault(); }, { passive: false });
 });

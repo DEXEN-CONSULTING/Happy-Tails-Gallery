@@ -427,7 +427,7 @@ def build_board(conn, day: date, meal: str, cover=None):
     everyone = [card for lane in lanes for card in lane["cards"]]
     eating = [card for card in everyone if card["eats_now"]]
     counts = {status: sum(1 for card in eating if card["status"] == status) for status in STATUSES}
-    restock = [{"dog_id": card["dog_id"], "name": card["name"]} for card in eating if card["status"] == "fed" and card["needs_restock"] and not card["restocked"]]
+    restock = [{"dog_id": card["dog_id"], "name": card["name"], "zone": card["zone"]} for card in eating if card["status"] == "fed" and card["needs_restock"] and not card["restocked"]]
     board = {
         "day": day.isoformat(),
         "meal": meal,

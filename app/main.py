@@ -950,7 +950,16 @@ def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), 
     chosen, meal = board_args(request, day, meal)
     with engine.begin() as conn:
         board_core.set_restocked(conn, chosen, meal, [dog_id] if dog_id else None, actor(request))
+    if "application/json" in request.headers.get("accept", ""):
+        return {"ok": True}
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
+
+
+@app.post("/board/zone", dependencies=[Depends(require_board_writer)])
+def board_zone(request: Request, dog_id: int = Form(...), zone: str = Form(...)):
+    with engine.begin() as conn:
+        board_core.update_dog(conn, dog_id, zone=zone, by=actor(request))
+    return {"ok": True}
 
 
 @app.post("/board/shifts", dependencies=[Depends(require_board_writer)])
