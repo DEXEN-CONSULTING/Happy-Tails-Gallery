@@ -2338,13 +2338,14 @@ def sync_device_mode(request: Request, mode: str = Form(...), db: Session = Depe
 @app.post("/sync/upload")
 def sync_upload(request: Request, file: UploadFile, db: Session = Depends(get_db)):
     device = sync_device(request, db)
-    upload, added = store_upload(file, "pending", db, f"{datetime.now(LOCAL_TZ):%Y-%m-%d} Mac sync {device.name}", device.name)
+    upload, added = store_upload(file, "pending", db, f"{datetime.now(LOCAL_TZ):%Y-%m-%d} Camera card {device.name}", device.name)
     return {"sha256": upload.sha256, "added": added}
 
 
 @app.post("/sync/check")
 def sync_check(request: Request, hashes: str = Form(""), db: Session = Depends(get_db)):
-    sync_device(request, db)
+    sync_device(request, db).last_seen_at = datetime.now(UTC)
+    db.commit()
     wanted = {value.strip().lower() for value in hashes.split() if re.fullmatch(r"[0-9a-fA-F]{64}", value.strip())}
     found = set(db.scalars(select(Upload.sha256).where(Upload.sha256.in_(wanted or {""}), Upload.size_bytes > 0))) if wanted else set()
     if db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending")):

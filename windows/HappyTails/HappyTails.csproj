@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>HappyTails</AssemblyName>
+    <RootNamespace>HappyTails</RootNamespace>
+    <ApplicationIcon>HappyTails.ico</ApplicationIcon>
+    <Product>Happy Tails</Product>
+    <Company>Dexen</Company>
+    <BuildNumber Condition="'$(BuildNumber)' == ''">1</BuildNumber>
+    <Version>1.0.$(BuildNumber)</Version>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Net.Http" />
+    <EmbeddedResource Include="HappyTails.ico" LogicalName="HappyTails.ico" />
+  </ItemGroup>
+
+</Project>

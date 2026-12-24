@@ -1,0 +1,38 @@
+name: Windows app
+
+on:
+  push:
+    branches: [master]
+    paths: ["windows/**", ".github/workflows/windows-app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build
+        run: dotnet publish windows/HappyTails/HappyTails.csproj -c Release -p:BuildNumber=${{ github.run_number }} -o windows/build
+      - name: Name the download
+        shell: pwsh
+        run: Copy-Item windows/build/HappyTails.exe windows/build/HappyTails-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HappyTails-Setup
+          path: windows/build/HappyTails-Setup.exe
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows
+          name: Happy Tails for Windows
+          body: "Build ${{ github.run_number }}. Download HappyTails-Setup.exe and open it. It installs itself, starts with Windows and stays next to the clock."
+          files: windows/build/HappyTails-Setup.exe
+          make_latest: false
+          overwrite_files: true
