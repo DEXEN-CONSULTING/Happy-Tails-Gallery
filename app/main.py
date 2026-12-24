@@ -63,6 +63,7 @@ RECOGNIZER_URL = os.getenv("RECOGNIZER_URL", "").rstrip("/")
 PHOTO_DATE_WINDOW = timedelta(days=30 * float(os.getenv("PHOTO_DATE_MAX_AGE_MONTHS", "2")))
 ASSET_VERSION = hashlib.sha1(b"".join(path.read_bytes() for path in sorted(STATIC_DIR.iterdir()))).hexdigest()[:10]
 
+board_core.CONNECT = engine.connect
 Base.metadata.create_all(engine)
 with engine.begin() as connection:
     photo_columns = {column["name"] for column in inspect(connection).get_columns("dog_photos")}
@@ -115,6 +116,7 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS assignee VARCHAR(120) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_spot VARCHAR(80) NOT NULL DEFAULT ''"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feeding_text TEXT NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_order INTEGER NOT NULL DEFAULT 0"))
     for found in board_core.rows(connection, "SELECT DISTINCT dogs.id FROM dogs JOIN feed_items ON feed_items.dog_id = dogs.id WHERE dogs.feeding_text = ''"):
         connection.execute(text("UPDATE dogs SET feeding_text = :text WHERE id = :id"), {"text": board_core.sheet_text(board_core.sheet(connection, found["id"])), "id": found["id"]})
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS done_at TIMESTAMP WITH TIME ZONE"))
@@ -849,6 +851,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         dogs = board_core.rows(conn, "SELECT id, name FROM dogs WHERE present ORDER BY lower(name)")
         pending = board_core.changes(conn, actor(request))
     live = (chosen, meal) == board_core.current_round(LOCAL_TZ)
+    early = live and (chosen, meal) != board_core.current_round(LOCAL_TZ, clock_only=True)
     now = datetime.now(LOCAL_TZ)
     moves = []
     if tab == "moves":
@@ -874,7 +877,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
     return templates.TemplateResponse(request, "board.html", {
         "shift_days": shift_days, "crew": crew, "me": request.session.get("person") or "", "history": history,
         "can_edit": can_edit_board(request), "changes": pending, "changed": changed,
-        "board": board, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
+        "board": board, "early": early, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "repeats": board_core.REPEATS, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
@@ -960,10 +963,18 @@ def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), 
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/", status_code=303)
 
 
+@app.post("/board/finish-round", dependencies=[Depends(require_board_writer)])
+def board_finish_round(request: Request, action: str = Form("finish")):
+    with engine.begin() as conn:
+        board_core.finish_round(conn, LOCAL_TZ, actor(request), undo=action == "undo")
+    return RedirectResponse("/", status_code=303)
+
+
 @app.post("/board/zone", dependencies=[Depends(require_board_writer)])
-def board_zone(request: Request, dog_id: int = Form(...), zone: str = Form(...)):
+def board_zone(request: Request, dog_id: int = Form(...), zone: str = Form(...), order: str = Form("")):
     with engine.begin() as conn:
         board_core.update_dog(conn, dog_id, zone=zone, by=actor(request))
+        board_core.order_zone(conn, [int(value) for value in order.split(",") if value.isdigit()], zone, actor(request))
     return {"ok": True}
 
 

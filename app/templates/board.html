@@ -104,6 +104,13 @@
     {% endif %}{% endfor %}
     {% if not board.eating %}<p class="steel-empty">Nobody eats this round yet. Tell Claude who eats what, or add a feeding sheet from a dog's page.</p>{% endif %}
   </div>
+  {% if can_edit and live %}
+  {% if early %}
+  <form method="post" action="/board/finish-round" class="round-finish" data-confirm="Go back to this morning's round? The evening round starts again at {{ round_times.evening }}."><input type="hidden" name="action" value="undo"><p class="muted small-text">The evening round started early.</p><button type="submit" class="button">Back to the morning round</button></form>
+  {% elif meal == "am" %}
+  <form method="post" action="/board/finish-round" class="round-finish" data-confirm="Finish the morning round and start the evening round now? Dogs not marked Fed stay as they are in this morning's round."><button type="submit" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>Finish morning round</button></form>
+  {% endif %}
+  {% endif %}
   {% if history and not live %}
   <section class="card history-done">
     <h2>Kanban: done this round</h2>

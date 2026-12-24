@@ -1682,3 +1682,8 @@ dialog { overscroll-behavior: contain; }
 .feeding-read { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .feeding-read li { padding: 10px 12px; border-radius: 12px; background: var(--cream); }
 .feeding-read .block { display: block; margin-top: 4px; }
+
+/* Finish the morning round early */
+.round-finish { display: grid; justify-items: center; gap: 6px; margin: 18px auto 6px; text-align: center; }
+.round-finish .primary, .round-finish .button { display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 22px; }
+.round-finish p { margin: 0; }

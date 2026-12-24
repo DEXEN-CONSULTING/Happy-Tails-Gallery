@@ -30,11 +30,41 @@ def local_now(tz):
     return datetime.now(tz)
 
 
-def current_round(tz):
+CONNECT = None
+
+
+def current_round(tz, clock_only: bool = False):
     now = local_now(tz)
-    if now.time() < MORNING_START:
-        return now.date() - timedelta(days=1), "pm"
-    return now.date(), "am" if now.time() < EVENING_START else "pm"
+    clock = (now.date() - timedelta(days=1), "pm") if now.time() < MORNING_START else (now.date(), "am" if now.time() < EVENING_START else "pm")
+    if clock_only or not CONNECT:
+        return clock
+    with CONNECT() as conn:
+        found = rows(conn, "SELECT value FROM app_settings WHERE name = 'round_started_early'")
+    if found and found[0]["value"]:
+        day, meal = found[0]["value"].split("|")
+        started = (date.fromisoformat(day), meal)
+        if (started[0], started[1] == "pm") > (clock[0], clock[1] == "pm"):
+            return started
+    return clock
+
+
+def order_zone(conn, dog_ids: list[int], zone: str, by: str):
+    for position, dog_id in enumerate(dog_ids, start=1):
+        conn.execute(text("UPDATE dogs SET board_order = :position WHERE id = :id"), {"position": position, "id": dog_id})
+    record_change(conn, by, "feeding", f"Changed the order in {zone}", routine=True)
+
+
+def finish_round(conn, tz, by: str, undo: bool = False):
+    clock = current_round(tz, clock_only=True)
+    if undo:
+        conn.execute(text("DELETE FROM app_settings WHERE name = 'round_started_early'"))
+        record_change(conn, by, "feeding", f"Went back to the {MEALS[clock[1]].lower()} round")
+        return clock
+    following = next_round(*clock)
+    conn.execute(text("INSERT INTO app_settings (name, value) VALUES ('round_started_early', :value) ON CONFLICT (name) DO UPDATE SET value = excluded.value"), {"value": f"{following[0].isoformat()}|{following[1]}"})
+    record_change(conn, by, "feeding", f"Finished the {MEALS[clock[1]].lower()} round early and started the {MEALS[following[1]].lower()} round")
+    roll_tasks(conn, *following)
+    return following
 
 
 def previous_round(day: date, meal: str):
@@ -443,7 +473,7 @@ def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str
 
 
 def build_board(conn, day: date, meal: str, cover=None):
-    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
+    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.board_order, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
         FROM dogs d WHERE d.present OR (d.arrival = :day AND (d.left_at IS NULL OR (d.left_at AT TIME ZONE :tz)::date < :day)) ORDER BY lower(d.name), d.id""", day=day, tz=TZ.key)
@@ -493,10 +523,11 @@ def build_board(conn, day: date, meal: str, cover=None):
             "thumb_key": (dog["cover_key"] if dog["cover_key"] and dog["cover_photo_id"] else None) or dog["cover_thumb"] or dog["first_thumb"],
         }
         placed.setdefault(card["zone"], []).append(card)
+    orders = {dog["id"]: dog["board_order"] for dog in dogs}
     order = [zone for zone in zones if zone in placed] + [zone for zone in placed if zone not in zones and zone != NO_ZONE] + ([NO_ZONE] if NO_ZONE in placed else [])
     lanes = []
     for zone in order:
-        members = sorted(placed[zone], key=lambda card: (card["eats_last"], card["name"].lower()))
+        members = sorted(placed[zone], key=lambda card: (orders.get(card["dog_id"]) or 10 ** 6, card["eats_last"], card["name"].lower()))
         lanes.append({"name": zone, "cards": members})
     for zone in zones:
         if zone not in placed:

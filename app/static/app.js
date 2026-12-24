@@ -1674,14 +1674,28 @@ document.querySelectorAll("[data-feed-drag]").forEach((steel) => {
   let dragging = null;
   let justDragged = false;
   const sections = () => [...steel.querySelectorAll("[data-zone]")];
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reflow = (change) => {
+    const cards = [...steel.querySelectorAll(".kc[data-dog]:not(.dragging)")];
+    const before = new Map(cards.map((card) => [card, card.getBoundingClientRect()]));
+    change();
+    if (calm) return;
+    cards.forEach((card) => {
+      const from = before.get(card);
+      const to = card.getBoundingClientRect();
+      if (from.left !== to.left || from.top !== to.top) card.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(0.25, 0.9, 0.35, 1.15)" });
+    });
+  };
   const save = (card, from, to) => {
+    const list = to.querySelector(".kc-grid");
     const body = new FormData();
     body.append("dog_id", card.dataset.dog);
     body.append("zone", to.dataset.zone);
+    body.append("order", [...list.querySelectorAll(".kc[data-dog]")].map((item) => item.dataset.dog).join(","));
     fetch("/board/zone", { method: "POST", body, headers: { accept: "application/json" } })
       .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); })
       .catch(() => {
-        from.list.insertBefore(card, from.next && from.next.parentElement === from.list ? from.next : null);
+        reflow(() => from.list.insertBefore(card, from.next && from.next.parentElement === from.list ? from.next : null));
         boardToast(`${card.querySelector("strong")?.textContent || "That dog"} didn't move. Check the connection and try again.`);
       });
   };
@@ -1702,10 +1716,16 @@ document.querySelectorAll("[data-feed-drag]").forEach((steel) => {
       card.style.top = `${py - offset.y}px`;
       const over = document.elementFromPoint(px, py)?.closest("[data-zone]");
       if (over) target = over;
-      sections().forEach((section) => section.classList.toggle("drop-target", section === target && target !== from.section));
+      sections().forEach((section) => section.classList.toggle("drop-target", section === target));
       const list = target.querySelector(".kc-grid");
-      if (target === from.section) from.list.insertBefore(placeholder, card.nextSibling);
-      else if (placeholder.parentElement !== list) list.append(placeholder);
+      const others = [...list.querySelectorAll(".kc[data-dog]:not(.dragging)")];
+      const after = others.find((item) => {
+        const rect = item.getBoundingClientRect();
+        return py < rect.top || (py < rect.bottom && px < rect.left + rect.width / 2);
+      }) || null;
+      if (placeholder.parentElement === list && placeholder.nextElementSibling === after) return;
+      if (after && after.previousElementSibling === placeholder) return;
+      reflow(() => list.insertBefore(placeholder, after));
     };
     place(x, y);
     const edge = () => {
@@ -1722,14 +1742,13 @@ document.querySelectorAll("[data-feed-drag]").forEach((steel) => {
         setTimeout(() => { justDragged = false; }, 400);
         sections().forEach((section) => section.classList.remove("drop-target"));
         const before = card.getBoundingClientRect();
+        const moved = placeholder.parentElement !== from.list || (placeholder.previousElementSibling !== card && placeholder.nextElementSibling !== card);
         placeholder.replaceWith(card);
         card.classList.remove("dragging");
         card.style.cssText = "";
         const after = card.getBoundingClientRect();
-        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          card.animate([{ transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(1.04)` }, { transform: "scale(1.04)", offset: 0.7 }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(0.34, 1.4, 0.64, 1)" });
-        }
-        if (target !== from.section) save(card, from, target);
+        if (!calm) card.animate([{ transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(1.04)` }, { transform: "scale(1.04)", offset: 0.7 }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(0.34, 1.4, 0.64, 1)" });
+        if (moved) save(card, from, card.closest("[data-zone]"));
       },
     };
     requestAnimationFrame(edge);

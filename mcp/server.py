@@ -76,6 +76,7 @@ It also runs the feeding board, the app's main screen, and the crew's Kanban of 
 Dog arguments take an id or a name. When a name matches two dogs, the error lists them; ask which one before you go on."""
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+board.CONNECT = engine.connect
 s3 = boto3.client(
     "s3",
     endpoint_url=os.getenv("S3_ENDPOINT") or None,
@@ -96,6 +97,8 @@ with engine.begin() as connection:
     connection.execute(text("DELETE FROM mcp_grants WHERE expires_at < :now"), {"now": time.time()})
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrived_at TIMESTAMP WITH TIME ZONE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS left_at TIMESTAMP WITH TIME ZONE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS feeding_text TEXT NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_order INTEGER NOT NULL DEFAULT 0"))
 
 
 def query(sql: str, **params):
