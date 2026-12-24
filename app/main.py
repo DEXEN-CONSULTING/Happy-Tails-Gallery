@@ -7,6 +7,7 @@ import secrets
 import sys
 import threading
 import zipfile
+import urllib.error
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -29,7 +30,7 @@ from starlette.middleware.sessions import SessionMiddleware
 sys.path.append(str(Path(__file__).resolve().parent.parent / "mcp"))
 
 import board_core
-from app import board_seed, brief, storage
+from app import board_seed, storage
 from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, UploadEvent, Visit, engine
 
 BASE_DIR = Path(__file__).parent
@@ -163,7 +164,6 @@ app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
-app.include_router(brief.router)
 templates.env.globals["photo_url"] = storage.url
 templates.env.globals["small_url"] = storage.small_url
 templates.env.globals["asset_version"] = ASSET_VERSION
@@ -226,11 +226,6 @@ def wake_recognizer():
 
 
 @app.on_event("startup")
-def start_brief():
-    brief.start()
-
-
-@app.on_event("startup")
 def make_small_photos():
     threading.Thread(target=storage.fill_minis, daemon=True).start()
 
@@ -256,11 +251,6 @@ def require_admin(request: Request):
 def require_staff(request: Request):
     if not request.session.get("admin") and not request.session.get("staff"):
         raise HTTPException(status_code=303, headers={"Location": "/login"})
-
-
-@app.get("/brief/preview", dependencies=[Depends(require_admin)])
-def brief_preview():
-    return brief.preview()
 
 
 def setting(name: str, db: Session, default: str = ""):
@@ -2412,6 +2402,27 @@ def photo_dogs(db: Session, upload_ids: list[int]):
 def web_size(image):
     scale = min(1.0, VARIANT_SIZES["web"] / max(image.width or 1, image.height or 1))
     return {"width": round((image.width or 0) * scale), "height": round((image.height or 0) * scale)}
+
+
+@app.post("/api/send-email", dependencies=[Depends(require_studio)])
+async def send_email(request: Request):
+    data = await request.json()
+    to = [address for address in data.get("to") or [] if isinstance(address, str) and "@" in address]
+    if not to or not data.get("subject") or not data.get("html") or not os.getenv("RESEND_API_KEY") or not os.getenv("BRIEF_FROM"):
+        raise HTTPException(status_code=400)
+    payload = {"from": os.getenv("BRIEF_FROM"), "to": to, "subject": str(data["subject"])[:200], "html": str(data["html"]), "text": str(data.get("text") or "")}
+    if data.get("reply_to"):
+        payload["reply_to"] = str(data["reply_to"])
+    sent = urllib.request.Request("https://api.resend.com/emails", method="POST", data=json.dumps(payload).encode(),
+                                  headers={"Authorization": f"Bearer {os.getenv('RESEND_API_KEY')}", "Content-Type": "application/json", "User-Agent": "happy-tails-mail"})
+    try:
+        with urllib.request.urlopen(sent, timeout=30) as response:
+            answer = json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        print(f"send-email: Resend answered {error.code} {error.read()[:300]!r}", flush=True)
+        raise HTTPException(status_code=502, detail=f"Resend answered {error.code}") from None
+    print(f"send-email: sent to {len(to)} recipient(s) id={answer.get('id')}", flush=True)
+    return {"ok": True, "id": answer.get("id")}
 
 
 @app.get("/api/best-photos", dependencies=[Depends(require_studio)])
