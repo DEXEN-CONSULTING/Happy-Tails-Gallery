@@ -128,51 +128,60 @@
   {% endif %}
 
   {% for lane in board.zones %}{% for card in lane.cards if card.eats_now %}
-  <dialog class="card-sheet" id="card-{{ card.dog_id }}" aria-labelledby="card-{{ card.dog_id }}-name">
-    <div class="sheet-top">
-      {% if card.thumb_key %}<img class="avatar" src="{{ small_url(card.thumb_key) }}" alt="">{% endif %}
-      <div>
-        <h2 id="card-{{ card.dog_id }}-name">{{ card.name }}</h2>
-        <p class="muted">{{ card.zone }}{% if card.leaving_today %} · Goes home today{% elif card.departure %} · Goes home {{ card.departure|board_date }}{% endif %}{% if card.arrived_today %} · Arrived today{% endif %}{% if card.eats_last %} · Eats last{% endif %}</p>
+  <dialog class="card-sheet kcs" id="card-{{ card.dog_id }}" aria-labelledby="card-{{ card.dog_id }}-name">
+    <button type="button" class="bround kcs-close" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    <div class="kcs-grid">
+      <div class="kcs-left">
+        <div class="fridge-card kcs-card">
+          {% if card.flags %}<div class="fridge-tabs-on" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }} fridge-tab"></span>{% endfor %}</div>{% endif %}
+          <div class="fridge-body kcs-body kcs-{{ card.status or 'off' }}">
+            <span class="fridge-dates"><span>{% if card.arrival or card.departure %}{{ stay_range(card.arrival, card.departure) }}{% else %}No dates{% endif %}</span></span>
+            {% if card.thumb_key %}<img class="fridge-photo" src="{{ small_url(card.thumb_key) }}" alt="">{% else %}<span class="fridge-photo kc-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+            <span class="fridge-name"><strong id="card-{{ card.dog_id }}-name">{{ card.name }}</strong><span class="kcs-spot">{{ card.zone }}</span>
+              <span class="kcs-facts">{% if card.leaving_today %}Goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}{% elif card.departure %}Goes home {{ card.departure|board_date }}{% endif %}{% if card.arrived_today %} · Arrived today{% endif %}{% if card.eats_last %} · Eats last{% endif %}</span>
+            </span>
+          </div>
+        </div>
+        {% set found = changed.get("dog:" ~ card.dog_id, []) %}{% if found %}<div class="sheet-changes">{{ change_lines(found) }}{{ seen_form(found) }}</div>{% endif %}
+        <div class="kcs-paper">
+          <p class="kcs-paper-title">{{ meals[meal] }}</p>
+          {% if card.feed %}
+          <ul class="kcs-lines">{% for item in card.feed %}<li class="feed-{{ item.kind }}">{% if item.spot %}<span class="kcs-at">{{ item.spot }}</span> {% endif %}{{ item.amount }} {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="kcs-small">{{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="kcs-unsure">Check with Lisa: {{ item.unsure }}</span>{% endif %}</li>{% endfor %}</ul>
+          {% else %}<p class="kcs-small">Nothing this {{ "morning" if meal == "am" else "evening" }}.</p>{% endif %}
+          {% if card.other_meal %}<p class="kcs-small">{{ "Evening" if meal == "am" else "Morning" }}: {{ card.other_meal|join(", ") }}</p>{% endif %}
+        </div>
+        {% if card.feed_note %}<p class="feed-note">{{ card.feed_note }}</p>{% endif %}
+        {% if card.needs_restock %}<p class="small-text kcs-thaw"><svg class="icon inline" aria-hidden="true"><use href="#i-snow"/></svg> Served from the FR: move one portion from F6 to FR after.</p>{% endif %}
       </div>
-      <button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      <div class="kcs-right">
+        {% if card.status and can_edit and live %}
+        <div class="status-picker status-cards" role="group" aria-label="Status">
+          {% set icons = {"pending": "i-paw", "ready": "i-next", "fed": "i-check", "skipped": "i-alert"} %}
+          {% for key, label in statuses.items() %}
+          {% if key == "skipped" %}
+          <button type="button" class="status-card status-skipped" data-card-open="skip-{{ card.dog_id }}"{% if card.status == key %} aria-pressed="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="#{{ icons[key] }}"/></svg><span>{{ label }}</span></button>
+          {% else %}
+          <form method="post" action="/board/status"><input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="{{ key }}">
+            <button type="submit" class="status-card status-{{ key }}"{% if card.status == key %} aria-pressed="true"{% endif %}><svg class="icon" aria-hidden="true"><use href="#{{ icons[key] }}"/></svg><span>{{ label }}</span></button></form>
+          {% endif %}
+          {% endfor %}
+        </div>
+        {% elif card.status %}<p class="kcs-status-now">{{ statuses[card.status] }}</p>{% endif %}
+        {% if card.status == "skipped" and card.card_note %}<p class="skip-note"><strong>Didn't eat:</strong> {{ card.card_note }}</p>{% endif %}
+        {% if card.updated_by and card.status %}<p class="muted small-text">Last change by {{ card.updated_by }}{% if card.updated_at %} at {{ card.updated_at|board_time }}{% endif %}.</p>{% endif %}
+        {% if can_edit %}
+        <form method="post" action="/board/note" class="note-form">
+          <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
+          <label for="note-{{ card.dog_id }}">Note for this meal</label>
+          <div class="add-row"><input id="note-{{ card.dog_id }}" name="note" value="{{ card.card_note }}" placeholder="Didn't finish, left half" autocomplete="off"><button type="submit" class="button">Save</button></div>
+        </form>
+        <div class="actions kcs-actions">
+          <a class="button" href="/dogs/{{ card.dog_id }}/feeding?next={{ back|urlencode }}"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Edit card</a>
+          <a class="button" href="/dogs/{{ card.dog_id }}"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>Dog page</a>
+        </div>
+        {% elif card.card_note %}<p class="feed-note">{{ card.card_note }}</p>{% endif %}
+      </div>
     </div>
-    {% set found = changed.get("dog:" ~ card.dog_id, []) %}{% if found %}<div class="sheet-changes">{{ change_lines(found) }}{{ seen_form(found) }}</div>{% endif %}
-    {% if card.feed_note %}<p class="feed-note">{{ card.feed_note }}</p>{% endif %}
-    <h3>{{ meals[meal] }}</h3>
-    {% if card.feed %}
-    <ul class="feed-lines">{% for item in card.feed %}<li class="feed-{{ item.kind }}">
-      <span class="spot">{{ item.spot or "—" }}</span>
-      <span><strong>{{ item.amount }}</strong> {{ item.what }}{% if item.kind == "medicine" %} <span class="kc-tag kc-tag-med">Medicine</span>{% endif %}{% if item.note %}<span class="muted block">{{ item.note }}</span>{% endif %}{% if item.unsure %}<span class="unsure block">{{ item.unsure }}</span>{% endif %}</span>
-    </li>{% endfor %}</ul>
-    {% else %}<p class="muted">Nothing this {{ "morning" if meal == "am" else "evening" }}.</p>{% endif %}
-    {% if card.other_meal %}<p class="muted small-text">{{ "Evening" if meal == "am" else "Morning" }}: {{ card.other_meal|join(", ") }}</p>{% endif %}
-    {% if card.needs_restock %}<p class="small-text"><svg class="icon inline" aria-hidden="true"><use href="#i-snow"/></svg> Served from the FR: move one portion from F6 to FR after.</p>{% endif %}
-    {% if card.status and can_edit and live %}
-    <div class="status-picker" role="group" aria-label="Status">
-      {% for key, label in statuses.items() %}
-      {% if key == "skipped" %}
-      <button type="button" class="status-skipped" data-card-open="skip-{{ card.dog_id }}"{% if card.status == key %} aria-pressed="true"{% endif %}>{{ label }}</button>
-      {% else %}
-      <form method="post" action="/board/status"><input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}"><input type="hidden" name="status" value="{{ key }}">
-        <button type="submit" class="status-{{ key }}"{% if card.status == key %} aria-pressed="true"{% endif %}>{{ label }}</button></form>
-      {% endif %}
-      {% endfor %}
-    </div>
-    {% endif %}
-    {% if card.status == "skipped" and card.card_note %}<p class="skip-note"><strong>Didn't eat:</strong> {{ card.card_note }}</p>{% endif %}
-    {% if card.updated_by and card.status %}<p class="muted small-text">Last change by {{ card.updated_by }}{% if card.updated_at %} at {{ card.updated_at|board_time }}{% endif %}.</p>{% endif %}
-    {% if can_edit %}
-    <form method="post" action="/board/note" class="note-form">
-      <input type="hidden" name="dog_id" value="{{ card.dog_id }}"><input type="hidden" name="day" value="{{ day.isoformat() }}"><input type="hidden" name="meal" value="{{ meal }}"><input type="hidden" name="next" value="{{ back }}">
-      <label for="note-{{ card.dog_id }}">Note for this meal</label>
-      <div class="add-row"><input id="note-{{ card.dog_id }}" name="note" value="{{ card.card_note }}" placeholder="Didn't finish, left half" autocomplete="off"><button type="submit" class="button">Save</button></div>
-    </form>
-    <div class="actions">
-      <a class="button" href="/dogs/{{ card.dog_id }}/feeding?next={{ back|urlencode }}"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>Feeding sheet</a>
-      <a class="button" href="/dogs/{{ card.dog_id }}"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg>Dog page</a>
-    </div>
-    {% elif card.card_note %}<p class="feed-note">{{ card.card_note }}</p>{% endif %}
   </dialog>
   {% if card.status and can_edit and live %}
   <dialog class="card-sheet skip-sheet" id="skip-{{ card.dog_id }}" aria-labelledby="skip-{{ card.dog_id }}-title">

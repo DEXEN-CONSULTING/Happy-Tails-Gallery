@@ -1739,3 +1739,58 @@ dialog { overscroll-behavior: contain; }
 .fridge-photo-choice { aspect-ratio: 1; padding: 0; border: 3px solid transparent; border-radius: 50%; overflow: hidden; background: #eee; }
 .fridge-photo-choice img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fridge-photo-choice[aria-pressed="true"] { border-color: var(--lake); }
+
+/* Card detail on the board: the kennel card, its paper and the status as cards */
+.card-sheet.kcs { width: min(1120px, calc(100% - 16px)); max-width: none; padding: 18px; background: linear-gradient(160deg, #dfe2dc 0%, var(--steel) 55%, #c3c7c0 100%); }
+.kcs-close { position: absolute; top: 12px; right: 12px; z-index: 3; background: #fff; }
+.kcs-grid { display: grid; gap: 18px; }
+@media (min-width: 900px) {
+  .card-sheet.kcs { margin: auto; padding: 28px; max-height: calc(100dvh - 40px); }
+  .kcs-grid { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); align-items: start; gap: 28px; }
+}
+.kcs-left, .kcs-right { display: grid; gap: 14px; min-width: 0; }
+.kcs-card { width: 100%; padding-top: 30px; }
+.kcs-body { min-height: 160px; }
+.kcs-body.kcs-ready { background: var(--ready-tint); box-shadow: 0 0 0 3px var(--ready), 0 6px 16px rgba(126, 96, 47, 0.25); }
+.kcs-body.kcs-fed { background: var(--fed-tint); }
+.kcs-body.kcs-skipped { background: var(--skip-tint); box-shadow: 0 0 0 3px var(--skip), 0 6px 16px rgba(179, 55, 47, 0.22); }
+.kcs-spot { font-family: var(--hand); font-size: 1.5rem; color: var(--marker); }
+.kcs-facts { font-size: 0.9rem; color: var(--muted); }
+.kcs-facts:empty { display: none; }
+.kcs-paper { position: relative; padding: 12px 16px 14px; border: 1px solid #e7e1d2; border-radius: 3px; background: #fffdf6; background-image: repeating-linear-gradient(to bottom, transparent 0 29px, rgba(38, 58, 143, 0.1) 29px 30px); box-shadow: 0 4px 10px rgba(0, 0, 0, 0.14); transform: rotate(-0.6deg); font-family: var(--hand); font-weight: 600; font-size: 1.35rem; line-height: 30px; color: #263a8f; }
+.kcs-paper-title { margin: 0; font-size: 1.05rem; font-family: inherit; color: var(--marker); }
+.kcs-lines { list-style: none; margin: 0; padding: 0; }
+.kcs-lines li { margin: 0; }
+.kcs-at { display: inline-block; padding: 0 6px; border: 1.5px solid currentColor; border-radius: 4px; line-height: 1.3; font-size: 1.1rem; }
+.kcs-small { display: block; margin: 0; font-size: 1.1rem; color: #4c5a8f; }
+.kcs-unsure { display: block; font-size: 1.1rem; color: #9b2232; }
+.kcs-lines .kc-tag { font-family: var(--font, inherit); vertical-align: middle; }
+.kcs-thaw { margin: 0; }
+.kcs .feed-note { margin: 0; }
+.status-picker.status-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.status-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 10px; width: 100%; min-height: 112px; padding: 14px 14px 14px 22px; border: 1px solid #d9d9d4; border-radius: 6px; background: #fff; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14); color: var(--ink); text-align: left; font-weight: 700; font-size: 1.1rem; line-height: 1.15; transition: transform 0.18s ease, box-shadow 0.18s ease; }
+.status-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: 6px 0 0 6px; background: #c8c9c3; }
+.status-card .icon { width: 30px; height: 30px; }
+.status-card:hover { transform: translateY(-3px) rotate(-0.6deg); box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18); }
+.status-cards form:nth-child(even) .status-card, .status-cards > .status-card:nth-child(even) { transform: rotate(0.5deg); }
+.status-card.status-ready::before { background: var(--ready); }
+.status-card.status-fed::before { background: var(--fed); }
+.status-card.status-skipped::before { background: var(--skip); }
+.status-card.status-ready .icon { color: var(--gold-deep); }
+.status-card.status-fed .icon { color: var(--fed); }
+.status-card.status-skipped .icon { color: var(--skip); }
+.status-picker .status-card[aria-pressed="true"] { border: 1px solid transparent; color: #fff; transform: translateY(-2px) scale(1.02); box-shadow: 0 10px 22px rgba(0, 0, 0, 0.22); }
+.status-picker .status-card[aria-pressed="true"] .icon { color: #fff; }
+.status-picker .status-card.status-pending[aria-pressed="true"] { background: #4b4e48; }
+.status-picker .status-card.status-ready[aria-pressed="true"] { background: var(--ready); }
+.status-picker .status-card.status-fed[aria-pressed="true"] { background: var(--fed); }
+.status-picker .status-card.status-skipped[aria-pressed="true"] { background: var(--skip); }
+.kcs-status-now { margin: 0; padding: 14px; border-radius: 6px; background: #fff; font-weight: 700; }
+.kcs .note-form { padding: 14px; border-radius: 6px; background: #fff; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12); }
+.kcs-actions { margin: 0; }
+.kcs-actions .button { background: #fff; }
+.kcs .sheet-changes { margin: 0; }
+.status-picker .status-card { min-height: 112px; padding: 14px 14px 14px 24px; border-radius: 6px; border: 1px solid #d9d9d4; font-size: 1.1rem; }
+@media (min-width: 900px) { .status-picker .status-card { min-height: 140px; font-size: 1.25rem; } .status-card .icon { width: 36px; height: 36px; } }
+@media (min-width: 900px) { .card-sheet.kcs { padding-top: 60px; } .kcs-close { top: 12px; right: 16px; } }
+.card-sheet.kcs { padding-top: 58px; }
