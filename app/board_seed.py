@@ -171,3 +171,15 @@ def board_spots_only(engine):
         conn.execute(text("""DELETE FROM sections WHERE name NOT IN (SELECT name FROM board_zones)
             AND name NOT IN (SELECT section FROM dogs) AND name NOT IN (SELECT zone FROM board_tasks)"""))
         conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": BOARD_ONLY_KEY, "value": "2026-12-23"})
+
+
+ILSA_KEY = "rename_elsa_ilsa"
+
+
+def rename_ilsa(engine):
+    with engine.begin() as conn:
+        if core.rows(conn, "SELECT 1 FROM app_settings WHERE name = :name", name=ILSA_KEY):
+            return
+        if conn.execute(text("UPDATE dogs SET name = 'Ilsa' WHERE id = 37 AND name = 'Elsa'")).rowcount:
+            core.record_change(conn, "Arturo", "feeding", "Name: Elsa → Ilsa", "Ilsa", 37, 37)
+        conn.execute(text("INSERT INTO app_settings (name, value) VALUES (:name, :value)"), {"name": ILSA_KEY, "value": "2026-12-25"})

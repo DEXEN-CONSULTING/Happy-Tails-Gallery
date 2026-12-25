@@ -153,6 +153,7 @@ board_seed.seed(engine)
 board_seed.seed_times(engine)
 board_seed.merge_zones(engine)
 board_seed.board_spots_only(engine)
+board_seed.rename_ilsa(engine)
 with SessionLocal() as db:
     known = set(db.scalars(select(Section.name)))
     position = db.scalar(select(func.max(Section.position))) or 0
@@ -3380,7 +3381,7 @@ def audit_biscuit_stevie():
 @app.on_event("startup")
 def toby_vs_elsa():
     with SessionLocal() as db:
-        toby, elsa, face = db.get(Dog, RUDY_TO_TOBY["toby"]), db.scalar(select(Dog).where(Dog.name == "Elsa")), db.get(Face, 805)
+        toby, elsa, face = db.get(Dog, RUDY_TO_TOBY["toby"]), db.scalar(select(Dog).where(Dog.name == "Ilsa")), db.get(Face, 805)
         if not toby or not elsa or not face:
             return
         if not setting("toby_face805", db) and face.dog_id == elsa.id and face.upload_id:
