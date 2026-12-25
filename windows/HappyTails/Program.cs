@@ -5,9 +5,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Net.Http;
-using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,7 +18,6 @@ namespace HappyTails
         public static readonly string DataFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Happy Tails");
         public static readonly string InstallFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Happy Tails");
         public static readonly string InstalledExe = Path.Combine(InstallFolder, "HappyTails.exe");
-        public static readonly string[] PhotoTypes = { ".jpg", ".jpeg", ".png" };
 
         [STAThread]
         static void Main(string[] args)
@@ -117,98 +113,6 @@ namespace HappyTails
         }
     }
 
-    class Card
-    {
-        public DriveInfo Drive;
-        public List<string> Photos;
-        public int Others;
-
-        public string Root => Drive.RootDirectory.FullName;
-
-        public override string ToString()
-        {
-            var label = "";
-            try { label = Drive.VolumeLabel; } catch { }
-            return $"{Root.TrimEnd('\\')}  {(label == "" ? "Camera card" : label)}  ·  {Photos.Count} photo{(Photos.Count == 1 ? "" : "s")}";
-        }
-
-        public static List<Card> Find()
-        {
-            var system = Path.GetPathRoot(Environment.SystemDirectory);
-            var cards = new List<Card>();
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                try
-                {
-                    if (!drive.IsReady || string.Equals(drive.RootDirectory.FullName, system, StringComparison.OrdinalIgnoreCase) || drive.DriveType == DriveType.Network || drive.DriveType == DriveType.CDRom) continue;
-                    var camera = Path.Combine(drive.RootDirectory.FullName, "DCIM");
-                    if (!Directory.Exists(camera)) continue;
-                    var files = Directory.EnumerateFiles(camera, "*", SearchOption.AllDirectories).Where(file => !Path.GetFileName(file).StartsWith(".")).ToList();
-                    var photos = files.Where(file => Program.PhotoTypes.Contains(Path.GetExtension(file).ToLowerInvariant())).OrderBy(file => file).ToList();
-                    cards.Add(new Card { Drive = drive, Photos = photos, Others = files.Count - photos.Count });
-                }
-                catch { }
-            }
-            return cards;
-        }
-    }
-
-    class Uploader
-    {
-        readonly Settings settings;
-        readonly HttpClient client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-
-        public Uploader(Settings settings)
-        {
-            this.settings = settings;
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", settings.Token);
-        }
-
-        public async Task<HashSet<string>> Check(IEnumerable<string> hashes)
-        {
-            var found = new HashSet<string>();
-            foreach (var batch in hashes.Select((hash, index) => (hash, index)).GroupBy(item => item.index / 300, item => item.hash))
-            {
-                var body = new StringContent("hashes=" + string.Join("%0A", batch), Encoding.ASCII, "application/x-www-form-urlencoded");
-                var response = await client.PostAsync($"{settings.Server}/sync/check", body);
-                if (response.StatusCode == HttpStatusCode.Unauthorized) throw new UnauthorizedAccessException();
-                response.EnsureSuccessStatusCode();
-                foreach (var line in (await response.Content.ReadAsStringAsync()).Split('\n')) if (line.Trim().Length == 64) found.Add(line.Trim().ToLowerInvariant());
-            }
-            return found;
-        }
-
-        public async Task<bool> Upload(string path)
-        {
-            for (var attempt = 0; attempt < 3; attempt++)
-            {
-                try
-                {
-                    using (var stream = File.OpenRead(path))
-                    using (var form = new MultipartFormDataContent())
-                    {
-                        var file = new StreamContent(stream);
-                        file.Headers.ContentType = new MediaTypeHeaderValue(Path.GetExtension(path).ToLowerInvariant() == ".png" ? "image/png" : "image/jpeg");
-                        form.Add(file, "file", Path.GetFileName(path).Replace("\"", ""));
-                        var response = await client.PostAsync($"{settings.Server}/sync/upload", form);
-                        if (response.StatusCode == HttpStatusCode.Unauthorized) throw new UnauthorizedAccessException();
-                        if (response.IsSuccessStatusCode) return true;
-                    }
-                }
-                catch (UnauthorizedAccessException) { throw; }
-                catch { }
-                await Task.Delay(2000 * (attempt + 1));
-            }
-            return false;
-        }
-
-        public static string Hash(string path)
-        {
-            using (var sha = SHA256.Create())
-            using (var stream = File.OpenRead(path)) return string.Concat(sha.ComputeHash(stream).Select(value => value.ToString("x2")));
-        }
-    }
-
     class Tray : ApplicationContext
     {
         readonly NotifyIcon icon = new NotifyIcon();
@@ -226,7 +130,7 @@ namespace HappyTails
             menu.Items.Add("Connect to Happy Tails…", null, (sender, args) => AskForLink());
             menu.Items.Add("Open Happy Tails", null, (sender, args) => { var settings = Settings.Load(); if (settings.Connected) Process.Start(settings.Server); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Quit", null, (sender, args) => { icon.Visible = false; Application.Exit(); });
+            menu.Items.Add("Quit", null, (sender, args) => Quit());
             icon.Icon = Program.AppIcon(16);
             icon.Text = "Happy Tails";
             icon.ContextMenuStrip = menu;
@@ -239,6 +143,18 @@ namespace HappyTails
             else if (!Settings.Load().Connected) AskForLink();
             else if (welcome) icon.ShowBalloonTip(5000, "Happy Tails is ready", "Put in a camera card and it shows up here. Happy Tails stays next to the clock.", ToolTipIcon.Info);
             Refresh();
+        }
+
+        void Quit()
+        {
+            var busy = window != null && !window.IsDisposed && window.Busy;
+            if (busy)
+            {
+                window.Hold(true);
+                if (MessageBox.Show("Happy Tails is still uploading a camera card. If you quit now, nothing will be erased from it. Quit anyway?", "Happy Tails", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { window.Hold(false); return; }
+            }
+            icon.Visible = false;
+            Application.Exit();
         }
 
         void Refresh()
@@ -271,7 +187,11 @@ namespace HappyTails
                 window = new CardWindow(icon);
                 window.Show();
             }
-            else window.Reload(true);
+            else
+            {
+                window.Reload(window.Visible);
+                window.Show();
+            }
             window.WindowState = FormWindowState.Normal;
             window.Activate();
         }
@@ -301,13 +221,13 @@ namespace HappyTails
             if (settings == null) { icon.ShowBalloonTip(5000, "Happy Tails", "That connection link doesn't look right. Copy it again from the Computer sync page.", ToolTipIcon.Warning); return; }
             try
             {
-                await new Uploader(settings).Check(new string[0]);
+                await new Uploader(settings.Server, settings.Token).Check(new string[0]);
                 settings.Save();
                 Refresh();
                 icon.ShowBalloonTip(5000, "Happy Tails is connected", "Put in a camera card and it shows up here.", ToolTipIcon.Info);
                 if (Card.Find().Any()) ShowCards();
             }
-            catch (UnauthorizedAccessException) { icon.ShowBalloonTip(6000, "Happy Tails", "That link was already used or the PC was disconnected. Add the PC again on the Computer sync page.", ToolTipIcon.Warning); }
+            catch (NotConnectedException) { icon.ShowBalloonTip(6000, "Happy Tails", "That link was already used or the PC was disconnected. Add the PC again on the Computer sync page.", ToolTipIcon.Warning); }
             catch { icon.ShowBalloonTip(6000, "Happy Tails", "Can't reach Happy Tails right now. Check the internet and try again.", ToolTipIcon.Warning); }
         }
     }
@@ -320,6 +240,14 @@ namespace HappyTails
         readonly ProgressBar progress = new ProgressBar();
         readonly Button upload = new Button();
         bool busy;
+        CardRun run;
+
+        public bool Busy => busy;
+
+        public void Hold(bool hold)
+        {
+            if (run != null) run.Hold = hold;
+        }
 
         public CardWindow(NotifyIcon icon)
         {
@@ -328,23 +256,30 @@ namespace HappyTails
             Icon = Program.AppIcon(32);
             Font = new Font("Segoe UI", 10f);
             Width = 540;
-            Height = 360;
+            Height = 430;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             var title = new Label { Text = "Pick the camera card", Left = 16, Top = 14, Width = 490, Height = 28, Font = new Font("Segoe UI Semibold", 13f) };
-            var hint = new Label { Text = "Its photos go up to Happy Tails, and only the photos Happy Tails confirms it has are erased from the card.", Left = 16, Top = 44, Width = 490, Height = 42, ForeColor = Color.DimGray };
+            var hint = new Label { Text = "Photos go straight from the card to Happy Tails. Nothing is copied to this PC. The card is emptied only when every photo is confirmed.", Left = 16, Top = 44, Width = 490, Height = 44, ForeColor = Color.DimGray };
             list.SetBounds(16, 92, 490, 90);
             list.IntegralHeight = false;
             progress.SetBounds(16, 192, 490, 14);
-            message.SetBounds(16, 212, 490, 54);
+            message.SetBounds(16, 212, 490, 116);
             upload.Text = "Upload and empty the card";
-            upload.SetBounds(276, 268, 230, 38);
+            upload.SetBounds(276, 338, 230, 38);
             upload.BackColor = Color.FromArgb(47, 74, 60);
             upload.ForeColor = Color.White;
             upload.FlatStyle = FlatStyle.Flat;
             upload.Click += async (sender, args) => await Run();
             list.SelectedIndexChanged += (sender, args) => upload.Enabled = !busy && list.SelectedItem is Card card && card.Photos.Count > 0;
+            FormClosing += (sender, args) =>
+            {
+                if (!busy || args.CloseReason != CloseReason.UserClosing) return;
+                args.Cancel = true;
+                Hide();
+                icon.ShowBalloonTip(5000, "Happy Tails is still uploading", "Leave the card in. Click the Happy Tails icon next to the clock to see how it's going.", ToolTipIcon.Info);
+            };
             Controls.AddRange(new Control[] { title, hint, list, progress, message, upload });
             Reload(true);
         }
@@ -364,64 +299,65 @@ namespace HappyTails
             message.Text = cards.Count == 1 ? "" : "Pick the card you want to upload.";
         }
 
+        static string Count(int number) => $"{number} photo{(number == 1 ? "" : "s")}";
+
+        static string Names(List<string> names) => string.Join(", ", names.Take(3)) + (names.Count > 3 ? "…" : "");
+
+        static string Describe(CardResult result)
+        {
+            var parts = new List<string>();
+            if (result.Missing.Count > 0) parts.Add($"{Count(result.Missing.Count)} didn't make it to Happy Tails ({Names(result.Missing)}), so nothing was erased. Try again in a moment: it continues where it left off.");
+            if (result.Damaged.Count > 0) parts.Add($"{Count(result.Damaged.Count)} {(result.Damaged.Count == 1 ? "is" : "are")} damaged or unreadable ({Names(result.Damaged)}){(result.Missing.Count == 0 ? ", so nothing was erased" : "")}. Take {(result.Damaged.Count == 1 ? "it" : "them")} off the card by hand, then try again.");
+            if (result.Changed) parts.Add("The card changed while uploading, so nothing was erased. Try again: it continues where it left off.");
+            if (result.Complete) parts.Add($"{Count(result.Erased)} {(result.Erased == 1 ? "is" : "are")} in Happy Tails and erased from the card.");
+            if (result.Locked > 0) parts.Add($"{Count(result.Locked)} {(result.Locked == 1 ? "is" : "are")} in Happy Tails but protected, so {(result.Locked == 1 ? "it stays" : "they stay")} on the card.");
+            if (result.Others > 0) parts.Add($"{result.Others} other file{(result.Others == 1 ? " stays" : "s, like videos, stay")} on the card.");
+            return string.Join(" ", parts);
+        }
+
         async Task Run()
         {
             if (!(list.SelectedItem is Card card) || busy) return;
             busy = true;
             upload.Enabled = list.Enabled = false;
-            var uploader = new Uploader(Settings.Load());
+            var title = "Nothing was erased from the card";
+            var tip = ToolTipIcon.Warning;
+            var detail = "Open Happy Tails next to the clock to see why.";
             try
             {
-                var hashes = new Dictionary<string, string>();
-                var byPath = new Dictionary<string, string>();
-                progress.Maximum = Math.Max(1, card.Photos.Count);
-                for (var index = 0; index < card.Photos.Count; index++)
+                var settings = Settings.Load();
+                run = new CardRun(new Uploader(settings.Server, settings.Token))
                 {
-                    message.Text = $"Reading {index + 1} of {card.Photos.Count} from the card…";
-                    progress.Value = index + 1;
-                    var path = card.Photos[index];
-                    var hash = await Task.Run(() => Uploader.Hash(path));
-                    byPath[path] = hash;
-                    if (!hashes.ContainsKey(hash)) hashes[hash] = path;
-                }
-                var present = await uploader.Check(hashes.Keys);
-                var waiting = hashes.Where(entry => !present.Contains(entry.Key)).ToList();
-                progress.Value = 0;
-                progress.Maximum = Math.Max(1, waiting.Count);
-                for (var index = 0; index < waiting.Count; index++)
+                    Progress = (text, value, maximum) =>
+                    {
+                        message.Text = text;
+                        progress.Value = 0;
+                        progress.Maximum = Math.Max(1, maximum);
+                        progress.Value = Math.Min(value, progress.Maximum);
+                    }
+                };
+                var result = await run.Run(card.Root);
+                message.Text = Describe(result);
+                if (result.Complete)
                 {
-                    message.Text = $"Uploading {index + 1} of {waiting.Count} to Happy Tails…";
-                    await uploader.Upload(waiting[index].Value);
-                    progress.Value = index + 1;
+                    title = result.Locked == 0 ? "The camera card is done" : "Some photos are still on the card";
+                    tip = result.Locked == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning;
+                    detail = $"{Count(result.Erased)} erased from the card." + (result.Locked == 0 ? " You can take the card out." : "");
                 }
-                message.Text = "Checking that Happy Tails has every photo…";
-                var confirmed = await uploader.Check(hashes.Keys);
-                var erased = 0;
-                var kept = 0;
-                foreach (var path in card.Photos)
-                {
-                    if (!confirmed.Contains(byPath[path])) continue;
-                    try { File.Delete(path); erased++; } catch { kept++; }
-                }
-                var missing = hashes.Count - confirmed.Intersect(hashes.Keys).Count();
-                var parts = new List<string> { $"{erased} photo{(erased == 1 ? "" : "s")} are in Happy Tails and erased from the card." };
-                if (missing > 0) parts.Add($"{missing} couldn't upload, so they stay on the card. Try again in a moment.");
-                if (kept > 0) parts.Add($"{kept} are protected on the camera, so they stay on the card.");
-                if (card.Others > 0) parts.Add($"{card.Others} other file{(card.Others == 1 ? "" : "s")}, like videos, stay on the card.");
-                message.Text = string.Join(" ", parts);
-                icon.ShowBalloonTip(6000, missing == 0 ? "The camera card is done" : "Some photos are still on the card", parts[0] + (missing == 0 ? " You can take the card out." : ""), missing == 0 ? ToolTipIcon.Info : ToolTipIcon.Warning);
             }
-            catch (UnauthorizedAccessException) { message.Text = "This PC isn't connected anymore. Connect it again from the Happy Tails menu next to the clock. Nothing was erased."; }
-            catch (Exception) { message.Text = "Can't reach Happy Tails right now, or the card was taken out. Nothing that wasn't uploaded was erased."; }
+            catch (NotConnectedException) { message.Text = "This PC isn't connected anymore. Connect it again from the Happy Tails menu next to the clock. Nothing was erased."; }
+            catch (Exception) { message.Text = "Can't reach Happy Tails right now, or the card was taken out. Nothing was erased. Try again in a moment: it continues where it left off."; }
             finally
             {
                 busy = false;
+                run = null;
                 list.Enabled = true;
                 progress.Value = 0;
                 var done = message.Text;
                 Reload(true);
                 message.Text = done;
             }
+            icon.ShowBalloonTip(6000, title, detail, tip);
         }
     }
 }

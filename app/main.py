@@ -49,7 +49,7 @@ CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
-SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app"}
+SYNC_MODES = {"keep": "Keep everything", "mirror": "Match the app", "upload": "Only upload"}
 MANY_DOGS = int(os.environ.get("MANY_DOGS", "2"))
 LIKE_PRIORITY_ROLES = [role.strip() for role in os.environ.get("LIKE_PRIORITY_ROLES", "owner,admin").split(",") if role.strip()]
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
@@ -2368,6 +2368,10 @@ def sync_manifest(request: Request, db: Session = Depends(get_db)):
         counts[dog.name.strip().lower()] = counts.get(dog.name.strip().lower(), 0) + 1
     folders = {dog.id: (re.sub(r"[/:\\\x00-\x1f]+", " ", dog.name).strip(" .") or f"Dog {dog.id}") + (f" ({dog.id})" if counts[dog.name.strip().lower()] > 1 else "") for dog in dogs}
     lines = [f"mode\t{device.mode}"]
+    if device.mode == "upload":
+        device.last_seen_at = datetime.now(UTC)
+        db.commit()
+        return Response("mode\tupload\nend\t0\n", media_type="text/plain")
     for photo in db.scalars(select(Photo).where(Photo.archived_at.is_(None))):
         lines.append(f"{folders[photo.dog_id]}/{photo.when.astimezone(LOCAL_TZ):%Y-%m-%d %H.%M.%S} {photo.id}{(re.sub(r'[^.a-z0-9]', '', Path(photo.filename).suffix.lower()) or '.jpg')}\tphoto/{photo.id}")
     for upload in db.scalars(select(Upload).where(Upload.status != "kept", Upload.archived_at.is_(None), ~select(Photo.id).where(Photo.upload_id == Upload.id).exists())):

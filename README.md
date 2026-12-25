@@ -52,6 +52,15 @@ Each person connects their own AI: in Claude (or any app that takes a custom MCP
 
 `tools/happy_tails_photos.py` groups a folder of photos by dog and uploads the named groups. See `tools/README.md` (in Spanish) for how to run it on Windows.
 
+## Desktop apps
+
+`/sync` (Computer sync) has the downloads and adds a computer. The apps are in `windows/` and `macos/`.
+
+- **Windows**: upload only. Put in the camera card and the photos go straight from the card to Happy Tails. Nothing is copied to the PC.
+- **Mac**: keeps a copy of every photo, sorted by dog (Keep everything or Match the app), or **Only upload**, which downloads and copies nothing.
+
+In upload only mode the card is emptied only when every photo is confirmed by Happy Tails. If one is missing or damaged nothing is erased, and trying again continues where it left off. Videos and other files are never uploaded or erased.
+
 ## Find me in photos
 
 Each crew member can turn this on in My profile, for themselves only, after a short notice; it is off by default and admins can't turn it on for anyone. They add 1 to 3 photos of their face. The recognizer (OpenCV's YuNet face finder and SFace) makes a face fingerprint from those photos and looks for it in uploads where it saw people. Faces that don't match anyone who turned it on are not kept in any form. Matches show in My profile and on the crew page (`/crew`), where Not me hides a wrong one. Turning it off, or an admin making the person inactive, deletes the example photos, the fingerprints and the list of matches.

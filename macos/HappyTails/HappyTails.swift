@@ -50,9 +50,10 @@ struct MenuView: View {
         Text(sync.status)
         if sync.connected {
             Button("Sync now") { Task { await sync.syncNow() } }.disabled(sync.busy)
-            Picker("When a photo is archived", selection: Binding(get: { sync.mode }, set: { mode in Task { await sync.setMode(mode) } })) {
-                Text("Keep everything on this Mac").tag("keep")
-                Text("Remove it from this Mac too").tag("mirror")
+            Picker("Photos on this Mac", selection: Binding(get: { sync.mode }, set: { mode in Task { await sync.setMode(mode) } })) {
+                Text("Keep all, even archived ones").tag("keep")
+                Text("Also remove the ones archived in Happy Tails").tag("mirror")
+                Text("Only upload the camera card, keep nothing on this Mac").tag("upload")
             }
             Button("Open the photos folder") { NSWorkspace.shared.open(sync.photosFolder) }
             Button("Import the camera card") { Task { await sync.importCards() } }.disabled(sync.busy)
@@ -100,6 +101,15 @@ struct ConnectView: View {
     }
 }
 
+struct HTTPFailure: Error {
+    let code: Int
+}
+
+struct CardStamp: Equatable, Sendable {
+    let size: Int
+    let modified: Date
+}
+
 @MainActor
 final class Sync: ObservableObject {
     static let shared = Sync()
@@ -122,6 +132,9 @@ final class Sync: ObservableObject {
     private var timer: Timer?
     private var lastSync: Date?
     private var count = 0
+    private var modeChanges = 0
+    private var waitingCards: Set<String> = []
+    private var pendingMode: String? { UserDefaults.standard.string(forKey: "pendingMode") }
 
     var server: String { UserDefaults.standard.string(forKey: "server") ?? "" }
     var token: String { UserDefaults.standard.string(forKey: "token") ?? "" }
@@ -158,6 +171,8 @@ final class Sync: ObservableObject {
         connectError = ""
         UserDefaults.standard.set(server.trimmingCharacters(in: CharacterSet(charactersIn: "/")), forKey: "server")
         UserDefaults.standard.set(token, forKey: "token")
+        UserDefaults.standard.removeObject(forKey: "pendingMode")
+        modeChanges += 1
         if SMAppService.mainApp.status != .enabled { setOpensAtLogin(true) }
         refreshStatus()
         NSApp.windows.filter { $0.title == "Connect Happy Tails" }.forEach { $0.close() }
@@ -175,14 +190,27 @@ final class Sync: ObservableObject {
 
     func setMode(_ value: String) async {
         mode = value
+        modeChanges += 1
         UserDefaults.standard.set(value, forKey: "mode")
-        _ = try? await call("sync/mode", form: ["mode": value])
+        UserDefaults.standard.set(value, forKey: "pendingMode")
+        _ = await sendPendingMode()
         await syncNow()
+    }
+
+    private func sendPendingMode() async -> Bool {
+        guard let pending = pendingMode else { return true }
+        guard let text = try? await call("sync/mode", form: ["mode": pending]),
+              let answer = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: String],
+              answer["mode"] == pending else { return pendingMode == nil }
+        if pendingMode == pending { UserDefaults.standard.removeObject(forKey: "pendingMode") }
+        return pendingMode == nil
     }
 
     func refreshStatus() {
         if !connected {
             status = "Not connected"
+        } else if mode == "upload" {
+            status = "Ready · put in a camera card"
         } else if let lastSync {
             status = "Synced \(RelativeDateTimeFormatter().localizedString(for: lastSync, relativeTo: Date())) · \(count) photos"
         } else {
@@ -195,6 +223,11 @@ final class Sync: ObservableObject {
         busy = true
         defer { busy = false; refreshStatus() }
         await uploadStaged(askToErase: [:])
+        guard await sendPendingMode() else {
+            status = "Can't reach Happy Tails right now"
+            return
+        }
+        let changes = modeChanges
         status = "Checking for new photos…"
         guard let text = try? await call("sync/manifest"), text.hasSuffix("\n") else {
             status = "Can't reach Happy Tails right now"
@@ -202,8 +235,13 @@ final class Sync: ObservableObject {
         }
         let rows = text.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
         guard rows.last?.first == "end", rows.first?.first == "mode", rows.first?.count == 2 else { return }
+        guard changes == modeChanges else {
+            Task { await syncNow() }
+            return
+        }
         mode = rows[0][1]
         UserDefaults.standard.set(mode, forKey: "mode")
+        if mode == "upload" { return }
         let items = rows.dropFirst().dropLast().filter { $0.count == 2 && !$0[0].isEmpty && !$0[0].hasPrefix("/") && !$0[0].contains("..") }
         let wanted = Set(items.map { $0[0] })
         var known = Set((try? String(contentsOf: knownFile, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
@@ -211,6 +249,7 @@ final class Sync: ObservableObject {
         var added = 0
         var failed = 0
         for (index, item) in missing.enumerated() {
+            if mode == "upload" { break }
             status = "Downloading \(index + 1) of \(missing.count)…"
             if await download(item: item[1], to: photosFolder.appendingPathComponent(item[0])) {
                 known.insert(item[0])
@@ -219,6 +258,10 @@ final class Sync: ObservableObject {
                 failed += 1
             }
             if index % 25 == 0 { try? known.sorted().joined(separator: "\n").write(to: knownFile, atomically: true, encoding: .utf8) }
+        }
+        if mode == "upload" {
+            try? known.sorted().joined(separator: "\n").write(to: knownFile, atomically: true, encoding: .utf8)
+            return
         }
         if !wanted.isEmpty {
             for path in known.subtracting(wanted) where mode == "mirror" || path.hasPrefix("Not sorted yet/") {
@@ -243,11 +286,31 @@ final class Sync: ObservableObject {
 
     func importCard(_ volume: URL) async {
         let camera = volume.appendingPathComponent("DCIM", isDirectory: true)
-        guard connected, FileManager.default.fileExists(atPath: camera.path), !busy else { return }
-        busy = true
-        status = "Reading the camera card…"
-        let photos = (FileManager.default.enumerator(at: camera, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.allObjects as? [URL] ?? [])
+        guard connected, FileManager.default.fileExists(atPath: camera.path), !waitingCards.contains(volume.path) else { return }
+        waitingCards.insert(volume.path)
+        defer { waitingCards.remove(volume.path) }
+        while busy {
+            guard mode == "upload" else { return }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        guard connected, FileManager.default.fileExists(atPath: camera.path) else { return }
+        if mode == "upload" {
+            await uploadCard(camera)
+        } else if await copyCard(camera) {
+            await syncNow()
+        }
+    }
+
+    func cardPhotos(_ camera: URL) -> [URL] {
+        (FileManager.default.enumerator(at: camera, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.allObjects as? [URL] ?? [])
             .filter { ["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }
+    }
+
+    private func copyCard(_ camera: URL) async -> Bool {
+        busy = true
+        defer { busy = false; refreshStatus() }
+        status = "Reading the camera card…"
+        let photos = cardPhotos(camera)
         let batch = stagingFolder.appendingPathComponent(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "."), isDirectory: true)
         try? FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
         var copies: [String: URL] = [:]
@@ -258,17 +321,142 @@ final class Sync: ObservableObject {
                 copies[hash] = photo
             }
         }
-        busy = false
         if photos.isEmpty {
             try? FileManager.default.removeItem(at: batch)
             notify("The camera card has no photos")
+            return false
+        }
+        await uploadStaged(askToErase: copies.count == photos.count ? copies : [:])
+        return true
+    }
+
+    private func uploadCard(_ camera: URL) async {
+        busy = true
+        defer { busy = false; refreshStatus() }
+        status = "Reading the camera card…"
+        let photos = cardPhotos(camera)
+        if photos.isEmpty {
+            notify("The camera card has no photos")
             return
         }
-        busy = true
-        await uploadStaged(askToErase: copies.count == photos.count ? copies : [:])
-        busy = false
-        refreshStatus()
-        await syncNow()
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Upload \(photos.count) photo\(photos.count == 1 ? "" : "s") and empty the card?"
+        alert.informativeText = "Photos go straight from the card to Happy Tails. Nothing is copied to this Mac. The card is emptied only when every photo is confirmed. Videos and other files stay on the card."
+        alert.addButton(withTitle: "Upload and empty the card")
+        alert.addButton(withTitle: "Not now")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try await sendCard(photos, camera: camera)
+        } catch let failure as HTTPFailure where failure.code == 401 {
+            notify("This Mac isn't connected anymore. Connect it again. Nothing was erased.")
+        } catch {
+            notify("Can't reach Happy Tails right now, or the card was taken out. Nothing was erased. Try again in a moment: it continues where it left off.")
+        }
+    }
+
+    private func sendCard(_ photos: [URL], camera: URL) async throws {
+        var stamps: [URL: CardStamp] = [:]
+        var byPhoto: [URL: String] = [:]
+        var hashes: [String: URL] = [:]
+        for (index, photo) in photos.enumerated() {
+            status = "Reading \(index + 1) of \(photos.count) from the card…"
+            stamps[photo] = stamp(photo)
+            if let hash = await Task.detached(operation: { Sync.hash(of: photo) }).value {
+                byPhoto[photo] = hash
+                if hashes[hash] == nil { hashes[hash] = photo }
+            } else {
+                try stillThere(camera)
+            }
+        }
+        let present = try await confirmedHashes(Array(hashes.keys))
+        let waiting = hashes.filter { !present.contains($0.key) }
+        var damaged: Set<String> = []
+        for (index, entry) in waiting.enumerated() {
+            status = "Uploading \(index + 1) of \(waiting.count) to Happy Tails…"
+            var code = 0
+            for attempt in 0..<3 {
+                if attempt > 0 { try? await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000) }
+                code = await send(entry.value)
+                if code == 200 || code == 400 || code == 401 { break }
+            }
+            if code == 401 { throw HTTPFailure(code: code) }
+            if code == 400 {
+                damaged.insert(entry.key)
+            } else if code != 200 {
+                try stillThere(camera)
+                _ = try await confirmedHashes([])
+            }
+        }
+        status = "Checking that Happy Tails has every photo…"
+        let confirmed = try await confirmedHashes(Array(hashes.keys))
+        var missing: [String] = []
+        var unreadable: [String] = []
+        for photo in photos {
+            guard let hash = byPhoto[photo] else {
+                unreadable.append(photo.lastPathComponent)
+                continue
+            }
+            if confirmed.contains(hash) { continue }
+            if damaged.contains(hash) {
+                unreadable.append(photo.lastPathComponent)
+            } else {
+                missing.append(photo.lastPathComponent)
+            }
+        }
+        if !missing.isEmpty || !unreadable.isEmpty {
+            var parts: [String] = []
+            if !missing.isEmpty {
+                parts.append("\(missing.count) photo\(missing.count == 1 ? "" : "s") didn't make it to Happy Tails (\(names(missing))), so nothing was erased. Try again in a moment: it continues where it left off.")
+            }
+            if !unreadable.isEmpty {
+                parts.append("\(unreadable.count) photo\(unreadable.count == 1 ? " is" : "s are") damaged or unreadable (\(names(unreadable)))\(missing.isEmpty ? ", so nothing was erased" : ""). Take \(unreadable.count == 1 ? "it" : "them") off the card by hand, then try again.")
+            }
+            notify(parts.joined(separator: " "))
+            return
+        }
+        try stillThere(camera)
+        guard Set(cardPhotos(camera)) == Set(photos), photos.allSatisfy({ stamps[$0] != nil && stamp($0) == stamps[$0] }) else {
+            notify("The card changed while uploading, so nothing was erased. Try again: it continues where it left off.")
+            return
+        }
+        var erased = 0
+        for photo in photos where (try? FileManager.default.removeItem(at: photo)) != nil { erased += 1 }
+        let locked = photos.count - erased
+        let others = (FileManager.default.enumerator(at: camera, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])?.allObjects as? [URL] ?? [])
+            .filter { !$0.hasDirectoryPath && !["jpg", "jpeg", "png"].contains($0.pathExtension.lowercased()) }.count
+        var parts = ["\(erased) photo\(erased == 1 ? " is" : "s are") in Happy Tails and erased from the card."]
+        if locked > 0 { parts.append("\(locked) \(locked == 1 ? "is" : "are") protected, so \(locked == 1 ? "it stays" : "they stay") on the card.") }
+        if others > 0 { parts.append("\(others) other file\(others == 1 ? " stays" : "s, like videos, stay") on the card.") }
+        notify(parts.joined(separator: " "))
+    }
+
+    private func stamp(_ file: URL) -> CardStamp? {
+        guard let values = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let size = values[.size] as? Int, let modified = values[.modificationDate] as? Date else { return nil }
+        return CardStamp(size: size, modified: modified)
+    }
+
+    private func stillThere(_ camera: URL) throws {
+        guard FileManager.default.fileExists(atPath: camera.path) else { throw CocoaError(.fileNoSuchFile) }
+    }
+
+    private func names(_ list: [String]) -> String {
+        list.prefix(3).joined(separator: ", ") + (list.count > 3 ? "…" : "")
+    }
+
+    private func confirmedHashes(_ hashes: [String]) async throws -> Set<String> {
+        var attempt = 1
+        while true {
+            do {
+                let text = try await call("sync/check", form: ["hashes": hashes.joined(separator: "\n")])
+                return Set(text.split(separator: "\n").map(String.init))
+            } catch {
+                if attempt == 3 || (error as? HTTPFailure)?.code == 401 { throw error }
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
+                attempt += 1
+            }
+        }
     }
 
     func uploadStaged(askToErase card: [String: URL]) async {
@@ -323,7 +511,8 @@ final class Sync: ObservableObject {
             request.httpBody = form.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&").data(using: .utf8)
         }
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw HTTPFailure(code: code) }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -336,7 +525,11 @@ final class Sync: ObservableObject {
     }
 
     func upload(_ file: URL) async -> Bool {
-        guard let data = try? Data(contentsOf: file) else { return false }
+        await send(file) == 200
+    }
+
+    func send(_ file: URL) async -> Int {
+        guard let data = try? Data(contentsOf: file) else { return 0 }
         let boundary = "HappyTails\(UUID().uuidString)"
         var request = URLRequest(url: URL(string: "\(server)/sync/upload")!, timeoutInterval: 600)
         request.httpMethod = "POST"
@@ -346,8 +539,8 @@ final class Sync: ObservableObject {
         var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(name)\"\r\nContent-Type: image/jpeg\r\n\r\n".utf8)
         body.append(data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        guard let result = try? await URLSession.shared.upload(for: request, from: body) else { return false }
-        return (result.1 as? HTTPURLResponse)?.statusCode == 200
+        guard let result = try? await URLSession.shared.upload(for: request, from: body) else { return 0 }
+        return (result.1 as? HTTPURLResponse)?.statusCode ?? 0
     }
 
     nonisolated static func hash(of file: URL) -> String? {

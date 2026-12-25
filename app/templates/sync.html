@@ -3,7 +3,7 @@
 {% block content %}
 <a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>Computer sync</h1>
-<p class="muted">The Happy Tails app for Mac keeps every photo on the Mac, sorted in a folder for each dog, and uploads the photos from the camera card when you put it in. The app for Windows does the camera card part: it uploads the card and empties it.</p>
+<p class="muted">The Happy Tails app for Mac keeps every photo on the Mac, sorted in a folder for each dog, and uploads the photos from the camera card when you put it in. It can also only upload the card and keep nothing on the Mac. The app for Windows only uploads: photos go straight from the card to Happy Tails, nothing is copied to the PC, and the card is emptied when every photo is confirmed.</p>
 
 {% if new %}
 <section class="card sync-new">
@@ -31,9 +31,10 @@
   <form method="post" action="/sync" class="stack">
     <label>Name<input name="name" placeholder="Lisa's Mac, Arturo's PC" maxlength="80" required></label>
     <fieldset class="sync-modes">
-      <legend>When a photo is archived here</legend>
-      <label><input type="radio" name="mode" value="keep" checked> <span><strong>Keep everything</strong><small>The Mac only downloads. Photos stay on the Mac even after they're archived here. Windows only uploads the camera card, so this doesn't matter there.</small></span></label>
+      <legend>Photos on the computer</legend>
+      <label><input type="radio" name="mode" value="keep" checked> <span><strong>Keep everything</strong><small>The Mac only downloads. Photos stay on the Mac even after they're archived here.</small></span></label>
       <label><input type="radio" name="mode" value="mirror"> <span><strong>Match the app</strong><small>The Mac also removes photos that are archived here, so the disk doesn't fill up.</small></span></label>
+      <label><input type="radio" name="mode" value="upload"> <span><strong>Only upload</strong><small>Nothing is downloaded or copied to the computer. The camera card goes straight to Happy Tails and is emptied when every photo is there. Windows always works this way, whichever you pick.</small></span></label>
     </fieldset>
     <button class="primary" type="submit">Add this computer</button>
   </form>
@@ -47,7 +48,7 @@
     <li>
       <div>
         <strong>{{ device.name }}</strong>
-        <small class="muted">{% if device.last_seen_at %}Last checked {{ device.last_seen_at|age }} · {{ device.photos }} photo{{ "" if device.photos == 1 else "s" }} on the computer{% if device.failed %} · {{ device.failed }} could not download{% endif %}{% else %}Not connected yet{% endif %}</small>
+        <small class="muted">{% if device.last_seen_at %}Last checked {{ device.last_seen_at|age }} · {% if device.mode == "upload" %}only uploads{% else %}{{ device.photos }} photo{{ "" if device.photos == 1 else "s" }} on the computer{% if device.failed %} · {{ device.failed }} could not download{% endif %}{% endif %}{% else %}Not connected yet{% if device.mode == "upload" %} · only uploads{% endif %}{% endif %}</small>
       </div>
       <form method="post" action="/sync/{{ device.id }}/mode">
         <label class="sr-only" for="mode-{{ device.id }}">Mode for {{ device.name }}</label>
