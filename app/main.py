@@ -97,7 +97,7 @@ with engine.begin() as connection:
     if fresh_likes:
         connection.execute(text("INSERT INTO photo_likes (upload_id, person, role) SELECT id, 'Earlier likes', 'owner' FROM uploads WHERE liked"))
         connection.execute(text("INSERT INTO photo_likes (photo_id, person, role) SELECT id, 'Earlier likes', 'owner' FROM dog_photos WHERE liked AND upload_id IS NULL"))
-    for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT"):
+    for column in ("sharpness REAL", "look BYTEA", "archived_at TIMESTAMP WITH TIME ZONE", "archive_reason VARCHAR(20) NOT NULL DEFAULT ''", "keep_id INTEGER", "tidied_at TIMESTAMP WITH TIME ZONE", "clip BYTEA", "appeal REAL", "clip_scores TEXT", "tags TEXT", "tagged_at TIMESTAMP WITH TIME ZONE"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
     for column in ("old_import BOOLEAN NOT NULL DEFAULT false", "photo_date TIMESTAMP WITH TIME ZONE", "date_source VARCHAR(20) NOT NULL DEFAULT ''"):
@@ -2520,16 +2520,16 @@ def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db:
         query = query.where(Upload.id.in_(select(Photo.upload_id).where(Photo.dog_id == dog_id, Photo.archived_at.is_(None), Photo.quality_hidden_at.is_(None))))
     if parse_date(since):
         query = query.where(func.coalesce(Upload.taken_at, Upload.created_at) >= datetime.combine(parse_date(since), datetime.min.time(), LOCAL_TZ))
-    uploads = db.scalars(query.order_by(Upload.appeal.desc(), Upload.id.desc()).limit(min(max(limit, 1), 100))).all()
+    uploads = db.scalars(query.order_by(Upload.appeal.desc(), Upload.id.desc()).limit(min(max(limit, 1), 1000))).all()
     dogs, names, boxes = photo_dogs(db, [upload.id for upload in uploads])
-    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "dog_names": names.get(upload.id, []), "boxes": boxes.get(upload.id, []), **web_size(upload), "auto_fixed": bool(upload.fixed_at), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+    return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "dog_names": names.get(upload.id, []), "boxes": boxes.get(upload.id, []), **web_size(upload), "auto_fixed": bool(upload.fixed_at), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "tags": json.loads(upload.tags or "{}"), "people": upload.people or 0, "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
 
 
 @app.get("/api/liked-photos", dependencies=[Depends(require_studio)])
 def liked_photos(limit: int = 100, db: Session = Depends(get_db)):
-    rows = db.execute(text("SELECT u.id, u.web_key, u.original_key, u.width, u.height, coalesce(u.taken_at, u.created_at) AS taken, array_agg(l.person ORDER BY l.created_at) FILTER (WHERE l.person <> 'Earlier likes') AS liked_by, bool_or(l.role = ANY(:roles)) AS preferred FROM photo_likes l JOIN uploads u ON u.id = l.upload_id WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY bool_or(l.role = ANY(:roles)) DESC, count(*) DESC, max(l.created_at) DESC LIMIT :limit"), {"roles": LIKE_PRIORITY_ROLES, "limit": min(max(limit, 1), 500)}).all()
+    rows = db.execute(text("SELECT u.id, u.web_key, u.original_key, u.width, u.height, u.appeal, u.tags, u.people, coalesce(u.taken_at, u.created_at) AS taken, array_agg(l.person ORDER BY l.created_at) FILTER (WHERE l.person <> 'Earlier likes') AS liked_by, bool_or(l.role = ANY(:roles)) AS preferred FROM photo_likes l JOIN uploads u ON u.id = l.upload_id WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY bool_or(l.role = ANY(:roles)) DESC, count(*) DESC, max(l.created_at) DESC LIMIT :limit"), {"roles": LIKE_PRIORITY_ROLES, "limit": min(max(limit, 1), 500)}).all()
     dogs, names, boxes = photo_dogs(db, [row.id for row in rows])
-    return {"priority_roles": LIKE_PRIORITY_ROLES, "photos": [{"upload_id": row.id, "dogs": dogs.get(row.id, []), "dog_names": names.get(row.id, []), "boxes": boxes.get(row.id, []), **web_size(row), "preferred": row.preferred, "liked_by": row.liked_by or [], "taken": row.taken.isoformat(), "web_url": storage.url(row.web_key), "full_url": storage.url(row.original_key)} for row in rows]}
+    return {"priority_roles": LIKE_PRIORITY_ROLES, "photos": [{"upload_id": row.id, "dogs": dogs.get(row.id, []), "dog_names": names.get(row.id, []), "boxes": boxes.get(row.id, []), **web_size(row), "appeal": round(row.appeal or 0, 3), "tags": json.loads(row.tags or "{}"), "people": row.people or 0, "preferred": row.preferred, "liked_by": row.liked_by or [], "taken": row.taken.isoformat(), "web_url": storage.url(row.web_key), "full_url": storage.url(row.original_key)} for row in rows]}
 
 
 @app.post("/api/decisions", dependencies=[Depends(require_studio)])

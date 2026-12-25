@@ -1,3 +1,4 @@
+anthropic
 boto3==1.45.0
 fastapi==0.168.1
 numpy

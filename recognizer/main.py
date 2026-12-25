@@ -1,10 +1,13 @@
+import base64
 import io
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
+import anthropic
 import boto3
 import cv2
 import numpy as np
@@ -85,6 +88,33 @@ AUTO_FIX = os.getenv("AUTO_FIX", "measure")
 FIX_BATCH = int(os.getenv("FIX_BATCH", "300"))
 FIX_VERSION = 3
 FIX_LIMIT = int(os.getenv("FIX_LIMIT", "0"))
+TAG_MODEL = os.getenv("TAG_MODEL", "claude-haiku-5-5")
+TAG_BATCH = int(os.getenv("TAG_BATCH", "200"))
+TAG_WORKERS = int(os.getenv("TAG_WORKERS", "4"))
+TAG_DAILY_MAX = int(os.getenv("TAG_DAILY_MAX", "4000"))
+TAG_SIZE = int(os.getenv("TAG_SIZE", "1024"))
+TAG_PROMPT = """This photo is from a dog boarding place and may be used in its social media posts. The main dog is the largest one in focus. Describe the photo:
+- scene: what the ground and surroundings of the main dog mostly are. snow if there is snow on the ground, even in part.
+- houses: true if a doghouse, cabin, house, shed or any other building shows, even blurred in the background.
+- people: true if a person or any part of one shows, like legs, a hand or a sleeve.
+- dogs: how many dogs show, blurred ones included.
+- expression: happy if the main dog's mouth is open and relaxed or it looks playful; calm if it looks relaxed with its mouth closed; serious if it looks tense, sad, scared, angry or bored; hidden if its face can't be seen well, like from behind.
+- cut_off: true if the edge of the photo cuts the main dog's head, ears or muzzle, or cuts its body in an awkward place. A close portrait with the whole head and the chest is not cut off.
+- face: the box around the main dog's whole head, ears included. All zeros if expression is hidden.
+- body: the box around all of the main dog that shows.
+Boxes are in pixels of this photo, which is {width} wide and {height} high, from its top left corner."""
+TAG_BOX = {"type": "object", "properties": {side: {"type": "integer"} for side in ("left", "top", "right", "bottom")}, "required": ["left", "top", "right", "bottom"], "additionalProperties": False}
+TAG_FIELDS = {
+    "scene": {"type": "string", "enum": ["snow", "grass", "forest", "water", "ground", "indoor", "other"]},
+    "houses": {"type": "boolean"},
+    "people": {"type": "boolean"},
+    "dogs": {"type": "integer"},
+    "expression": {"type": "string", "enum": ["happy", "calm", "serious", "hidden"]},
+    "cut_off": {"type": "boolean"},
+    "face": TAG_BOX,
+    "body": TAG_BOX,
+}
+TAG_SCHEMA = {"type": "object", "properties": TAG_FIELDS, "required": list(TAG_FIELDS), "additionalProperties": False}
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 quality_reported = False
 fix_reported = False
@@ -734,6 +764,53 @@ def score_photos(engine):
     return len(rows) == CLIP_BATCH
 
 
+def photo_tags(client, web_key):
+    data = jpeg(load(web_key), TAG_SIZE, 85)
+    width, height = Image.open(io.BytesIO(data)).size
+    answer = client.messages.create(
+        model=TAG_MODEL,
+        max_tokens=4000,
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": TAG_SCHEMA}},
+        messages=[{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(data).decode("ascii")}},
+            {"type": "text", "text": TAG_PROMPT.format(width=width, height=height)},
+        ]}],
+    )
+    tags = json.loads(next(block.text for block in reversed(answer.content) if block.type == "text")) if answer.stop_reason == "end_turn" else {}
+    for name in ("face", "body") if tags else ():
+        box = [round(min(max(tags[name][side] / size, 0.0), 1.0), 4) for side, size in (("left", width), ("top", height), ("right", width), ("bottom", height))]
+        tags[name] = box if box[2] > box[0] and box[3] > box[1] else None
+    return tags, answer.usage.input_tokens, answer.usage.output_tokens
+
+
+def tag_photos(engine):
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        return False
+    with engine.begin() as connection:
+        if not connection.execute(text("select 1 from information_schema.columns where table_name = 'uploads' and column_name = 'tagged_at'")).first():
+            return False
+        room = TAG_DAILY_MAX - connection.execute(text("select count(*) from uploads where tagged_at > now() - interval '1 day'")).scalar()
+        rows = connection.execute(text("select id, web_key from uploads where tagged_at is null and status = 'done' and coalesce(people, 0) = 0 and archived_at is null order by liked desc, id desc limit :limit"), {"limit": max(min(TAG_BATCH, room), 0)}).all()
+    if not rows:
+        return False
+    client = anthropic.Anthropic(timeout=60.0)
+    saved = empty = failed = tokens_in = tokens_out = 0
+    with ThreadPoolExecutor(max_workers=TAG_WORKERS) as pool:
+        for row, job in [(row, pool.submit(photo_tags, client, row.web_key)) for row in rows]:
+            try:
+                tags, read, written = job.result()
+            except Exception as error:
+                failed += 1
+                if failed == 1:
+                    print(f"photo tags failed upload={row.id} {type(error).__name__} {str(error)[:300]}", flush=True)
+                continue
+            with engine.begin() as connection:
+                connection.execute(text("update uploads set tags = :tags, tagged_at = now() where id = :id"), {"tags": json.dumps(tags), "id": row.id})
+            saved, empty, tokens_in, tokens_out = saved + 1, empty + (not tags), tokens_in + read, tokens_out + written
+    print(f"photo tags saved={saved} without_answer={empty} failed={failed} tokens_in={tokens_in} tokens_out={tokens_out} model={TAG_MODEL}", flush=True)
+    return len(rows) == TAG_BATCH and not failed
+
+
 def find_people(engine):
     if face_finder is None:
         return False
@@ -1303,6 +1380,7 @@ def run():
         more = auto_fix(engine) or more
         more = photo_quality(engine) or more
         more = score_photos(engine) or more
+        more = tag_photos(engine) or more
         with engine.begin() as connection:
             calibrate(connection)
             recheck_ties(connection)

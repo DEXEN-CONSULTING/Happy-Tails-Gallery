@@ -153,6 +153,8 @@ class Upload(Base):
     sharpness: Mapped[float | None] = mapped_column(Float)
     appeal: Mapped[float | None] = mapped_column(Float)
     clip_scores: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[str | None] = mapped_column(Text)
+    tagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     archive_reason: Mapped[str] = mapped_column(String(20), default="", server_default="")
     keep_id: Mapped[int | None] = mapped_column()
