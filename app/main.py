@@ -46,6 +46,9 @@ PIN_LOCK = timedelta(minutes=5)
 INVITE_LIFE = timedelta(days=float(os.getenv("INVITE_DAYS", "7")))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 CONFLICT_GAP = float(os.getenv("CONFLICT_GAP", "0.08"))
+STAY_FILTER = os.getenv("STAY_FILTER", "on") == "on"
+STAY_MARGIN_DAYS = int(os.getenv("STAY_MARGIN_DAYS", "1"))
+REFERENCE_MIN = int(os.getenv("REFERENCE_MIN", "4"))
 GALLERY_GROUPS = {"none": "All together", "section": "By section", "date": "By arrival", "name": "By name"}
 GALLERY_SHOWS = {"here": "Here now", "all": "Everyone", "away": "Not here"}
 LOOSE_MATCHES = [20, 462, 464, 470, 472, 474, 476, 482, 483, 485, 487, 489, 491, 719, 831]
@@ -2018,16 +2021,16 @@ def review_unnamed(request: Request, at: int = 0, db: Session = Depends(get_db))
         faces = db.scalars(select(Face).where(Face.group_key == group_key, Face.dog_id.is_(None)).order_by(Face.id)).all()
         face = max(faces, key=lambda each: (each.box[2] - each.box[0]) * (each.box[3] - each.box[1]) if each.box and len(each.box) == 4 else 0.0)
         others = db.scalars(select(Dog).join(Face, Face.dog_id == Dog.id).where(Face.upload_id == face.upload_id).distinct()).all()
-        scores = {}
+        scores, stays = {}, {}
         for each in faces:
-            for dog_id, score in dog_scores(each, db).items():
+            for dog_id, score in likely_dogs(each, db, stays):
                 scores[dog_id] = max(scores.get(dog_id, 0.0), score)
         best = [dog_id for dog_id in sorted(scores, key=lambda dog_id: -scores[dog_id]) if dog_id not in {dog.id for dog in others}][:3]
         found = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_(best or [-1])))}
-        item = {"kind": "group", "key": group_key, "upload": face.upload, "box": face.box, "uploads": [upload for upload in uploads.values() if upload.id != face.upload_id], "others": others, "best": [found[dog_id] for dog_id in best if dog_id in found]}
+        item = {"kind": "group", "key": group_key, "upload": face.upload, "box": face.box, "uploads": [upload for upload in uploads.values() if upload.id != face.upload_id], "others": others, "best": [found[dog_id] for dog_id in best if dog_id in found], "few": barely_known(face, set(best) | {dog.id for dog in others}, db, stays)}
     elif total:
         upload = no_dog[at - len(groups)]
-        item = {"kind": "photo", "upload": upload, "box": None, "uploads": [], "others": [], "best": []}
+        item = {"kind": "photo", "upload": upload, "box": None, "uploads": [], "others": [], "best": [], "few": []}
     return templates.TemplateResponse(request, "review.html", {"item": item, "at": at, "total": total, "groups": len(groups), "dogs": dog_choices(db), "sections": section_names(db), "next": f"/unnamed/review?at={at}"})
 
 
@@ -2709,6 +2712,47 @@ def dog_scores(face: Face, db: Session, only: list[int] | None = None):
     return {int(dog_id): float(sims[labels == dog_id].max()) for dog_id in np.unique(labels)}
 
 
+def dogs_here(upload: Upload | None, db: Session, cache: dict | None = None):
+    if not STAY_FILTER or upload is None or upload.old_import:
+        return set()
+    day = (upload.photo_date or upload.when).astimezone(LOCAL_TZ).date()
+    cache = {} if cache is None else cache
+    if day not in cache:
+        cache[day] = set(db.scalars(text("""
+            select d.id
+            from dogs d
+            where (
+                (d.arrival is null or d.arrival - cast(:margin as integer) <= cast(:day as date))
+                and (
+                    d.present
+                    or coalesce(d.departure, (select max(v.created_at at time zone :zone)::date from dog_visits v where v.dog_id = d.id and v.action = 'check_out'), (select max(coalesce(p.taken_at, p.created_at) at time zone :zone)::date from dog_photos p where p.dog_id = d.id)) + cast(:margin as integer) >= cast(:day as date)
+                    or (d.departure is null and not exists (select 1 from dog_visits v where v.dog_id = d.id and v.action = 'check_out') and not exists (select 1 from dog_photos p where p.dog_id = d.id))
+                )
+            )
+            or exists (
+                select 1
+                from faces f
+                join uploads u on u.id = f.upload_id
+                where f.dog_id = d.id
+                    and f.confirmed
+                    and (coalesce(u.photo_date, u.taken_at, u.created_at) at time zone :zone)::date between cast(:day as date) - cast(:margin as integer) and cast(:day as date) + cast(:margin as integer)
+            )
+        """), {"day": day, "margin": STAY_MARGIN_DAYS, "zone": LOCAL_TZ.key}))
+    return cache[day]
+
+
+def likely_dogs(face: Face, db: Session, cache: dict | None = None):
+    here = dogs_here(face.upload, db, cache)
+    return sorted(((dog_id, score) for dog_id, score in dog_scores(face, db).items() if not here or dog_id in here), key=lambda item: -item[1])
+
+
+def barely_known(face: Face, skip: set[int], db: Session, cache: dict | None = None):
+    here = dogs_here(face.upload, db, cache) - skip - set(face.not_dogs or [])
+    known = dict(db.execute(select(Face.dog_id, func.count(Face.id)).where(Face.dog_id.in_(here or [-1]), Face.confirmed.is_(True), Face.review.is_(False), Face.excluded == "").group_by(Face.dog_id)).tuples().all())
+    dogs = db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_([dog_id for dog_id in here if known.get(dog_id, 0) < REFERENCE_MIN] or [-1])).order_by(func.lower(Dog.name))).all()
+    return [{"dog": dog, "known": known.get(dog.id, 0)} for dog in dogs]
+
+
 def dog_choices(db: Session):
     return db.scalars(select(Dog).options(selectinload(Dog.photos)).order_by(Dog.present.desc(), func.lower(Dog.name))).all()
 
@@ -2863,7 +2907,7 @@ def face_top(face_id: int, skip: list[int] = Query([]), db: Session = Depends(ge
     face = db.get(Face, face_id)
     if not face:
         return JSONResponse({"dogs": []})
-    ranked = sorted(((dog_id, score) for dog_id, score in dog_scores(face, db).items() if dog_id not in skip), key=lambda item: -item[1])[:5]
+    ranked = [item for item in likely_dogs(face, db) if item[0] not in skip][:5]
     dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_([dog_id for dog_id, _ in ranked] or [-1])))}
     return JSONResponse({"dogs": [card_dog(dogs[dog_id]) for dog_id, _ in ranked if dog_id in dogs]})
 
@@ -3084,7 +3128,7 @@ def sort_answer(request: Request, face_id: int, choice: str = Form(...), db: Ses
         start_recognizer()
         return JSONResponse({"done": True, "conflict": conflict, "undo": token})
     face.not_dogs = sorted(set(face.not_dogs) | set(face.candidates))
-    ranked = sorted(dog_scores(face, db).items(), key=lambda item: -item[1])
+    ranked = likely_dogs(face, db)
     match = db.scalar(select(RecognizerSetting.value).where(RecognizerSetting.name == "match")) or 0.72
     if len(ranked) >= 2 and ranked[0][1] >= match - SWIPE_BAND:
         face.candidates = [ranked[0][0], ranked[1][0]]
