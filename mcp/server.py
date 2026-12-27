@@ -22,7 +22,7 @@ from mcp.server.fastmcp import FastMCP, Image
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
-from PIL import Image as Picture, ImageDraw, ImageFont, ImageOps
+from PIL import Image as Picture, ImageCms, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 from sqlalchemy import create_engine, text
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -44,6 +44,9 @@ SHEET_MAX = 36
 SHEET_COLUMNS = 6
 TILE = 256
 LABEL_HEIGHT = 30
+PREVIEW_SIZE = 720
+HD_SIZE = 2048
+HD_BYTES = 3_500_000
 OTHER_PHOTOS = "SELECT id, filename, content_type, original_key, web_key, thumb_key, width, height, coalesce(taken_at, created_at) AS taken FROM uploads"
 DOG_PHOTOS = "SELECT p.id, p.dog_id, d.name AS dog, p.liked, p.filename, p.content_type, p.original_key, p.web_key, p.thumb_key, p.width, p.height, coalesce(p.taken_at, p.created_at) AS taken FROM dog_photos p JOIN dogs d ON d.id = p.dog_id"
 ORIENTATIONS = {
@@ -58,7 +61,7 @@ Albums are groups of photos the team put together for a purpose (a calendar, a s
 Work fast first, then in full quality:
 1. list_dogs, list_albums and list_photos / list_other_photos / get_album to find candidates (metadata only, no pixels).
 2. view_photos to look at many photos at once as one small contact sheet, and get_photo to look at one more closely.
-3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL. When format is image/heic, use web_url, since most design tools can't open HEIC.
+3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL. When format is image/heic, use web_url, since most design tools can't open HEIC. When you can't open those links from where you work, get_photo sends the pixels of the original here: size for a bigger picture, crop for one part of it (an eye, a face) at full detail.
 Owner phone numbers and emails are never returned.
 
 It also runs the feeding board, the app's main screen, and the crew's Kanban of responsibilities. The crew talk and you keep both up to date:
@@ -557,16 +560,49 @@ async def view_photos(refs: list[str] | None = None, dog_id: int | None = None, 
     return [Image(data=data, format="jpeg"), f"Showing {len(shown)} photos, left to right and top to bottom: {', '.join(shown)}. Use get_photo for a closer look or list_photos for their full quality links."]
 
 
+def large_picture(row: dict, crop: list[float] | None, size: int):
+    try:
+        picture = Picture.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=row["original_key"])["Body"].read()))
+    except UnidentifiedImageError:
+        picture = Picture.open(io.BytesIO(s3.get_object(Bucket=bucket, Key=row["web_key"])["Body"].read()))
+    profile = picture.info.get("icc_profile")
+    picture = ImageOps.exif_transpose(picture)
+    if crop:
+        left, top, right, bottom = crop
+        picture = picture.crop((round(left * picture.width), round(top * picture.height), round(right * picture.width), round(bottom * picture.height)))
+    picture.thumbnail((size, size), Picture.LANCZOS)
+    if profile and picture.mode == "RGB":
+        picture = ImageCms.profileToProfile(picture, ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile("sRGB"))
+    picture = picture.convert("RGB")
+    for quality in (95, 90, 84, 76):
+        buffer = io.BytesIO()
+        picture.save(buffer, "JPEG", quality=quality, subsampling=0)
+        if buffer.tell() <= HD_BYTES:
+            break
+    return buffer.getvalue(), picture.size
+
+
 @mcp.tool(annotations=read_only("Get a photo"))
-async def get_photo(ref: str):
-    """Look at one photo more closely (720 px) and get its details and links: preview_url, web_url (2048 px JPEG) and full_url (the original file, best for print and final designs)."""
+async def get_photo(ref: str, size: int = PREVIEW_SIZE, crop: list[float] | None = None):
+    """Look at one photo more closely and get its details and links: preview_url, web_url (2048 px JPEG) and full_url (the original file, best for print and final designs).
+
+    By default it is the fast 720 px preview. For a final design made from these pixels, pass size, the longest side you need, up to 2048.
+    crop takes only one part of the photo at the original's full detail, as [left, top, right, bottom] from 0 to 1, like [0.4, 0.2, 0.6, 0.35] for the eyes. A photo is never enlarged, so a small crop can come back smaller than size.
+    With crop or a size over 720 the picture comes from the original file, without the gallery's automatic light and color correction that the preview may have."""
+    if not 1 <= size <= HD_SIZE:
+        raise ValueError(f"size goes from 1 to {HD_SIZE}")
+    if crop and not (len(crop) == 4 and 0 <= crop[0] < crop[2] <= 1 and 0 <= crop[1] < crop[3] <= 1):
+        raise ValueError("crop is [left, top, right, bottom] from 0 to 1")
     def load():
         row = find_photos(ref)
         if not row:
             raise ValueError(f"No photo with ref {ref}")
-        return row, s3.get_object(Bucket=bucket, Key=row["thumb_key"])["Body"].read()
-    row, data = await anyio.to_thread.run_sync(load)
-    return [Image(data=data, format="jpeg"), json.dumps(photo_item(row, ref[:1].lower()))]
+        if crop or size > PREVIEW_SIZE:
+            data, (width, height) = large_picture(row, crop or None, size)
+            return row, data, {"shown_width": width, "shown_height": height}
+        return row, s3.get_object(Bucket=bucket, Key=row["thumb_key"])["Body"].read(), {}
+    row, data, shown = await anyio.to_thread.run_sync(load)
+    return [Image(data=data, format="jpeg"), json.dumps({**photo_item(row, ref[:1].lower()), **shown})]
 
 
 def writes(title: str, destructive: bool = False):
