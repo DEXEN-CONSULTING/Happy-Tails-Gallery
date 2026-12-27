@@ -43,6 +43,24 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {% if item.few %}
+  <h2 class="review-label">Also here that day</h2>
+  <p class="muted small-text">The app has too few photos of these dogs to recognize them. Check them too.</p>
+  <ul class="review-best">
+    {% for each in item.few %}
+    <li>
+      <form method="post" action="/unnamed/{{ item.key }}/name">
+        <input type="hidden" name="dog_id" value="{{ each.dog.id }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <button class="review-dog" type="submit">
+          {% if each.dog.cover %}<img src="{{ small_url(each.dog.cover.thumb_key) }}" alt="">{% else %}<span class="review-dog-blank"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+          <span><strong>{{ each.dog.name }}</strong><small>{% if each.known %}{{ each.known }} photo{{ '' if each.known == 1 else 's' }} to learn from{% else %}No photos to learn from{% endif %}{% if each.dog.section %} · {{ each.dog.section }}{% endif %}</small></span>
+        </button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
   <form method="post" action="/unnamed/{{ item.key }}/name" class="add-row review-pick">
     <input type="hidden" name="next" value="{{ next }}">
     <label class="sr-only" for="review-dog">Another dog</label>
