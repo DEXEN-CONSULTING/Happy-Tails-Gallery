@@ -2092,8 +2092,8 @@ document.querySelectorAll("dialog[data-unseen]").forEach((sheet) => {
     delete sheet.dataset.unseen;
     fetch("/board/pending/seen", { method: "POST", keepalive: true, headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ ids }) }).catch(() => {});
     sheet.querySelectorAll(".kcs-changed").forEach((part) => part.classList.remove("kcs-changed"));
-    const card = document.querySelector(`.kc[data-dog="${sheet.dataset.kcs}"]`);
-    card?.classList.remove("is-changed");
-    ids.forEach((id) => document.querySelector(`.pending-changes [data-change="${id}"]`)?.remove());
+    document.querySelectorAll("[data-changes]").forEach((item) => {
+      if (item.dataset.changes.split(",").map(Number).some((id) => ids.includes(id))) item.classList.remove("is-changed");
+    });
   });
 });

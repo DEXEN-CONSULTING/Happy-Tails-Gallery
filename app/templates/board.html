@@ -69,14 +69,6 @@
     <a href="/?tab=shifts"{% if tab == "shifts" %} aria-current="page"{% endif %}>Shifts</a>
   </nav>
 
-  {% if changes %}
-  <section class="pending-changes" aria-label="Changes to review">
-    <h2><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{{ changes|length }} change{{ "" if changes|length == 1 else "s" }} to review</h2>
-    <ul>{% for change in changes[:8] %}<li data-change="{{ change.id }}"><strong>{{ change.by }}</strong>{% if change.dog %} · {{ change.dog }}{% endif %}: {{ change.what }}</li>{% endfor %}</ul>
-    {% if changes|length > 8 %}<p class="muted small-text">And {{ changes|length - 8 }} more.</p>{% endif %}
-    {% if (request.session.staff or request.session.admin) and not request.session.guest %}<form method="post" action="/board/pending/seen"><input type="hidden" name="next" value="{{ back }}"><button type="submit" class="chip-button">Mark all reviewed</button></form>{% endif %}
-  </section>
-  {% endif %}
 
   {% if tab == "feed" %}
   {% if history %}
@@ -295,7 +287,7 @@
                 <span class="mv-text">
                   <strong>{{ event.name }}</strong>
                   {% if done %}<span class="mv-state"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>{{ "Here" if kind == "arrives" else "Gone home" }}{% if event.done_at %} {{ event.done_at }}{% endif %}</span>{% endif %}
-                  {% if found %}<span class="change-pip">{{ found[0].by }} changed this</span>{% endif %}
+                  
                 </span>
                 <span class="mv-spot{% if not spot %} mv-spot-none{% endif %}">{% if spot %}{{ spot }}{% else %}{{ "No spot yet" if kind == "arrives" else "" }}{% endif %}</span>
               </span>
@@ -315,7 +307,7 @@
   </section>
   {% for event in group.events %}
   {% set found = changed.get("dog:" ~ event.dog_id, [])|selectattr("area", "equalto", "in_out")|list %}
-  <dialog class="card-sheet" id="mv-{{ event.kind }}-{{ event.dog_id }}-{{ event.day }}" aria-labelledby="mv-{{ event.kind }}-{{ event.dog_id }}-{{ event.day }}-name">
+  <dialog class="card-sheet" id="mv-{{ event.kind }}-{{ event.dog_id }}-{{ event.day }}" aria-labelledby="mv-{{ event.kind }}-{{ event.dog_id }}-{{ event.day }}-name"{% if found %} data-unseen="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
     <div class="sheet-top">
       {% if mthumbs.get(event.dog_id) %}<img class="avatar" src="{{ small_url(mthumbs[event.dog_id]) }}" alt="">{% endif %}
       <div>
@@ -324,7 +316,7 @@
       </div>
       <button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    {% if found %}<div class="sheet-changes">{{ change_lines(found) }}{{ seen_form(found) }}</div>{% endif %}
+    {% if found %}<div class="sheet-changes">{{ change_lines(found) }}</div>{% endif %}
     <p class="mv-sheet-where"><span class="muted">{{ "Goes to" if event.kind == "arrives" else "Is in" }}</span> <strong>{{ (event.goes_to if event.kind == "arrives" else event.is_in) or ("No spot yet" if event.kind == "arrives" else "No spot on the board") }}</strong></p>
     {% if can_edit %}
     <form method="post" action="/board/in-out" class="mv-mark">
@@ -487,7 +479,7 @@
                 {% if task.repeat %}<span class="tcard-repeat" title="{{ task.repeat_label }}">↻ {{ task.repeat_label }}</span>{% endif %}
               </span>
               {% if task.zone %}<span class="tcard-zone">{{ task.zone }}</span>{% endif %}
-              {% if found %}<span class="change-pip">{{ found[0].by }} changed this</span>{% endif %}
+              
             </span>
           </button>
           {% if can_edit and key != "done" %}
@@ -506,7 +498,7 @@
 
   {% for key, label in columns.items() %}{% for task in tasks[key] %}
   {% set found = changed.get("task:" ~ task.id, []) %}
-  <dialog class="card-sheet" id="task-{{ task.id }}" aria-labelledby="task-{{ task.id }}-name">
+  <dialog class="card-sheet" id="task-{{ task.id }}" aria-labelledby="task-{{ task.id }}-name"{% if found %} data-unseen="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
     <div class="sheet-top">
       <div>
         <p class="muted">{{ label }}{% if key != "done" %} · priority {{ task.rank }}{% endif %}</p>
@@ -514,7 +506,7 @@
       </div>
       <button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    {% if found %}<div class="sheet-changes">{{ change_lines(found) }}{{ seen_form(found) }}</div>{% endif %}
+    {% if found %}<div class="sheet-changes">{{ change_lines(found) }}</div>{% endif %}
     {% if task.note %}<p class="feed-note">{{ task.note }}</p>{% endif %}
     <dl class="task-facts">
       {% if task.at %}<div><dt>Time</dt><dd>{{ task.at }}</dd></div>{% endif %}
