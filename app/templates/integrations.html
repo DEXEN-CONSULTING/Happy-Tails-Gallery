@@ -46,4 +46,32 @@
 {% if made %}
 <form method="post" action="/integrations/instagot" class="connect-off" data-confirm="Disconnect InstaGod? It won't be able to read photos until you make a new key."><input type="hidden" name="action" value="off"><button class="quiet danger-text" type="submit">Disconnect InstaGod</button></form>
 {% endif %}
+
+<section class="card">
+  <h2>Other brands</h2>
+  <p class="muted">Another InstaGod brand can use these photos with its own key. It only reads photos, and the Happy Tails connection stays as it is.</p>
+  {% if brand_key %}
+  <p>Key for {{ brand }}. This is the only time it shows.</p>
+  <div class="connect-copy connect-key"><code>{{ brand_key }}</code><button class="button primary" type="button" data-copy="{{ brand_key }}" data-copied="Copied"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Copy key</span></button></div>
+  <p class="muted">In InstaGod, open {{ brand }}'s settings and paste the gallery address and this key.</p>
+  {% endif %}
+  {% if brands %}
+  <ul class="sync-devices">
+    {% for item in brands %}
+    <li>
+      <div>
+        <strong>{{ item.name }}</strong>
+        <small class="muted">{% if item.used %}Last read photos {{ item.used|board_time_any_day }}{% else %}Not connected yet{% endif %}</small>
+      </div>
+      <form method="post" action="/integrations/brands" data-confirm="Disconnect {{ item.name }}? It won't be able to read photos until you make a new key."><input type="hidden" name="brand" value="{{ item.name }}"><input type="hidden" name="action" value="off"><button class="quiet danger-text" type="submit">Disconnect</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <form method="post" action="/integrations/brands" class="stack">
+    <label>Brand<input name="brand" placeholder="Chuva" maxlength="30" required></label>
+    <p class="muted small-text">If the brand is already on the list, this replaces its key.</p>
+    <button class="button" type="submit">Make its key</button>
+  </form>
+</section>
 {% endblock %}

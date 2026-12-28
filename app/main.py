@@ -2445,10 +2445,25 @@ def require_studio(request: Request):
             db.commit()
 
 
-def instagot_page(request: Request, db: Session, key: str = ""):
+def require_photos(request: Request):
+    sent = hashlib.sha256(request.headers.get("authorization", "").removeprefix("Bearer ").encode()).hexdigest()
+    with SessionLocal() as db:
+        for row in db.scalars(select(AppSetting).where(AppSetting.name.startswith("brand_key:"))):
+            saved, now = json.loads(row.value), datetime.now(UTC)
+            if secrets.compare_digest(sent, saved["hash"]):
+                if not saved["used"] or now - datetime.fromisoformat(saved["used"]) > timedelta(minutes=1):
+                    row.value = json.dumps({**saved, "used": now.isoformat()})
+                    db.commit()
+                return
+    require_studio(request)
+
+
+def instagot_page(request: Request, db: Session, key: str = "", brand: str = "", brand_key: str = ""):
     made, used = setting("instagot_key_at", db), setting("instagot_key_used", db)
+    rows = db.scalars(select(AppSetting).where(AppSetting.name.startswith("brand_key:")).order_by(AppSetting.name)).all()
     return templates.TemplateResponse(request, "integrations.html", {
-        "base": PUBLIC_URL or str(request.base_url).rstrip("/"), "key": key,
+        "base": PUBLIC_URL or str(request.base_url).rstrip("/"), "key": key, "brand": brand, "brand_key": brand_key,
+        "brands": [{"name": row.name.removeprefix("brand_key:"), "used": datetime.fromisoformat(saved["used"]) if saved["used"] else None} for row in rows for saved in [json.loads(row.value)]],
         "made": datetime.fromisoformat(made) if made else None, "used": datetime.fromisoformat(used) if used and made and used >= made else None,
     })
 
@@ -2478,6 +2493,23 @@ def instagot_key(request: Request, action: str = Form("make"), db: Session = Dep
         db.add(AppSetting(name="instagot_key_at", value=datetime.now(UTC).isoformat()))
     db.commit()
     return instagot_page(request, db, key)
+
+
+@app.post("/integrations/brands", dependencies=[Depends(require_admin)])
+def instagot_brand_key(request: Request, brand: str = Form(...), action: str = Form("make"), db: Session = Depends(get_db)):
+    brand = " ".join(brand.split())[:30]
+    if not brand:
+        raise HTTPException(status_code=400)
+    row = db.get(AppSetting, f"brand_key:{brand}")
+    if row:
+        db.delete(row)
+        db.flush()
+    key = ""
+    if action == "make":
+        key = "ht_" + secrets.token_urlsafe(32)
+        db.add(AppSetting(name=f"brand_key:{brand}", value=json.dumps({"hash": hashlib.sha256(key.encode()).hexdigest(), "used": ""})))
+    db.commit()
+    return instagot_page(request, db, brand=brand, brand_key=key)
 
 
 def photo_dogs(db: Session, upload_ids: list[int]):
@@ -2520,7 +2552,7 @@ async def send_email(request: Request):
     return {"ok": True, "id": answer.get("id")}
 
 
-@app.get("/api/best-photos", dependencies=[Depends(require_studio)])
+@app.get("/api/best-photos", dependencies=[Depends(require_photos)])
 def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db: Session = Depends(get_db)):
     query = select(Upload).where(Upload.archived_at.is_(None), Upload.appeal.is_not(None), Upload.appeal >= 0)
     if dog_id is not None:
@@ -2532,7 +2564,7 @@ def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db:
     return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "dog_names": names.get(upload.id, []), "boxes": boxes.get(upload.id, []), **web_size(upload), "auto_fixed": bool(upload.fixed_at), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
 
 
-@app.get("/api/liked-photos", dependencies=[Depends(require_studio)])
+@app.get("/api/liked-photos", dependencies=[Depends(require_photos)])
 def liked_photos(limit: int = 100, db: Session = Depends(get_db)):
     rows = db.execute(text("SELECT u.id, u.web_key, u.original_key, u.width, u.height, coalesce(u.taken_at, u.created_at) AS taken, array_agg(l.person ORDER BY l.created_at) FILTER (WHERE l.person <> 'Earlier likes') AS liked_by, bool_or(l.role = ANY(:roles)) AS preferred FROM photo_likes l JOIN uploads u ON u.id = l.upload_id WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY bool_or(l.role = ANY(:roles)) DESC, count(*) DESC, max(l.created_at) DESC LIMIT :limit"), {"roles": LIKE_PRIORITY_ROLES, "limit": min(max(limit, 1), 500)}).all()
     dogs, names, boxes = photo_dogs(db, [row.id for row in rows])
