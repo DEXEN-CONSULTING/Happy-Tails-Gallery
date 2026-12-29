@@ -2947,7 +2947,7 @@ def sort_round(upload_id: int, dogs: list[int] = Form([]), samples: list[str] = 
     names = dict(db.execute(select(Dog.id, Dog.name)).tuples().all())
     faces = get_round(upload_id, db)[1]
     chosen = [dog_id for dog_id in dict.fromkeys(dogs) if dog_id in names]
-    if not chosen:
+    if not chosen or not faces:
         raise HTTPException(status_code=400)
     given = {int(face_id): int(dog_id) for face_id, _, dog_id in (sample.partition(":") for sample in samples) if face_id.isdigit() and dog_id.isdigit() and int(dog_id) in chosen}
     known = {face.id: face.dog_id for face in faces if face.confirmed} | given
