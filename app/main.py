@@ -2922,7 +2922,7 @@ def rounds_page(request: Request, db: Session = Depends(get_db)):
     waiting = set(db.scalars(select(Face.upload_id).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.excluded == "", Face.upload_id.in_(alone), Upload.archived_at.is_(None), Upload.status == "done")))
     found = [(shots, [shot.id for shot in shots if shot.id in waiting]) for shots in reversed(photo_rounds(db))]
     found = [(shots, ids) for shots, ids in found if len(ids) >= ROUND_MIN_PHOTOS][:ROUNDS_SHOWN]
-    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_([upload_id for _, ids in found for upload_id in ids[::max(1, len(ids) // 5)][:5]] or [-1])))}
+    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_([upload_id for _, ids in found for upload_id in ids[::(len(ids) + 4) // 5]] or [-1])))}
     names = {}
     for upload_id, name in db.execute(select(Photo.upload_id, Dog.name).join(Dog, Dog.id == Photo.dog_id).where(Photo.upload_id.in_([shot.id for shots, _ in found for shot in shots] or [-1]), Photo.archived_at.is_(None))):
         names.setdefault(upload_id, []).append(name)

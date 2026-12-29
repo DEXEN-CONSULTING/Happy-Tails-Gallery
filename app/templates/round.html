@@ -5,61 +5,61 @@
 <a class="back" href="/rounds"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All rounds</a>
 <h1>{{ start.strftime("%a, %b %-d") }}, {{ start.strftime("%-I:%M") }} to {{ end.strftime("%-I:%M %p") }}</h1>
 {% if waiting %}
-<section class="round" data-round="{{ shots[0].id }}" data-limit="{{ limit }}">
-  <section class="card" data-round-step="dogs">
+<section class="shoot" data-shoot="{{ shots[0].id }}" data-limit="{{ limit }}">
+  <section class="card" data-shoot-step="dogs">
     <h2>1. Who went out in this round?</h2>
-    <ul class="round-preview" aria-hidden="true">{% for face in waiting[::[1, waiting|length // 6]|max][:6] %}<li><img src="{{ small_url(face.upload.thumb_key) }}" alt=""></li>{% endfor %}</ul>
+    <ul class="shoot-preview" aria-hidden="true">{% for face in waiting[::(waiting|length + 5) // 6] %}<li><img src="{{ small_url(face.upload.thumb_key) }}" alt=""></li>{% endfor %}</ul>
     <label class="search"><span class="sr-only">Find a dog</span><input type="search" placeholder="Find a dog by name" data-search autocomplete="off"></label>
     <ul class="cleanup-dogs" data-section>
       {% for dog in dogs %}
       <li data-name="{{ dog.name|lower }}">
         <label class="cleanup-dog">
-          <input type="checkbox" value="{{ dog.id }}" data-round-dog="{{ dog.name }}">
+          <input type="checkbox" value="{{ dog.id }}" data-shoot-dog="{{ dog.name }}">
           {% if dog.cover %}<img src="{{ small_url(dog.cover.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
           <span>{{ dog.name }}{% if here and dog.id not in here %}<small>Not here that day</small>{% elif not dog.photos %}<small>No photos yet</small>{% endif %}</span>
         </label>
       </li>
       {% endfor %}
     </ul>
-    <p class="muted small-text" data-round-note aria-live="polite"></p>
+    <p class="muted small-text" data-shoot-note aria-live="polite"></p>
   </section>
-  <section class="card" data-round-step="samples" hidden>
+  <section class="card" data-shoot-step="samples" hidden>
     <h2>2. Show the app one photo of each</h2>
-    <div class="round-chips" data-round-chips></div>
-    <p data-round-ask aria-live="polite"></p>
+    <div class="shoot-chips" data-shoot-chips></div>
+    <p data-shoot-ask aria-live="polite"></p>
   </section>
-  <div data-round-piles>
-    <section class="round-pile" data-pile="all" hidden>
+  <div data-shoot-piles>
+    <section class="shoot-pile" data-pile="all" hidden>
       <ul class="pick-photos" data-pile-photos>
         {% for face in waiting %}
-        <li><button class="round-photo" type="button" data-face="{{ face.id }}" data-web="{{ photo_url(face.upload.thumb_key) }}">
+        <li><button class="shoot-photo" type="button" data-face="{{ face.id }}" data-web="{{ photo_url(face.upload.thumb_key) }}">
           <img src="{{ small_url(face.upload.thumb_key) }}" alt="Photo {{ loop.index }} of this round" loading="lazy"{% if face.box and face.box|length == 4 %} style="object-position: {{ ((face.box[0] + face.box[2]) * 50)|round(1) }}% {{ ((face.box[1] + face.box[3]) * 50)|round(1) }}%"{% endif %}>
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         {% endfor %}
       </ul>
     </section>
   </div>
-  <div class="pick-bar round-bar">
-    <p class="round-message" data-round-message aria-live="polite"></p>
-    <button class="primary" type="button" data-round-sort disabled>Sort this round</button>
-    <button class="primary" type="button" data-round-save hidden></button>
-    <button class="quiet" type="button" data-round-again hidden>Change the dogs</button>
+  <div class="pick-bar shoot-bar">
+    <p class="shoot-message" data-shoot-message aria-live="polite"></p>
+    <button class="primary" type="button" data-shoot-sort disabled>Sort this round</button>
+    <button class="primary" type="button" data-shoot-save hidden></button>
+    <button class="quiet" type="button" data-shoot-again hidden>Change the dogs</button>
   </div>
-  <dialog class="pick-dog round-move" data-round-move>
+  <dialog class="pick-dog shoot-move" data-shoot-move>
     <img data-move-photo alt="">
     <h2>Which dog is it?</h2>
-    <div class="round-move-dogs" data-move-dogs></div>
+    <div class="shoot-move-dogs" data-move-dogs></div>
     <div class="pick-dog-actions">
       <button class="quiet" type="button" data-move="">Leave it for later</button>
       <button class="quiet" type="button" data-move-cancel>Cancel</button>
     </div>
   </dialog>
 </section>
-<section class="card" data-round-done hidden>
+<section class="card" data-shoot-done hidden>
   <h2 data-done-title></h2>
   <p class="muted" data-done-note></p>
-  <div class="actions"><a class="button primary" href="/rounds">Next round</a><button class="button" type="button" data-round-undo hidden>Undo</button></div>
+  <div class="actions"><a class="button primary" href="/rounds">Next round</a><button class="button" type="button" data-shoot-undo hidden>Undo</button></div>
 </section>
 {% else %}
 <div class="empty-state">
@@ -70,8 +70,8 @@
 {% endif %}
 {% set done = faces|selectattr("confirmed")|list %}
 {% if done and waiting %}
-<details class="round-ready"><summary>{{ done|length }} already checked in this round</summary>
-  <ul class="pick-photos">{% for face in done %}<li><span class="round-photo"><img src="{{ small_url(face.upload.thumb_key) }}" alt="" loading="lazy"><span class="round-label">{{ names.get(face.dog_id, "") }}</span></span></li>{% endfor %}</ul>
+<details class="shoot-ready"><summary>{{ done|length }} already checked in this round</summary>
+  <ul class="pick-photos">{% for face in done %}<li><span class="shoot-photo"><img src="{{ small_url(face.upload.thumb_key) }}" alt="" loading="lazy"><span class="shoot-label">{{ names.get(face.dog_id, "") }}</span></span></li>{% endfor %}</ul>
 </details>
 {% endif %}
 {% endblock %}

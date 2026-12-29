@@ -2135,22 +2135,22 @@ document.querySelectorAll("dialog[data-unseen]").forEach((sheet) => {
   });
 });
 
-document.querySelectorAll("[data-round]").forEach((round) => {
-  const url = `/rounds/${round.dataset.round}`;
+document.querySelectorAll("[data-shoot]").forEach((round) => {
+  const url = `/rounds/${round.dataset.shoot}`;
   const limit = Number(round.dataset.limit);
   const photos = [...round.querySelectorAll("[data-face]")];
   const all = round.querySelector('[data-pile="all"]');
-  const piles = round.querySelector("[data-round-piles]");
-  const steps = { dogs: round.querySelector('[data-round-step="dogs"]'), samples: round.querySelector('[data-round-step="samples"]') };
-  const chips = round.querySelector("[data-round-chips]");
-  const ask = round.querySelector("[data-round-ask]");
-  const note = round.querySelector("[data-round-note]");
-  const message = round.querySelector("[data-round-message]");
-  const sort = round.querySelector("[data-round-sort]");
-  const save = round.querySelector("[data-round-save]");
-  const again = round.querySelector("[data-round-again]");
-  const move = round.querySelector("[data-round-move]");
-  const done = document.querySelector("[data-round-done]");
+  const piles = round.querySelector("[data-shoot-piles]");
+  const steps = { dogs: round.querySelector('[data-shoot-step="dogs"]'), samples: round.querySelector('[data-shoot-step="samples"]') };
+  const chips = round.querySelector("[data-shoot-chips]");
+  const ask = round.querySelector("[data-shoot-ask]");
+  const note = round.querySelector("[data-shoot-note]");
+  const message = round.querySelector("[data-shoot-message]");
+  const sort = round.querySelector("[data-shoot-sort]");
+  const save = round.querySelector("[data-shoot-save]");
+  const again = round.querySelector("[data-shoot-again]");
+  const move = round.querySelector("[data-shoot-move]");
+  const done = document.querySelector("[data-shoot-done]");
   const samples = new Map();
   let dogs = [];
   let current = null;
@@ -2163,7 +2163,7 @@ document.querySelectorAll("[data-round]").forEach((round) => {
     tag.hidden = !text;
   };
   const choose = () => {
-    dogs = [...round.querySelectorAll("[data-round-dog]:checked")].map((input) => ({ id: input.value, name: input.dataset.roundDog }));
+    dogs = [...round.querySelectorAll("[data-shoot-dog]:checked")].map((input) => ({ id: input.value, name: input.dataset.shootDog }));
     [...samples.keys()].filter((id) => !dogs.some((dog) => dog.id === id)).forEach((id) => samples.delete(id));
     if (!dogs.some((dog) => dog.id === current?.id) || samples.has(current.id)) current = dogs.find((dog) => !samples.has(dog.id)) || null;
     const several = dogs.length > 1;
@@ -2172,7 +2172,7 @@ document.querySelectorAll("[data-round]").forEach((round) => {
     chips.replaceChildren(...dogs.map((dog) => {
       const chip = document.createElement("button");
       chip.type = "button";
-      chip.className = "round-chip";
+      chip.className = "shoot-chip";
       chip.classList.toggle("is-ready", samples.has(dog.id));
       chip.setAttribute("aria-pressed", String(dog.id === current?.id));
       chip.textContent = samples.has(dog.id) ? `${dog.name} ✓` : dog.name;
@@ -2192,7 +2192,7 @@ document.querySelectorAll("[data-round]").forEach((round) => {
       const mine = photos.filter((photo) => answers.get(photo.dataset.face).dog === group.id);
       if (!mine.length) return;
       const pile = document.createElement("section");
-      pile.className = "round-pile";
+      pile.className = "shoot-pile";
       pile.dataset.pile = group.id || "unsure";
       const title = document.createElement("h2");
       title.textContent = `${group.title} `;
@@ -2233,7 +2233,7 @@ document.querySelectorAll("[data-round]").forEach((round) => {
     save.hidden = again.hidden = true;
     choose();
   };
-  round.querySelectorAll("[data-round-dog]").forEach((input) => input.addEventListener("change", choose));
+  round.querySelectorAll("[data-shoot-dog]").forEach((input) => input.addEventListener("change", choose));
   photos.forEach((photo) => photo.addEventListener("click", () => {
     if (answers) {
       moving = photo;
@@ -2298,7 +2298,7 @@ document.querySelectorAll("[data-round]").forEach((round) => {
     done.hidden = false;
     done.querySelector("[data-done-title]").textContent = `Saved ${count(result.done)}`;
     done.querySelector("[data-done-note]").textContent = result.done < photos.length ? `The other ${photos.length - result.done} are still waiting in this round and in Quick sort.` : "This round is done.";
-    const undo = done.querySelector("[data-round-undo]");
+    const undo = done.querySelector("[data-shoot-undo]");
     undo.hidden = !result.undo;
     undo.addEventListener("click", async () => {
       undo.disabled = true;
