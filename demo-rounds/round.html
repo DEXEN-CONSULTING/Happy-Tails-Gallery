@@ -140,16 +140,16 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
 <a class="back" href="rounds.html"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All rounds</a>
 <h1>Tue, Dec 29, 9:31 to 9:33 AM</h1>
 
-<section class="round" data-round="1" data-limit="4">
-  <section class="card" data-round-step="dogs">
+<section class="shoot" data-shoot="1" data-limit="4">
+  <section class="card" data-shoot-step="dogs">
     <h2>1. Who went out in this round?</h2>
-    <ul class="round-preview" aria-hidden="true"><li><img src="../samples/bella/01.jpg" alt=""></li><li><img src="../samples/bella/03.jpg" alt=""></li><li><img src="../samples/bella/05.jpg" alt=""></li><li><img src="../samples/charlie/02.jpg" alt=""></li><li><img src="../samples/charlie/04.jpg" alt=""></li><li><img src="../samples/charlie/06.jpg" alt=""></li></ul>
+    <ul class="shoot-preview" aria-hidden="true"><li><img src="../samples/bella/01.jpg" alt=""></li><li><img src="../samples/bella/04.jpg" alt=""></li><li><img src="../samples/charlie/02.jpg" alt=""></li><li><img src="../samples/charlie/05.jpg" alt=""></li><li><img src="../samples/rocky/02.jpg" alt=""></li><li><img src="../samples/rocky/05.jpg" alt=""></li></ul>
     <label class="search"><span class="sr-only">Find a dog</span><input type="search" placeholder="Find a dog by name" data-search autocomplete="off"></label>
     <ul class="cleanup-dogs" data-section>
       
       <li data-name="bella">
         <label class="cleanup-dog">
-          <input type="checkbox" value="1" data-round-dog="Bella">
+          <input type="checkbox" value="1" data-shoot-dog="Bella">
           <img src="../samples/bella/01.jpg" alt="" loading="lazy">
           <span>Bella</span>
         </label>
@@ -157,7 +157,7 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="charlie">
         <label class="cleanup-dog">
-          <input type="checkbox" value="2" data-round-dog="Charlie">
+          <input type="checkbox" value="2" data-shoot-dog="Charlie">
           <img src="../samples/charlie/01.jpg" alt="" loading="lazy">
           <span>Charlie</span>
         </label>
@@ -165,7 +165,7 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="rocky">
         <label class="cleanup-dog">
-          <input type="checkbox" value="8" data-round-dog="Rocky">
+          <input type="checkbox" value="8" data-shoot-dog="Rocky">
           <span class="no-photo small" aria-hidden="true"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
           <span>Rocky<small>No photos yet</small></span>
         </label>
@@ -173,7 +173,7 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="cooper">
         <label class="cleanup-dog">
-          <input type="checkbox" value="3" data-round-dog="Cooper">
+          <input type="checkbox" value="3" data-shoot-dog="Cooper">
           <img src="../samples/cooper/01.jpg" alt="" loading="lazy">
           <span>Cooper</span>
         </label>
@@ -181,7 +181,7 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="daisy">
         <label class="cleanup-dog">
-          <input type="checkbox" value="4" data-round-dog="Daisy">
+          <input type="checkbox" value="4" data-shoot-dog="Daisy">
           <img src="../samples/daisy/01.jpg" alt="" loading="lazy">
           <span>Daisy</span>
         </label>
@@ -189,7 +189,7 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="luna">
         <label class="cleanup-dog">
-          <input type="checkbox" value="5" data-round-dog="Luna">
+          <input type="checkbox" value="5" data-shoot-dog="Luna">
           <img src="../samples/luna/01.jpg" alt="" loading="lazy">
           <span>Luna</span>
         </label>
@@ -197,7 +197,7 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="max">
         <label class="cleanup-dog">
-          <input type="checkbox" value="6" data-round-dog="Max">
+          <input type="checkbox" value="6" data-shoot-dog="Max">
           <img src="../samples/max/01.jpg" alt="" loading="lazy">
           <span>Max</span>
         </label>
@@ -205,138 +205,138 @@ window.fetch=async (url,options)=>{const reply=(data)=>new Response(JSON.stringi
       
       <li data-name="milo">
         <label class="cleanup-dog">
-          <input type="checkbox" value="7" data-round-dog="Milo">
+          <input type="checkbox" value="7" data-shoot-dog="Milo">
           <img src="../samples/milo/01.jpg" alt="" loading="lazy">
           <span>Milo<small>Not here that day</small></span>
         </label>
       </li>
       
     </ul>
-    <p class="muted small-text" data-round-note aria-live="polite"></p>
+    <p class="muted small-text" data-shoot-note aria-live="polite"></p>
   </section>
-  <section class="card" data-round-step="samples" hidden>
+  <section class="card" data-shoot-step="samples" hidden>
     <h2>2. Show the app one photo of each</h2>
-    <div class="round-chips" data-round-chips></div>
-    <p data-round-ask aria-live="polite"></p>
+    <div class="shoot-chips" data-shoot-chips></div>
+    <p data-shoot-ask aria-live="polite"></p>
   </section>
-  <div data-round-piles>
-    <section class="round-pile" data-pile="all" hidden>
+  <div data-shoot-piles>
+    <section class="shoot-pile" data-pile="all" hidden>
       <ul class="pick-photos" data-pile-photos>
         
-        <li><button class="round-photo" type="button" data-face="100" data-web="../samples/bella/01.jpg">
+        <li><button class="shoot-photo" type="button" data-face="100" data-web="../samples/bella/01.jpg">
           <img src="../samples/bella/01.jpg" alt="Photo 1 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="101" data-web="../samples/bella/02.jpg">
+        <li><button class="shoot-photo" type="button" data-face="101" data-web="../samples/bella/02.jpg">
           <img src="../samples/bella/02.jpg" alt="Photo 2 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="102" data-web="../samples/bella/03.jpg">
+        <li><button class="shoot-photo" type="button" data-face="102" data-web="../samples/bella/03.jpg">
           <img src="../samples/bella/03.jpg" alt="Photo 3 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="103" data-web="../samples/bella/04.jpg">
+        <li><button class="shoot-photo" type="button" data-face="103" data-web="../samples/bella/04.jpg">
           <img src="../samples/bella/04.jpg" alt="Photo 4 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="104" data-web="../samples/bella/05.jpg">
+        <li><button class="shoot-photo" type="button" data-face="104" data-web="../samples/bella/05.jpg">
           <img src="../samples/bella/05.jpg" alt="Photo 5 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="106" data-web="../samples/charlie/01.jpg">
+        <li><button class="shoot-photo" type="button" data-face="106" data-web="../samples/charlie/01.jpg">
           <img src="../samples/charlie/01.jpg" alt="Photo 6 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="107" data-web="../samples/charlie/02.jpg">
+        <li><button class="shoot-photo" type="button" data-face="107" data-web="../samples/charlie/02.jpg">
           <img src="../samples/charlie/02.jpg" alt="Photo 7 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="108" data-web="../samples/charlie/03.jpg">
+        <li><button class="shoot-photo" type="button" data-face="108" data-web="../samples/charlie/03.jpg">
           <img src="../samples/charlie/03.jpg" alt="Photo 8 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="109" data-web="../samples/charlie/04.jpg">
+        <li><button class="shoot-photo" type="button" data-face="109" data-web="../samples/charlie/04.jpg">
           <img src="../samples/charlie/04.jpg" alt="Photo 9 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="110" data-web="../samples/charlie/05.jpg">
+        <li><button class="shoot-photo" type="button" data-face="110" data-web="../samples/charlie/05.jpg">
           <img src="../samples/charlie/05.jpg" alt="Photo 10 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="111" data-web="../samples/charlie/06.jpg">
+        <li><button class="shoot-photo" type="button" data-face="111" data-web="../samples/charlie/06.jpg">
           <img src="../samples/charlie/06.jpg" alt="Photo 11 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="112" data-web="../samples/rocky/01.jpg">
+        <li><button class="shoot-photo" type="button" data-face="112" data-web="../samples/rocky/01.jpg">
           <img src="../samples/rocky/01.jpg" alt="Photo 12 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="113" data-web="../samples/rocky/02.jpg">
+        <li><button class="shoot-photo" type="button" data-face="113" data-web="../samples/rocky/02.jpg">
           <img src="../samples/rocky/02.jpg" alt="Photo 13 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="114" data-web="../samples/rocky/03.jpg">
+        <li><button class="shoot-photo" type="button" data-face="114" data-web="../samples/rocky/03.jpg">
           <img src="../samples/rocky/03.jpg" alt="Photo 14 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="115" data-web="../samples/rocky/04.jpg">
+        <li><button class="shoot-photo" type="button" data-face="115" data-web="../samples/rocky/04.jpg">
           <img src="../samples/rocky/04.jpg" alt="Photo 15 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="116" data-web="../samples/rocky/05.jpg">
+        <li><button class="shoot-photo" type="button" data-face="116" data-web="../samples/rocky/05.jpg">
           <img src="../samples/rocky/05.jpg" alt="Photo 16 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
-        <li><button class="round-photo" type="button" data-face="117" data-web="../samples/rocky/06.jpg">
+        <li><button class="shoot-photo" type="button" data-face="117" data-web="../samples/rocky/06.jpg">
           <img src="../samples/rocky/06.jpg" alt="Photo 17 of this round" loading="lazy" style="object-position: 50.0% 50.0%">
-          <span class="round-label" data-label hidden></span>
+          <span class="shoot-label" data-label hidden></span>
         </button></li>
         
       </ul>
     </section>
   </div>
-  <div class="pick-bar round-bar">
-    <p class="round-message" data-round-message aria-live="polite"></p>
-    <button class="primary" type="button" data-round-sort disabled>Sort this round</button>
-    <button class="primary" type="button" data-round-save hidden></button>
-    <button class="quiet" type="button" data-round-again hidden>Change the dogs</button>
+  <div class="pick-bar shoot-bar">
+    <p class="shoot-message" data-shoot-message aria-live="polite"></p>
+    <button class="primary" type="button" data-shoot-sort disabled>Sort this round</button>
+    <button class="primary" type="button" data-shoot-save hidden></button>
+    <button class="quiet" type="button" data-shoot-again hidden>Change the dogs</button>
   </div>
-  <dialog class="pick-dog round-move" data-round-move>
+  <dialog class="pick-dog shoot-move" data-shoot-move>
     <img data-move-photo alt="">
     <h2>Which dog is it?</h2>
-    <div class="round-move-dogs" data-move-dogs></div>
+    <div class="shoot-move-dogs" data-move-dogs></div>
     <div class="pick-dog-actions">
       <button class="quiet" type="button" data-move="">Leave it for later</button>
       <button class="quiet" type="button" data-move-cancel>Cancel</button>
     </div>
   </dialog>
 </section>
-<section class="card" data-round-done hidden>
+<section class="card" data-shoot-done hidden>
   <h2 data-done-title></h2>
   <p class="muted" data-done-note></p>
-  <div class="actions"><a class="button primary" href="rounds.html">Next round</a><button class="button" type="button" data-round-undo hidden>Undo</button></div>
+  <div class="actions"><a class="button primary" href="rounds.html">Next round</a><button class="button" type="button" data-shoot-undo hidden>Undo</button></div>
 </section>
 
 
 
-<details class="round-ready"><summary>1 already checked in this round</summary>
-  <ul class="pick-photos"><li><span class="round-photo"><img src="../samples/bella/06.jpg" alt="" loading="lazy"><span class="round-label">Bella</span></span></li></ul>
+<details class="shoot-ready"><summary>1 already checked in this round</summary>
+  <ul class="pick-photos"><li><span class="shoot-photo"><img src="../samples/bella/06.jpg" alt="" loading="lazy"><span class="shoot-label">Bella</span></span></li></ul>
 </details>
 
 
