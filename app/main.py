@@ -63,7 +63,6 @@ ROUND_GAP_SECONDS = float(os.environ.get("ROUND_GAP_SECONDS", "60"))
 ROUND_MIN_PHOTOS = int(os.environ.get("ROUND_MIN_PHOTOS", "3"))
 ROUND_MARGIN = float(os.environ.get("ROUND_MARGIN", "0.1"))
 ROUND_DOGS = int(os.environ.get("ROUND_DOGS", "4"))
-ROUND_LOG_SIZE = 150
 ROUNDS_SHOWN = int(os.environ.get("ROUNDS_SHOWN", "60"))
 REFERENCE_WEIGHT = float(os.environ.get("REFERENCE_WEIGHT", "0.7"))
 TIE_GAP = float(os.environ.get("TIE_GAP", "0.05"))
@@ -2967,7 +2966,7 @@ def sort_round(upload_id: int, dogs: list[int] = Form([]), samples: list[str] = 
             answers.append({"face": face.id, "dog": given[face.id], "why": ""})
         elif away[0] >= match and away[0] - ranked[0][0] >= TIE_GAP:
             answers.append({"face": face.id, "dog": None, "why": f"Looks more like {names[away[1]]}"})
-        elif len(ranked) > 1 and (ranked[-1][0] < 0 or ranked[0][0] - ranked[1][0] < ROUND_MARGIN):
+        elif len(ranked) > 1 and (ranked[-1][0] <= -1.0 or ranked[0][0] - ranked[1][0] < ROUND_MARGIN):
             answers.append({"face": face.id, "dog": None, "why": f"{names[ranked[0][1]]} or {names[ranked[1][1]]}"})
         else:
             answers.append({"face": face.id, "dog": ranked[0][1], "why": ""})
@@ -2982,19 +2981,16 @@ def save_round(request: Request, upload_id: int, answers: list[str] = Form([]), 
     faces = [face for face in faces if face.id in chosen and not face.confirmed]
     title = f"Round of {shots[0].moment.astimezone(LOCAL_TZ):%b %-d, %-I:%M %p}: {', '.join(sorted({names[chosen[face.id]] for face in faces}))}"[:200]
     tokens = []
-    for start in range(0, len(faces), ROUND_LOG_SIZE):
-        tokens = []
-        for face in faces[start:start + ROUND_LOG_SIZE]:
-            tokens.append(remember_step(face.upload_id, db))
-            move_face(face, chosen[face.id], db)
-            face.candidates, face.group_key, face.confirmed, face.checked_at = [], None, True, datetime.now(UTC)
-        log_change(request, db, "round", tokens, title)
-        db.flush()
+    for face in faces:
+        tokens.append(remember_step(face.upload_id, db))
+        move_face(face, chosen[face.id], db)
+        face.candidates, face.group_key, face.confirmed, face.checked_at = [], None, True, datetime.now(UTC)
+    log_change(request, db, "round", tokens, title)
     db.commit()
     MIXED_CACHE.update(key=None)
     start_recognizer()
     token = None
-    if tokens and len(faces) <= ROUND_LOG_SIZE:
+    if tokens:
         token = secrets.token_urlsafe(9)
         UNDO_STEPS[token] = {"steps": tokens}
     return JSONResponse({"done": len(faces), "undo": token})
@@ -3005,6 +3001,7 @@ UNDO_FIELDS = ("dog_id", "predicted_dog_id", "group_key", "confirmed", "review",
 SNAPSHOT_TABLES = {"faces": "id, upload_id, photo_id, dog_id, group_key, score, predicted_dog_id, confirmed, checked_at, not_dogs, candidates, review, excluded, reference, pinned, skip_reference", "dog_photos": "*", "uploads": "id, status, archived_at, archive_reason, keep_id, liked, public", "dogs": "id, cover_photo_id, cover_key, cover_crop", "person_photos": "*", "album_items": "*"}
 HISTORY_KINDS = {"swipe": "Swipe answers", "quick_sort": "Quick sort answers", "reference": "Reference photo changes"}
 UNDO_STEPS: dict[str, dict] = {}
+UNDO_KEPT = 2000
 
 
 def remember_step(upload_id: int | None, db: Session):
@@ -3022,7 +3019,7 @@ def remember_step(upload_id: int | None, db: Session):
         "dogs": set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == upload_id))),
         "token": token,
     }
-    for old in list(UNDO_STEPS)[:-200]:
+    for old in list(UNDO_STEPS)[:-UNDO_KEPT]:
         UNDO_STEPS.pop(old)
     return token
 
