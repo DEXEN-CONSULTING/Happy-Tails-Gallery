@@ -2143,7 +2143,6 @@ document.querySelectorAll("[data-shoot]").forEach((round) => {
   const piles = round.querySelector("[data-shoot-piles]");
   const steps = { dogs: round.querySelector('[data-shoot-step="dogs"]'), samples: round.querySelector('[data-shoot-step="samples"]') };
   const chips = round.querySelector("[data-shoot-chips]");
-  const ask = round.querySelector("[data-shoot-ask]");
   const note = round.querySelector("[data-shoot-note]");
   const message = round.querySelector("[data-shoot-message]");
   const sort = round.querySelector("[data-shoot-sort]");
@@ -2179,11 +2178,10 @@ document.querySelectorAll("[data-shoot]").forEach((round) => {
       chip.addEventListener("click", () => { samples.delete(dog.id); current = dog; choose(); });
       return chip;
     }));
-    ask.textContent = current ? `Tap a clear photo of ${current.name}.` : "Ready. Tap a name to change its photo.";
     photos.forEach((photo) => label(photo, dogs.find((dog) => several && samples.get(dog.id) === photo.dataset.face)?.name || ""));
     sort.disabled = !dogs.length || (several && samples.size < dogs.length);
     sort.textContent = dogs.length ? `Sort this round: ${dogs.map((dog) => dog.name).join(", ")}` : "Sort this round";
-    message.textContent = several && current ? ask.textContent : "";
+    message.textContent = several ? (current ? `Tap a clear photo of ${current.name}.` : "Ready. Tap a name to change its photo.") : "";
   };
   const show = () => {
     const groups = [{ id: "", title: "Not sure", text: "Tap a photo to say which dog it is, or leave it for later." }, ...dogs.map((dog, index) => ({ id: dog.id, title: dog.name, text: index ? "" : "Tap a photo if it's in the wrong place." }))];
@@ -2221,7 +2219,7 @@ document.querySelectorAll("[data-shoot]").forEach((round) => {
     const ready = [...answers.values()].filter((answer) => answer.dog).length;
     save.textContent = `Save ${count(ready)}`;
     save.disabled = !ready;
-    message.textContent = ready < photos.length ? `${count(photos.length - ready)} stay for later.` : "";
+    message.textContent = ready < photos.length ? `${count(photos.length - ready)} ${photos.length - ready === 1 ? "stays" : "stay"} for later.` : "";
   };
   const back = () => {
     answers = null;
@@ -2297,7 +2295,7 @@ document.querySelectorAll("[data-shoot]").forEach((round) => {
     round.hidden = true;
     done.hidden = false;
     done.querySelector("[data-done-title]").textContent = `Saved ${count(result.done)}`;
-    done.querySelector("[data-done-note]").textContent = result.done < photos.length ? `The other ${photos.length - result.done} are still waiting in this round and in Quick sort.` : "This round is done.";
+    done.querySelector("[data-done-note]").textContent = result.done < photos.length ? `${count(photos.length - result.done)} left in this round for later.` : "This round is done.";
     const undo = done.querySelector("[data-shoot-undo]");
     undo.hidden = !result.undo;
     undo.addEventListener("click", async () => {
