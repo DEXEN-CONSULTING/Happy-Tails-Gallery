@@ -59,6 +59,14 @@ SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
 CLAUDE_SHARE_PEOPLE = {name.strip().lower() for name in os.environ.get("CLAUDE_SHARE_PEOPLE", "").split(",") if name.strip()}
 CLAUDE_LABEL_HEIGHT = 48
+ROUND_GAP_SECONDS = float(os.environ.get("ROUND_GAP_SECONDS", "60"))
+ROUND_MIN_PHOTOS = int(os.environ.get("ROUND_MIN_PHOTOS", "3"))
+ROUND_MARGIN = float(os.environ.get("ROUND_MARGIN", "0.1"))
+ROUND_DOGS = int(os.environ.get("ROUND_DOGS", "4"))
+ROUND_LOG_SIZE = 150
+ROUNDS_SHOWN = int(os.environ.get("ROUNDS_SHOWN", "60"))
+REFERENCE_WEIGHT = float(os.environ.get("REFERENCE_WEIGHT", "0.7"))
+TIE_GAP = float(os.environ.get("TIE_GAP", "0.05"))
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
 EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand", "background": "Not a main dog in the photo", "skipped": "Skipped in the swipe"}
 MAMBA_MAUI = {"mamba": 16, "maui": 40, "mamba_others": [2642, 2653, 2693, 2743], "maui_others": [3037], "maui_groups": [2371, 2372, 2373, 2376, 2377], "maui_copies": [3080, 3083, 3096, 3099]}
@@ -2862,6 +2870,134 @@ def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
     dogs = {dog.id: dog for dog in db.scalars(select(Dog).options(selectinload(Dog.photos)).where(Dog.id.in_({dog_id for face in faces for dog_id in face.candidates})))}
     cards = [(face, card_dog(dogs[face.candidates[0]]), card_dog(dogs[face.candidates[1]])) for face in faces if all(dog_id in dogs for dog_id in face.candidates)]
     return templates.TemplateResponse(request, "sort.html", {"cards": cards, "everyone": dog_choices(db)})
+
+
+def photo_rounds(db: Session):
+    rows = db.execute(text("""
+        select id, moment, sum(starts) over (order by camera, id) as number
+        from (
+            select u.id, u.camera_taken_at as camera, coalesce(u.photo_date, u.taken_at, u.created_at) as moment,
+                case when u.camera_taken_at - lag(u.camera_taken_at) over (order by u.camera_taken_at, u.id) <= make_interval(secs => :gap) then 0 else 1 end as starts
+            from uploads u
+            where u.camera_taken_at is not null and date_trunc('second', u.camera_taken_at) = u.camera_taken_at and not u.old_import and u.date_source <> 'upload'
+        ) shots
+        order by camera, id
+    """), {"gap": ROUND_GAP_SECONDS}).all()
+    rounds = {}
+    for row in rows:
+        rounds.setdefault(row.number, []).append(row)
+    return list(rounds.values())
+
+
+def round_faces(upload_ids: list[int], db: Session):
+    alone = select(Face.upload_id).where(Face.excluded == "", Face.upload_id.in_(upload_ids)).group_by(Face.upload_id).having(func.count(Face.id) < MANY_DOGS)
+    return db.scalars(select(Face).options(selectinload(Face.upload)).join(Upload, Upload.id == Face.upload_id).where(Face.upload_id.in_(alone), Face.excluded == "", Face.review.is_(False), Upload.archived_at.is_(None), Upload.status == "done").order_by(Upload.camera_taken_at, Upload.id)).all()
+
+
+def get_round(upload_id: int, db: Session):
+    shots = next((shots for shots in photo_rounds(db) if any(shot.id == upload_id for shot in shots)), None)
+    if not shots:
+        raise HTTPException(status_code=404)
+    return shots, round_faces([shot.id for shot in shots], db)
+
+
+def round_scores(faces: list[Face], db: Session):
+    rows = db.execute(select(Face.dog_id, Face.vector, Face.reference).where(Face.dog_id.is_not(None), Face.confirmed.is_(True), Face.review.is_(False), Face.excluded == "", Face.upload_id.is_(None) | Face.upload_id.not_in([face.upload_id for face in faces]))).all()
+    if not rows or not faces:
+        return {}
+    labels = np.array([row.dog_id for row in rows])
+    anchors = np.array([row.reference for row in rows])
+    sims = np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in faces]) @ np.stack([np.frombuffer(row.vector, dtype=np.float32) for row in rows]).T
+    scores = {}
+    for dog_id in np.unique(labels).tolist():
+        mine = labels == dog_id
+        best = sims[:, mine].max(axis=1)
+        scores[dog_id] = REFERENCE_WEIGHT * sims[:, mine & anchors].max(axis=1) + (1 - REFERENCE_WEIGHT) * best if (mine & anchors).any() else best
+    return scores
+
+
+@app.get("/rounds", dependencies=[Depends(require_staff)])
+def rounds_page(request: Request, db: Session = Depends(get_db)):
+    alone = select(Face.upload_id).where(Face.excluded == "").group_by(Face.upload_id).having(func.count(Face.id) < MANY_DOGS)
+    waiting = set(db.scalars(select(Face.upload_id).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.excluded == "", Face.upload_id.in_(alone), Upload.archived_at.is_(None), Upload.status == "done")))
+    found = [(shots, [shot.id for shot in shots if shot.id in waiting]) for shots in reversed(photo_rounds(db))]
+    found = [(shots, ids) for shots, ids in found if len(ids) >= ROUND_MIN_PHOTOS][:ROUNDS_SHOWN]
+    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_([upload_id for _, ids in found for upload_id in ids[::max(1, len(ids) // 5)][:5]] or [-1])))}
+    names = {}
+    for upload_id, name in db.execute(select(Photo.upload_id, Dog.name).join(Dog, Dog.id == Photo.dog_id).where(Photo.upload_id.in_([shot.id for shots, _ in found for shot in shots] or [-1]), Photo.archived_at.is_(None))):
+        names.setdefault(upload_id, []).append(name)
+    days = {}
+    for shots, ids in found:
+        start = shots[0].moment.astimezone(LOCAL_TZ)
+        days.setdefault(start.date(), []).append({"id": shots[0].id, "start": start, "end": shots[-1].moment.astimezone(LOCAL_TZ), "photos": len(shots), "waiting": len(ids), "samples": [uploads[upload_id] for upload_id in ids if upload_id in uploads], "named": sorted({name for shot in shots for name in names.get(shot.id, [])})})
+    return templates.TemplateResponse(request, "rounds.html", {"days": days, "pending": db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))})
+
+
+@app.get("/rounds/{upload_id}", dependencies=[Depends(require_staff)])
+def round_page(request: Request, upload_id: int, db: Session = Depends(get_db)):
+    shots, faces = get_round(upload_id, db)
+    scores = round_scores([face for face in faces if not face.confirmed], db)
+    here = dogs_here(faces[0].upload, db) if faces else set()
+    dogs = sorted(dog_choices(db), key=lambda dog: (dog.id not in here, -float(scores[dog.id].mean()) if dog.id in scores else 1.0))
+    return templates.TemplateResponse(request, "round.html", {"shots": shots, "start": shots[0].moment.astimezone(LOCAL_TZ), "end": shots[-1].moment.astimezone(LOCAL_TZ), "faces": faces, "dogs": dogs, "here": here, "names": {dog.id: dog.name for dog in dogs}, "limit": ROUND_DOGS})
+
+
+@app.post("/rounds/{upload_id}/sort", dependencies=[Depends(require_staff)])
+def sort_round(upload_id: int, dogs: list[int] = Form([]), samples: list[str] = Form([]), db: Session = Depends(get_db)):
+    names = dict(db.execute(select(Dog.id, Dog.name)).tuples().all())
+    faces = get_round(upload_id, db)[1]
+    chosen = [dog_id for dog_id in dict.fromkeys(dogs) if dog_id in names]
+    if not chosen:
+        raise HTTPException(status_code=400)
+    given = {int(face_id): int(dog_id) for face_id, _, dog_id in (sample.partition(":") for sample in samples) if face_id.isdigit() and dog_id.isdigit() and int(dog_id) in chosen}
+    known = {face.id: face.dog_id for face in faces if face.confirmed} | given
+    match = db.scalar(select(RecognizerSetting.value).where(RecognizerSetting.name == "match")) or 0.72
+    scores = round_scores(faces, db)
+    vectors = np.stack([np.frombuffer(face.vector, dtype=np.float32) for face in faces])
+    for index, face in enumerate(faces):
+        if known.get(face.id) in chosen:
+            scores[known[face.id]] = np.maximum(scores.get(known[face.id], -1.0), vectors @ vectors[index])
+    answers = []
+    for index, face in enumerate(faces):
+        if face.confirmed:
+            continue
+        ranked = sorted(((float(scores[dog_id][index]) if dog_id in scores else -1.0, dog_id) for dog_id in chosen), reverse=True)
+        away = max(((float(values[index]), dog_id) for dog_id, values in scores.items() if dog_id not in chosen and dog_id in names), default=(-1.0, 0))
+        if face.id in given:
+            answers.append({"face": face.id, "dog": given[face.id], "why": ""})
+        elif away[0] >= match and away[0] - ranked[0][0] >= TIE_GAP:
+            answers.append({"face": face.id, "dog": None, "why": f"Looks more like {names[away[1]]}"})
+        elif len(ranked) > 1 and (ranked[-1][0] < 0 or ranked[0][0] - ranked[1][0] < ROUND_MARGIN):
+            answers.append({"face": face.id, "dog": None, "why": f"{names[ranked[0][1]]} or {names[ranked[1][1]]}"})
+        else:
+            answers.append({"face": face.id, "dog": ranked[0][1], "why": ""})
+    return JSONResponse({"answers": answers})
+
+
+@app.post("/rounds/{upload_id}", dependencies=[Depends(require_staff)])
+def save_round(request: Request, upload_id: int, answers: list[str] = Form([]), db: Session = Depends(get_db)):
+    shots, faces = get_round(upload_id, db)
+    names = dict(db.execute(select(Dog.id, Dog.name)).tuples().all())
+    chosen = {int(face_id): int(dog_id) for face_id, _, dog_id in (answer.partition(":") for answer in answers) if face_id.isdigit() and dog_id.isdigit() and int(dog_id) in names}
+    faces = [face for face in faces if face.id in chosen and not face.confirmed]
+    title = f"Round of {shots[0].moment.astimezone(LOCAL_TZ):%b %-d, %-I:%M %p}: {', '.join(sorted({names[chosen[face.id]] for face in faces}))}"[:200]
+    tokens = []
+    for start in range(0, len(faces), ROUND_LOG_SIZE):
+        tokens = []
+        for face in faces[start:start + ROUND_LOG_SIZE]:
+            tokens.append(remember_step(face.upload_id, db))
+            move_face(face, chosen[face.id], db)
+            face.candidates, face.group_key, face.confirmed, face.checked_at = [], None, True, datetime.now(UTC)
+        log_change(request, db, "round", tokens, title)
+        db.flush()
+    db.commit()
+    MIXED_CACHE.update(key=None)
+    start_recognizer()
+    token = None
+    if tokens and len(faces) <= ROUND_LOG_SIZE:
+        token = secrets.token_urlsafe(9)
+        UNDO_STEPS[token] = {"steps": tokens}
+    return JSONResponse({"done": len(faces), "undo": token})
 
 
 REFERENCE_MAX = int(os.getenv("REFERENCE_MAX", "10"))

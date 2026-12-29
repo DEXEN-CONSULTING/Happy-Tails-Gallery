@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Sort by round · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Sort by round</h1>
+<p class="muted">Photos taken one after another make a round. Say which dogs went out and the app sorts the whole round, then you check it before saving.</p>
+{% if pending %}<p class="card notice"><strong>{{ pending }} photo{{ "" if pending == 1 else "s" }} still being read.</strong> Wait until they're done, so each round is complete.</p>{% endif %}
+{% for day, rounds in days.items() %}
+<h2 class="rounds-day">{{ day.strftime("%A, %b %-d") }}</h2>
+<ul class="rounds-list">
+  {% for round in rounds %}
+  <li><a class="round-card" href="/rounds/{{ round.id }}">
+    <span class="round-info"><strong>{{ round.start.strftime("%-I:%M") }} to {{ round.end.strftime("%-I:%M %p") }}</strong><small>{{ round.waiting }} of {{ round.photos }} photos to sort{% if round.named %} · already has {{ round.named|join(", ") }}{% endif %}</small></span>
+    <span class="round-strip" aria-hidden="true">{% for upload in round.samples %}<img src="{{ small_url(upload.thumb_key) }}" alt="" loading="lazy">{% endfor %}</span>
+  </a></li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty-state">
+  <span class="empty-icon"><svg aria-hidden="true"><use href="#i-paw"/></svg></span>
+  <p><strong>No rounds to sort right now</strong></p>
+  <a class="button" href="/inbox">Upload many photos</a>
+</div>
+{% endfor %}
+{% endblock %}

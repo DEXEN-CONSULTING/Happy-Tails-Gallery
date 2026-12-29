@@ -2134,3 +2134,182 @@ document.querySelectorAll("dialog[data-unseen]").forEach((sheet) => {
     });
   });
 });
+
+document.querySelectorAll("[data-round]").forEach((round) => {
+  const url = `/rounds/${round.dataset.round}`;
+  const limit = Number(round.dataset.limit);
+  const photos = [...round.querySelectorAll("[data-face]")];
+  const all = round.querySelector('[data-pile="all"]');
+  const piles = round.querySelector("[data-round-piles]");
+  const steps = { dogs: round.querySelector('[data-round-step="dogs"]'), samples: round.querySelector('[data-round-step="samples"]') };
+  const chips = round.querySelector("[data-round-chips]");
+  const ask = round.querySelector("[data-round-ask]");
+  const note = round.querySelector("[data-round-note]");
+  const message = round.querySelector("[data-round-message]");
+  const sort = round.querySelector("[data-round-sort]");
+  const save = round.querySelector("[data-round-save]");
+  const again = round.querySelector("[data-round-again]");
+  const move = round.querySelector("[data-round-move]");
+  const done = document.querySelector("[data-round-done]");
+  const samples = new Map();
+  let dogs = [];
+  let current = null;
+  let answers = null;
+  let moving = null;
+  const count = (number) => `${number} photo${number === 1 ? "" : "s"}`;
+  const label = (photo, text) => {
+    const tag = photo.querySelector("[data-label]");
+    tag.textContent = text;
+    tag.hidden = !text;
+  };
+  const choose = () => {
+    dogs = [...round.querySelectorAll("[data-round-dog]:checked")].map((input) => ({ id: input.value, name: input.dataset.roundDog }));
+    [...samples.keys()].filter((id) => !dogs.some((dog) => dog.id === id)).forEach((id) => samples.delete(id));
+    if (!dogs.some((dog) => dog.id === current?.id) || samples.has(current.id)) current = dogs.find((dog) => !samples.has(dog.id)) || null;
+    const several = dogs.length > 1;
+    note.textContent = dogs.length > limit ? `With more than ${limit} dogs the app makes more mistakes. Check the result with care.` : "";
+    steps.samples.hidden = all.hidden = !several;
+    chips.replaceChildren(...dogs.map((dog) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "round-chip";
+      chip.classList.toggle("is-ready", samples.has(dog.id));
+      chip.setAttribute("aria-pressed", String(dog.id === current?.id));
+      chip.textContent = samples.has(dog.id) ? `${dog.name} ✓` : dog.name;
+      chip.addEventListener("click", () => { samples.delete(dog.id); current = dog; choose(); });
+      return chip;
+    }));
+    ask.textContent = current ? `Tap a clear photo of ${current.name}.` : "Ready. Tap a name to change its photo.";
+    photos.forEach((photo) => label(photo, dogs.find((dog) => several && samples.get(dog.id) === photo.dataset.face)?.name || ""));
+    sort.disabled = !dogs.length || (several && samples.size < dogs.length);
+    sort.textContent = dogs.length ? `Sort this round: ${dogs.map((dog) => dog.name).join(", ")}` : "Sort this round";
+    message.textContent = "";
+  };
+  const show = () => {
+    const groups = [...dogs.map((dog) => ({ id: dog.id, title: dog.name })), { id: "", title: "Not sure", text: "Tap a photo to say which dog it is, or leave it for later." }];
+    piles.querySelectorAll('[data-pile]:not([data-pile="all"])').forEach((pile) => pile.remove());
+    groups.forEach((group) => {
+      const mine = photos.filter((photo) => answers.get(photo.dataset.face).dog === group.id);
+      if (!mine.length) return;
+      const pile = document.createElement("section");
+      pile.className = "round-pile";
+      pile.dataset.pile = group.id || "unsure";
+      const title = document.createElement("h2");
+      title.textContent = `${group.title} `;
+      const total = document.createElement("span");
+      total.className = "muted";
+      total.textContent = `(${mine.length})`;
+      title.append(total);
+      const list = document.createElement("ul");
+      list.className = "pick-photos";
+      mine.forEach((photo) => {
+        const item = document.createElement("li");
+        item.append(photo);
+        list.append(item);
+        label(photo, answers.get(photo.dataset.face).why);
+      });
+      pile.append(title);
+      if (group.text) {
+        const text = document.createElement("p");
+        text.className = "muted small-text";
+        text.textContent = group.text;
+        pile.append(text);
+      }
+      pile.append(list);
+      piles.append(pile);
+    });
+    const ready = [...answers.values()].filter((answer) => answer.dog).length;
+    save.textContent = `Save ${count(ready)}`;
+    save.disabled = !ready;
+    message.textContent = ready < photos.length ? `${count(photos.length - ready)} stay for later.` : "";
+  };
+  const back = () => {
+    answers = null;
+    const list = all.querySelector("[data-pile-photos]");
+    photos.forEach((photo) => { const item = document.createElement("li"); item.append(photo); list.append(item); });
+    piles.querySelectorAll('[data-pile]:not([data-pile="all"])').forEach((pile) => pile.remove());
+    list.querySelectorAll("li:empty").forEach((item) => item.remove());
+    steps.dogs.hidden = sort.hidden = false;
+    save.hidden = again.hidden = true;
+    choose();
+  };
+  round.querySelectorAll("[data-round-dog]").forEach((input) => input.addEventListener("change", choose));
+  photos.forEach((photo) => photo.addEventListener("click", () => {
+    if (answers) {
+      moving = photo;
+      move.querySelector("[data-move-photo]").src = photo.dataset.web;
+      move.querySelector("[data-move-dogs]").replaceChildren(...dogs.map((dog) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button";
+        button.dataset.move = dog.id;
+        button.textContent = dog.name;
+        return button;
+      }));
+      move.showModal();
+      return;
+    }
+    if (!current) return;
+    [...samples].filter(([, face]) => face === photo.dataset.face).forEach(([id]) => samples.delete(id));
+    samples.set(current.id, photo.dataset.face);
+    choose();
+  }));
+  move.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-move], [data-move-cancel]");
+    if (!button) return;
+    if ("move" in button.dataset) {
+      answers.set(moving.dataset.face, { dog: button.dataset.move, why: "" });
+      show();
+    }
+    move.close();
+  });
+  sort.addEventListener("click", async () => {
+    const body = new FormData();
+    dogs.forEach((dog) => body.append("dogs", dog.id));
+    if (dogs.length > 1) samples.forEach((face, dog) => body.append("samples", `${face}:${dog}`));
+    sort.disabled = true;
+    message.textContent = "Sorting…";
+    const response = await fetch(`${url}/sort`, { method: "POST", body }).catch(() => null);
+    sort.disabled = false;
+    if (!response || !response.ok) {
+      message.textContent = "The round didn't sort. Please try again.";
+      return;
+    }
+    const found = new Map((await response.json()).answers.map((answer) => [String(answer.face), { dog: answer.dog ? String(answer.dog) : "", why: answer.why }]));
+    answers = new Map(photos.map((photo) => [photo.dataset.face, found.get(photo.dataset.face) || { dog: "", why: "Someone already sorted it" }]));
+    steps.dogs.hidden = steps.samples.hidden = all.hidden = sort.hidden = true;
+    save.hidden = again.hidden = false;
+    show();
+    window.scrollTo({ top: 0 });
+  });
+  again.addEventListener("click", back);
+  save.addEventListener("click", async () => {
+    const body = new FormData();
+    answers.forEach((answer, face) => { if (answer.dog) body.append("answers", `${face}:${answer.dog}`); });
+    save.disabled = true;
+    const response = await fetch(url, { method: "POST", body }).catch(() => null);
+    if (!response || !response.ok) {
+      save.disabled = false;
+      message.textContent = "It didn't save. Please try again.";
+      return;
+    }
+    const result = await response.json();
+    round.hidden = true;
+    done.hidden = false;
+    done.querySelector("[data-done-title]").textContent = `Saved ${count(result.done)}`;
+    done.querySelector("[data-done-note]").textContent = result.done < photos.length ? `The other ${photos.length - result.done} are still waiting in this round and in Quick sort.` : "This round is done.";
+    const undo = done.querySelector("[data-round-undo]");
+    undo.hidden = !result.undo;
+    undo.addEventListener("click", async () => {
+      undo.disabled = true;
+      const step = new FormData();
+      step.append("token", result.undo);
+      const answer = await fetch("/undo", { method: "POST", body: step }).catch(() => null);
+      if (answer?.ok) { location.reload(); return; }
+      undo.disabled = false;
+      done.querySelector("[data-done-note]").textContent = "It couldn't be undone here. You can do it from History.";
+    });
+    window.scrollTo({ top: 0 });
+  });
+  choose();
+});
