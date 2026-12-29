@@ -2183,10 +2183,10 @@ document.querySelectorAll("[data-shoot]").forEach((round) => {
     photos.forEach((photo) => label(photo, dogs.find((dog) => several && samples.get(dog.id) === photo.dataset.face)?.name || ""));
     sort.disabled = !dogs.length || (several && samples.size < dogs.length);
     sort.textContent = dogs.length ? `Sort this round: ${dogs.map((dog) => dog.name).join(", ")}` : "Sort this round";
-    message.textContent = "";
+    message.textContent = several && current ? ask.textContent : "";
   };
   const show = () => {
-    const groups = [...dogs.map((dog) => ({ id: dog.id, title: dog.name })), { id: "", title: "Not sure", text: "Tap a photo to say which dog it is, or leave it for later." }];
+    const groups = [{ id: "", title: "Not sure", text: "Tap a photo to say which dog it is, or leave it for later." }, ...dogs.map((dog, index) => ({ id: dog.id, title: dog.name, text: index ? "" : "Tap a photo if it's in the wrong place." }))];
     piles.querySelectorAll('[data-pile]:not([data-pile="all"])').forEach((pile) => pile.remove());
     groups.forEach((group) => {
       const mine = photos.filter((photo) => answers.get(photo.dataset.face).dog === group.id);
