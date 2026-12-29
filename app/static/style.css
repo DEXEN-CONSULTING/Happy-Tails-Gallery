@@ -357,6 +357,7 @@ select { -webkit-appearance: none; appearance: none; min-height: 56px; backgroun
 .viewer-bar .quiet { color: #fff; padding: 0 10px; }
 .viewer-bar .danger-text { color: #ff8a80; }
 .viewer-bar .button { min-height: 48px; background: #fff; border-color: #fff; color: var(--lake); }
+@media (max-width: 460px) { .viewer-bar [data-claude-share] + .button { width: 48px; padding: 0; gap: 0; font-size: 0; } }
 .viewer :focus-visible { outline-color: var(--sun); }
 .viewer-strip { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; touch-action: pan-x; scroll-snap-type: x proximity; scrollbar-width: none; margin-top: 10px; padding: 14px 50vw; background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.3) 0 8px, transparent 8px 18px) top / 100% 6px no-repeat, repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.3) 0 8px, transparent 8px 18px) bottom / 100% 6px no-repeat, #0d1410; }
 .viewer-strip::-webkit-scrollbar { display: none; }

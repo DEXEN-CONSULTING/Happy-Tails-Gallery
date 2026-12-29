@@ -91,6 +91,35 @@ document.querySelectorAll("form[data-upload]").forEach((form) => {
   });
 });
 
+const claudeShare = { key: "", list: [], files: [], busy: false };
+const shareWithClaude = async (refs, say) => {
+  if (!refs.length || claudeShare.busy) return;
+  claudeShare.busy = true;
+  const phone = Boolean(navigator.share) && matchMedia("(pointer: coarse)").matches;
+  const key = refs.join(" ");
+  if (claudeShare.key !== key) {
+    say(refs.length === 1 ? "Getting the photo ready…" : `Getting ${refs.length} photos ready…`);
+    const response = await fetch(`/claude/photos?${new URLSearchParams(refs.map((ref) => ["refs", ref]))}`).catch(() => null);
+    const list = response && response.ok ? await response.json().catch(() => []) : [];
+    if (!list.length) { say("That didn't load. Please try again."); claudeShare.busy = false; return; }
+    const pictures = phone && list.length <= 10 ? await Promise.all(list.map(async (photo) => {
+      const picture = await fetch(`/claude/photos/${photo.ref}.jpg`).catch(() => null);
+      return picture && picture.ok ? new File([await picture.blob()], `${photo.ref}.jpg`, { type: "image/jpeg" }) : null;
+    })) : [];
+    Object.assign(claudeShare, { key, list, files: pictures.filter(Boolean) });
+  }
+  const { list, files } = claudeShare;
+  const text = [`Happy Tails photo${list.length === 1 ? "" : "s"}:`, ...list.map((photo) => `${photo.ref} ${photo.dogs}`.trim())].join("\n");
+  try {
+    if (phone) await navigator.share(files.length === list.length && navigator.canShare?.({ files, text }) ? { files, text } : { text });
+    else await navigator.clipboard.writeText(text);
+    say(phone ? "" : "Copied. Paste it in Claude.");
+  } catch (error) {
+    say(error.name === "AbortError" ? "" : phone ? "Ready. Tap again to send." : "Ready. Click again to copy.");
+  }
+  claudeShare.busy = false;
+};
+
 document.querySelectorAll("dialog.viewer").forEach((viewer) => {
   const photos = [...document.querySelectorAll("[data-full]")];
   const image = viewer.querySelector("img");
@@ -151,7 +180,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
       }, 250);
     }
     [1, -1, 2, -2, 3, -3].forEach((step) => {
-      const near = photos[(current + step + photos.length) % photos.length].dataset;
+      const near = photos.at((current + step) % photos.length).dataset;
       const url = near.preview || near.full;
       if (!warm.has(url)) { const ahead = new Image(); ahead.src = url; warm.set(url, false); }
     });
@@ -218,6 +247,10 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     const result = await response.json().catch(() => ({}));
     if (result.likes) { source.dataset.likes = result.likes.join(", "); showLikes(source); }
   }));
+  viewer.querySelector("[data-claude-share]")?.addEventListener("click", () => {
+    const source = photos[current];
+    shareWithClaude([source.dataset.ref], (words) => { if (source === photos[current]) { note.textContent = words; note.hidden = !words; } });
+  });
   viewer.querySelector("[data-prev]").addEventListener("click", () => show(current - 1));
   viewer.querySelector("[data-next]").addEventListener("click", () => show(current + 1));
   viewer.querySelector("[data-close]").addEventListener("click", () => viewer.close());
@@ -885,6 +918,10 @@ document.querySelectorAll("[data-select-bar]").forEach((bar) => {
     refresh();
   }));
   bar.querySelector("[data-select-cancel]").addEventListener("click", stop);
+  bar.querySelector("[data-claude-share]")?.addEventListener("click", () => {
+    panel.hidden = true;
+    shareWithClaude([...chosen].map((photo) => photo.dataset.ref), (words) => { count.textContent = words || `${chosen.size} selected`; });
+  });
   star?.addEventListener("click", () => {
     const picked = [...chosen].filter((photo) => !starred(photo) && photo.dataset.id);
     stop();

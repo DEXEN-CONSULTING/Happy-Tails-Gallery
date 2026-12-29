@@ -22,7 +22,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 from sqlalchemy import delete, func, inspect, select, text, update
 from sqlalchemy.orm import Session, selectinload
 from starlette.middleware.sessions import SessionMiddleware
@@ -57,6 +57,8 @@ MANY_DOGS = int(os.environ.get("MANY_DOGS", "2"))
 LIKE_PRIORITY_ROLES = [role.strip() for role in os.environ.get("LIKE_PRIORITY_ROLES", "owner,admin").split(",") if role.strip()]
 SWIPE_PAIR_MIN = int(os.environ.get("SWIPE_PAIR_MIN", "10"))
 STUDIO_TOKEN = os.environ.get("STUDIO_TOKEN", "")
+CLAUDE_SHARE_PEOPLE = {name.strip().lower() for name in os.environ.get("CLAUDE_SHARE_PEOPLE", "").split(",") if name.strip()}
+CLAUDE_LABEL_HEIGHT = 48
 PHOTOS_PER_PAGE = int(os.environ.get("PHOTOS_PER_PAGE", "240"))
 EXCLUDE_REASONS = {"twin": "Same photo saved under two dogs", "stray": "Looks more like another dog", "by_hand": "Taken out by hand", "background": "Not a main dog in the photo", "skipped": "Skipped in the swipe"}
 MAMBA_MAUI = {"mamba": 16, "maui": 40, "mamba_others": [2642, 2653, 2693, 2743], "maui_others": [3037], "maui_groups": [2371, 2372, 2373, 2376, 2377], "maui_copies": [3080, 3083, 3096, 3099]}
@@ -264,6 +266,22 @@ def require_admin(request: Request):
 def require_staff(request: Request):
     if not request.session.get("admin") and not request.session.get("staff"):
         raise HTTPException(status_code=303, headers={"Location": "/login"})
+
+
+def claude_share(request: Request):
+    if not CLAUDE_SHARE_PEOPLE or not request.session.get("person_id") or request.url.path.startswith(("/a/", "/p/")):
+        return False
+    with SessionLocal() as db:
+        person = db.get(Person, request.session["person_id"])
+        return bool(person and person.active and person.name.lower() in CLAUDE_SHARE_PEOPLE)
+
+
+def require_claude_share(request: Request):
+    if not claude_share(request):
+        raise HTTPException(status_code=404)
+
+
+templates.env.globals["claude_share"] = claude_share
 
 
 def setting(name: str, db: Session, default: str = ""):
@@ -2871,6 +2889,36 @@ def remember_step(upload_id: int | None, db: Session):
     for old in list(UNDO_STEPS)[:-200]:
         UNDO_STEPS.pop(old)
     return token
+
+
+def claude_entry(image: Photo | Upload, db: Session):
+    photos = [image] if isinstance(image, Photo) else db.scalars(select(Photo).where(Photo.upload_id == image.id, Photo.archived_at.is_(None)).order_by(Photo.id)).all()
+    return {"ref": f"p{photos[0].id}" if len(photos) == 1 else f"o{image.id}", "dogs": ", ".join(dict.fromkeys(photo.dog.name for photo in photos))}
+
+
+@app.get("/claude/photos", dependencies=[Depends(require_claude_share)])
+def claude_photos(refs: list[str] = Query([]), db: Session = Depends(get_db)):
+    found = []
+    for ref in dict.fromkeys(refs):
+        kind, _, number = ref.partition(":")
+        image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() else None
+        if image:
+            found.append(claude_entry(image, db))
+    return JSONResponse(found)
+
+
+@app.get("/claude/photos/{ref}.jpg", dependencies=[Depends(require_claude_share)])
+def claude_photo(ref: str, db: Session = Depends(get_db)):
+    image = db.get(Photo if ref[0] == "p" else Upload, int(ref[1:])) if re.fullmatch(r"[po]\d{1,9}", ref) else None
+    if not image:
+        raise HTTPException(status_code=404)
+    picture = Image.open(io.BytesIO(storage.get(image.thumb_key))).convert("RGB")
+    labelled = Image.new("RGB", (picture.width, picture.height + CLAUDE_LABEL_HEIGHT), "#1D2B36")
+    labelled.paste(picture, (0, 0))
+    ImageDraw.Draw(labelled).text((16, picture.height + CLAUDE_LABEL_HEIGHT // 2), ref, fill="#FFFFFF", font=ImageFont.load_default(size=28), anchor="lm")
+    buffer = io.BytesIO()
+    labelled.save(buffer, "JPEG", quality=85)
+    return Response(buffer.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.post("/photos/bulk", dependencies=[Depends(require_staff)])
