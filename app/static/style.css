@@ -1988,3 +1988,5 @@ button.here-card:active { transform: scale(0.98); }
 .here-sheet-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 14px; }
 .here-sheet-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #eeeee9; }
 .here-sheet-profile { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; }
+.board-counts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+@media (max-width: 420px) { .board-counts:has(li:nth-child(4)) li { padding: 8px 9px; font-size: 0.85rem; } .board-counts:has(li:nth-child(4)) strong { font-size: 1.4rem; } }
