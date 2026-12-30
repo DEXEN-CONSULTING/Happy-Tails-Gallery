@@ -59,7 +59,7 @@ Each person connects their own AI: in Claude (or any app that takes a custom MCP
 `/sync` (Computer sync) has the downloads and adds a computer. The apps are in `windows/` and `macos/`.
 
 - **Windows**: upload only. Put in the camera card and the photos go straight from the card to Happy Tails. Nothing is copied to the PC.
-- **Mac**: keeps a copy of every photo, sorted by dog (Keep everything or Match the app), or **Only upload**, which downloads and copies nothing.
+- **Mac**: keeps a copy of every photo, all together in the folder chosen on that Mac (Keep everything, which never removes anything, or Match the app), or **Only upload**, which downloads and copies nothing.
 
 In upload only mode the card is emptied only when every photo is confirmed by Happy Tails. If one is missing or damaged nothing is erased, and trying again continues where it left off. Videos and other files are never uploaded or erased.
 

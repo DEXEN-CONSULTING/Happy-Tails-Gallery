@@ -51,11 +51,15 @@ struct MenuView: View {
         if sync.connected {
             Button("Sync now") { Task { await sync.syncNow() } }.disabled(sync.busy)
             Picker("Photos on this Mac", selection: Binding(get: { sync.mode }, set: { mode in Task { await sync.setMode(mode) } })) {
-                Text("Keep all, even archived ones").tag("keep")
+                Text("Only download, never remove anything").tag("keep")
                 Text("Also remove the ones archived in Happy Tails").tag("mirror")
                 Text("Only upload the camera card, keep nothing on this Mac").tag("upload")
             }
-            Button("Open the photos folder") { NSWorkspace.shared.open(sync.photosFolder) }
+            if let folder = sync.photosFolder {
+                Text("Saving to \(FileManager.default.displayName(atPath: folder.path))")
+                Button("Open the photos folder") { NSWorkspace.shared.open(folder) }
+            }
+            Button("Choose the photos folder…") { sync.chooseFolder() }
             Button("Import the camera card") { Task { await sync.importCards() } }.disabled(sync.busy)
             Toggle("Open at login", isOn: Binding(get: { sync.opensAtLogin }, set: { sync.setOpensAtLogin($0) }))
         }
@@ -76,7 +80,7 @@ struct ConnectView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Connect this Mac").font(.title2).bold().foregroundStyle(Sync.forest)
-            Text("In Happy Tails, open the menu, choose Mac sync and add this Mac. Then click Connect this Mac on that page, or paste the link here.")
+            Text("In Happy Tails, open the menu, choose Computer sync and add this Mac. Then click Connect this computer on that page, or paste the link here.")
                 .fixedSize(horizontal: false, vertical: true)
             TextField("happytails://connect?…", text: $link)
                 .textFieldStyle(.roundedBorder)
@@ -125,14 +129,16 @@ final class Sync: ObservableObject {
     @Published var busy = false
     @Published var mode = UserDefaults.standard.string(forKey: "mode") ?? "keep"
     @Published var connectError = ""
+    @Published var photosFolder = UserDefaults.standard.string(forKey: "photosFolder").map { URL(fileURLWithPath: $0, isDirectory: true) }
     @Published var opensAtLogin = SMAppService.mainApp.status == .enabled
 
-    let photosFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures/Happy Tails", isDirectory: true)
     let supportFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Happy Tails", isDirectory: true)
     private var timer: Timer?
     private var lastSync: Date?
     private var count = 0
-    private var modeChanges = 0
+    private var changes = 0
+    private var problem = ""
+    private var spaceWarned = false
     private var waitingCards: Set<String> = []
     private var pendingMode: String? { UserDefaults.standard.string(forKey: "pendingMode") }
 
@@ -158,24 +164,47 @@ final class Sync: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             if Sync.shared.connected { NSApp.windows.filter { $0.title == "Connect Happy Tails" }.forEach { $0.close() } }
         }
-        Task { await syncNow() }
+        Task { await syncAndAskFolder() }
     }
 
     func connect(link: String) {
         guard let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)), parts.scheme == "happytails",
               let server = parts.queryItems?.first(where: { $0.name == "server" })?.value, server.hasPrefix("https://") || server.hasPrefix("http://"),
               let token = parts.queryItems?.first(where: { $0.name == "token" })?.value, !token.isEmpty else {
-            connectError = "That link doesn't look right. Copy it again from the Mac sync page."
+            connectError = "That link doesn't look right. Copy it again from the Computer sync page."
             return
         }
         connectError = ""
         UserDefaults.standard.set(server.trimmingCharacters(in: CharacterSet(charactersIn: "/")), forKey: "server")
         UserDefaults.standard.set(token, forKey: "token")
         UserDefaults.standard.removeObject(forKey: "pendingMode")
-        modeChanges += 1
+        changes += 1
         if SMAppService.mainApp.status != .enabled { setOpensAtLogin(true) }
         refreshStatus()
         NSApp.windows.filter { $0.title == "Connect Happy Tails" }.forEach { $0.close() }
+        Task { await syncAndAskFolder() }
+    }
+
+    private func syncAndAskFolder() async {
+        await syncNow()
+        if connected, !busy, photosFolder == nil, mode != "upload" { chooseFolder() }
+    }
+
+    func chooseFolder() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Happy Tails"
+        panel.message = "Choose the folder where Happy Tails saves every photo. The files already in it are not touched."
+        panel.prompt = "Save photos here"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.directoryURL = photosFolder ?? FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        photosFolder = folder
+        changes += 1
+        spaceWarned = false
+        UserDefaults.standard.set(folder.path, forKey: "photosFolder")
         Task { await syncNow() }
     }
 
@@ -190,7 +219,7 @@ final class Sync: ObservableObject {
 
     func setMode(_ value: String) async {
         mode = value
-        modeChanges += 1
+        changes += 1
         UserDefaults.standard.set(value, forKey: "mode")
         UserDefaults.standard.set(value, forKey: "pendingMode")
         _ = await sendPendingMode()
@@ -209,6 +238,8 @@ final class Sync: ObservableObject {
     func refreshStatus() {
         if !connected {
             status = "Not connected"
+        } else if !problem.isEmpty {
+            status = problem
         } else if mode == "upload" {
             status = "Ready · put in a camera card"
         } else if let lastSync {
@@ -221,61 +252,99 @@ final class Sync: ObservableObject {
     func syncNow() async {
         guard connected, !busy else { return }
         busy = true
-        defer { busy = false; refreshStatus() }
+        problem = ""
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Downloading photos from Happy Tails")
+        defer { busy = false; ProcessInfo.processInfo.endActivity(activity); refreshStatus() }
         await uploadStaged(askToErase: [:])
         guard await sendPendingMode() else {
-            status = "Can't reach Happy Tails right now"
+            problem = "Can't reach Happy Tails right now"
             return
         }
-        let changes = modeChanges
+        let started = changes
         status = "Checking for new photos…"
-        guard let text = try? await call("sync/manifest"), text.hasSuffix("\n") else {
-            status = "Can't reach Happy Tails right now"
+        guard let text = try? await call("sync/manifest?layout=flat"), text.hasSuffix("\n") else {
+            problem = "Can't reach Happy Tails right now"
             return
         }
         let rows = text.split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
-        guard rows.last?.first == "end", rows.first?.first == "mode", rows.first?.count == 2 else { return }
-        guard changes == modeChanges else {
+        guard rows.last?.first == "end", let first = rows.first, first.first == "mode", first.count >= 2 else { return }
+        guard started == changes else {
             Task { await syncNow() }
             return
         }
-        mode = rows[0][1]
+        mode = first[1]
         UserDefaults.standard.set(mode, forKey: "mode")
         if mode == "upload" { return }
-        let items = rows.dropFirst().dropLast().filter { $0.count == 2 && !$0[0].isEmpty && !$0[0].hasPrefix("/") && !$0[0].contains("..") }
-        let wanted = Set(items.map { $0[0] })
+        guard first.last == "flat" else {
+            problem = "Happy Tails is being updated. This Mac will try again by itself."
+            return
+        }
+        guard let folder = photosFolder else {
+            problem = "Choose the photos folder to start"
+            return
+        }
+        guard let saved = await Task.detached(operation: { Sync.savedPhotos(in: folder) }).value else {
+            problem = "Can't open the folder \(folder.lastPathComponent). Connect its disk or choose the folder again."
+            return
+        }
+        var wanted: Set<String> = []
+        var missing: [(key: String, name: String, item: String, size: Int64)] = []
+        for row in rows.dropFirst().dropLast() where row.count == 3 {
+            guard let key = Sync.photoKey(row[0]), wanted.insert(key).inserted, saved[key] == nil else { continue }
+            missing.append((key, row[0], row[1], Int64(row[2]) ?? 0))
+        }
+        let needed = missing.reduce(0) { $0 + $1.size }
+        let space = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeAvailableCapacityForImportantUsageKey])
+        let free = max(space?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(space?.volumeAvailableCapacity ?? 0))
+        if !missing.isEmpty, space != nil, needed + 2_000_000_000 > free {
+            problem = "Not enough space: \(missing.count) photos need \(needed.formatted(.byteCount(style: .file))) and \(free.formatted(.byteCount(style: .file))) are free"
+            if !spaceWarned { notify("\(problem). Nothing was downloaded. Make room or choose a folder on another disk.") }
+            spaceWarned = true
+            return
+        }
         var known = Set((try? String(contentsOf: knownFile, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? [])
-        let missing = items.filter { !FileManager.default.fileExists(atPath: photosFolder.appendingPathComponent($0[0]).path) }
         var added = 0
-        var failed = 0
-        for (index, item) in missing.enumerated() {
-            if mode == "upload" { break }
+        for (index, photo) in missing.enumerated() {
+            guard started == changes else { break }
             status = "Downloading \(index + 1) of \(missing.count)…"
-            if await download(item: item[1], to: photosFolder.appendingPathComponent(item[0])) {
-                known.insert(item[0])
+            if await download(item: photo.item, size: photo.size, to: folder.appendingPathComponent(photo.name)) {
+                known.insert(photo.key)
                 added += 1
-            } else {
-                failed += 1
+            } else if !FileManager.default.fileExists(atPath: folder.path) {
+                break
             }
             if index % 25 == 0 { try? known.sorted().joined(separator: "\n").write(to: knownFile, atomically: true, encoding: .utf8) }
         }
-        if mode == "upload" {
-            try? known.sorted().joined(separator: "\n").write(to: knownFile, atomically: true, encoding: .utf8)
+        try? known.sorted().joined(separator: "\n").write(to: knownFile, atomically: true, encoding: .utf8)
+        guard started == changes else {
+            Task { await syncNow() }
             return
         }
-        if !wanted.isEmpty {
-            for path in known.subtracting(wanted) where mode == "mirror" || path.hasPrefix("Not sorted yet/") {
-                try? FileManager.default.removeItem(at: photosFolder.appendingPathComponent(path))
-                known.remove(path)
-                let folder = photosFolder.appendingPathComponent(path).deletingLastPathComponent()
-                if (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true { try? FileManager.default.removeItem(at: folder) }
+        if mode == "mirror", !wanted.isEmpty {
+            for (key, file) in saved where known.contains(key) && !wanted.contains(key) {
+                try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
             }
         }
-        try? known.sorted().joined(separator: "\n").write(to: knownFile, atomically: true, encoding: .utf8)
-        count = wanted.count
+        let failed = missing.count - added
+        count = wanted.count - failed
         lastSync = Date()
-        _ = try? await call("sync/report", form: ["have": "\(wanted.count)", "failed": "\(failed)"])
-        if added > 0 { notify("\(added) new photo\(added == 1 ? "" : "s") in Happy Tails") }
+        if failed > 0 { problem = "\(failed) photo\(failed == 1 ? "" : "s") could not download. This Mac will try again by itself." }
+        _ = try? await call("sync/report", form: ["have": "\(count)", "failed": "\(failed)"])
+        if added > 0 { notify("\(added) new photo\(added == 1 ? "" : "s") in \(folder.lastPathComponent)") }
+    }
+
+    nonisolated static func photoKey(_ name: String) -> String? {
+        name.wholeMatch(of: #/\.?\d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} ([0-9a-f]{12})\.[a-z0-9]+(?:\.icloud)?/#).map { String($0.1) }
+    }
+
+    nonisolated static func savedPhotos(in folder: URL) -> [String: URL]? {
+        guard (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil,
+              let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil, options: [.skipsPackageDescendants]) else { return nil }
+        var saved: [String: URL] = [:]
+        for case let file as URL in files {
+            if let key = photoKey(file.lastPathComponent) { saved[key] = file }
+        }
+        return saved
     }
 
     func importCards() async {
@@ -516,12 +585,18 @@ final class Sync: ObservableObject {
         return String(decoding: data, as: UTF8.self)
     }
 
-    func download(item: String, to destination: URL) async -> Bool {
+    func download(item: String, size: Int64, to destination: URL) async -> Bool {
         guard let link = try? await call("sync/file/\(item)"), let url = URL(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
               let result = try? await URLSession.shared.download(from: url), (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return false }
-        try? FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: destination)
-        return (try? FileManager.default.moveItem(at: result.0, to: destination)) != nil
+        let part = destination.deletingLastPathComponent().appendingPathComponent(".\(destination.lastPathComponent).happytails")
+        defer {
+            try? FileManager.default.removeItem(at: result.0)
+            try? FileManager.default.removeItem(at: part)
+        }
+        guard let bytes = (try? FileManager.default.attributesOfItem(atPath: result.0.path))?[.size] as? Int64, size == 0 || bytes == size else { return false }
+        try? FileManager.default.removeItem(at: part)
+        guard (try? FileManager.default.moveItem(at: result.0, to: part)) != nil else { return false }
+        return (try? FileManager.default.moveItem(at: part, to: destination)) != nil
     }
 
     func upload(_ file: URL) async -> Bool {

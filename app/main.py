@@ -2379,7 +2379,7 @@ def sync_remove(device_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/sync/manifest")
-def sync_manifest(request: Request, db: Session = Depends(get_db)):
+def sync_manifest(request: Request, layout: str = "", db: Session = Depends(get_db)):
     device = sync_device(request, db)
     device.last_seen_at = datetime.now(UTC)
     db.commit()
@@ -2393,6 +2393,15 @@ def sync_manifest(request: Request, db: Session = Depends(get_db)):
         device.last_seen_at = datetime.now(UTC)
         db.commit()
         return Response("mode\tupload\nend\t0\n", media_type="text/plain")
+    if layout == "flat":
+        unsorted = ~select(Photo.id).where(Photo.upload_id == Upload.id).exists()
+        items = [("photo", photo) for photo in db.scalars(select(Photo).where(Photo.archived_at.is_(None)).order_by(Photo.id))]
+        items += [("upload", upload) for upload in db.scalars(select(Upload).where(Upload.archived_at.is_(None), (Upload.status == "kept") | unsorted).order_by(Upload.id))]
+        files = {}
+        for kind, item in sorted(items, key=lambda pair: pair[1].when, reverse=True):
+            key = hashlib.sha256(item.original_key.encode()).hexdigest()[:12]
+            files.setdefault(key, f"{item.when.astimezone(LOCAL_TZ):%Y-%m-%d %H.%M.%S} {key}{(re.sub(r'[^.a-z0-9]', '', Path(item.filename).suffix.lower()) or '.jpg')}\t{kind}/{item.id}\t{item.size_bytes}")
+        return Response("\n".join([f"mode\t{device.mode}\tflat", *files.values(), f"end\t{len(files)}"]) + "\n", media_type="text/plain")
     for photo in db.scalars(select(Photo).where(Photo.archived_at.is_(None))):
         lines.append(f"{folders[photo.dog_id]}/{photo.when.astimezone(LOCAL_TZ):%Y-%m-%d %H.%M.%S} {photo.id}{(re.sub(r'[^.a-z0-9]', '', Path(photo.filename).suffix.lower()) or '.jpg')}\tphoto/{photo.id}")
     for upload in db.scalars(select(Upload).where(Upload.status != "kept", Upload.archived_at.is_(None), ~select(Photo.id).where(Photo.upload_id == Upload.id).exists())):

@@ -3,7 +3,7 @@
 {% block content %}
 <a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
 <h1>Computer sync</h1>
-<p class="muted">The Happy Tails app for Mac keeps every photo on the Mac, sorted in a folder for each dog, and uploads the photos from the camera card when you put it in. It can also only upload the card and keep nothing on the Mac. The app for Windows only uploads: photos go straight from the card to Happy Tails, nothing is copied to the PC, and the card is emptied when every photo is confirmed.</p>
+<p class="muted">The Happy Tails app for Mac keeps every photo together in one folder you choose on the Mac, checks for new ones every 15 minutes, and uploads the photos from the camera card when you put it in. It can also only upload the card and keep nothing on the Mac. The app for Windows only uploads: photos go straight from the card to Happy Tails, nothing is copied to the PC, and the card is emptied when every photo is confirmed.</p>
 
 {% if new %}
 <section class="card sync-new">
@@ -18,7 +18,7 @@
 
 <section class="card">
   <h2>1. Get the app</h2>
-  <p><strong>Mac:</strong> download it, open the zip and drag Happy Tails into Applications.</p>
+  <p><strong>Mac:</strong> download it, open the zip and drag Happy Tails into Applications. If an earlier one is there, quit it from the menu bar first, then choose Replace.</p>
   <a class="button" href="https://github.com/DEXEN-CONSULTING/Happy-Tails-Gallery/releases/latest/download/HappyTails.zip"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>Download for Mac</a>
   <p class="muted small-text">The first time, the Mac may say it can't check the app. Open System Settings, then Privacy &amp; Security, and click Open Anyway next to Happy Tails. It only asks once.</p>
   <p><strong>Windows:</strong> download it and open it. It installs itself, starts with Windows and stays next to the clock.</p>
@@ -32,8 +32,8 @@
     <label>Name<input name="name" placeholder="Lisa's Mac, Arturo's PC" maxlength="80" required></label>
     <fieldset class="sync-modes">
       <legend>Photos on the computer</legend>
-      <label><input type="radio" name="mode" value="keep" checked> <span><strong>Keep everything</strong><small>The Mac only downloads. Photos stay on the Mac even after they're archived here.</small></span></label>
-      <label><input type="radio" name="mode" value="mirror"> <span><strong>Match the app</strong><small>The Mac also removes photos that are archived here, so the disk doesn't fill up.</small></span></label>
+      <label><input type="radio" name="mode" value="keep" checked> <span><strong>Keep everything</strong><small>The Mac only downloads and never removes a photo, even after it's archived here.</small></span></label>
+      <label><input type="radio" name="mode" value="mirror"> <span><strong>Match the app</strong><small>Photos archived here also go to the Mac's Trash, so the disk doesn't fill up.</small></span></label>
       <label><input type="radio" name="mode" value="upload"> <span><strong>Only upload</strong><small>Nothing is downloaded or copied to the computer. The camera card goes straight to Happy Tails and is emptied when every photo is there. Windows always works this way, whichever you pick.</small></span></label>
     </fieldset>
     <button class="primary" type="submit">Add this computer</button>

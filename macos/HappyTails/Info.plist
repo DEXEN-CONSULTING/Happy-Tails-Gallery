@@ -8,11 +8,15 @@
   <key>CFBundleExecutable</key><string>HappyTails</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>1.1</string>
   <key>CFBundleVersion</key><string>__BUILD__</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSRemovableVolumesUsageDescription</key><string>Happy Tails reads the photos on the camera card so it can upload them.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Happy Tails saves the photos in the folder you chose.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Happy Tails saves the photos in the folder you chose.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Happy Tails saves the photos in the folder you chose.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>Happy Tails saves the photos in the folder you chose.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>Happy Tails reads the photos on the camera card so it can upload them, and saves photos on this disk if you choose a folder in it.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
