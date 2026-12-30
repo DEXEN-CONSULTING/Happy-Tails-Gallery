@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +23,7 @@ jobs:
         run: BUILD_NUMBER=${{ github.run_number }} macos/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: HappyTails
+          name: HappyTails-${{ matrix.os }}
           path: macos/build/HappyTails.zip
       - name: Test
         run: |
@@ -30,5 +34,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.os }}
           path: /tmp/ht
