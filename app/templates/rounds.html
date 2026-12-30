@@ -9,10 +9,13 @@
 <h2 class="shoots-day">{{ day.strftime("%A, %b %-d") }}</h2>
 <ul class="shoots-list">
   {% for round in rounds %}
-  <li><a class="shoot-card" href="/rounds/{{ round.id }}">
+  <li id="round-{{ round.id }}"><a class="shoot-card" href="/rounds/{{ round.id }}">
     <span class="shoot-info"><strong>{{ round.start.strftime("%-I:%M") }} to {{ round.end.strftime("%-I:%M %p") }}</strong><small>{{ round.waiting }} of {{ round.photos }} photos to sort{% if round.named %} · already has {{ round.named|join(", ") }}{% endif %}</small></span>
     <span class="shoot-strip" aria-hidden="true">{% for upload in round.samples %}<img src="{{ small_url(upload.thumb_key) }}" alt="" loading="lazy">{% endfor %}</span>
-  </a></li>
+  </a>
+  {% if round.joined %}<form class="shoot-join" method="post" action="/rounds/{{ round.id }}/split"><span class="small-text">{% if round.joined == "app" %}Joined: same dogs, short pause{% else %}Joined by hand{% endif %}</span><button class="quiet" type="submit">Split it</button></form>{% endif %}
+  {% if round.earlier %}<form class="shoot-join is-question" method="post" action="/rounds/{{ round.id }}/join"><input type="hidden" name="earlier" value="{{ round.earlier }}"><span>Same round as the one below?</span><button class="quiet" type="submit" formaction="/rounds/{{ round.id }}/apart">No</button><button class="button" type="submit">Join them</button></form>{% endif %}
+  </li>
   {% endfor %}
 </ul>
 {% else %}

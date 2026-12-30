@@ -9,6 +9,7 @@ import threading
 import zipfile
 import urllib.error
 import urllib.request
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,6 +62,9 @@ CLAUDE_SHARE_PEOPLE = {name.strip().lower() for name in os.environ.get("CLAUDE_S
 CLAUDE_LABEL_HEIGHT = 48
 ROUND_GAP_SECONDS = float(os.environ.get("ROUND_GAP_SECONDS", "60"))
 ROUND_MIN_PHOTOS = int(os.environ.get("ROUND_MIN_PHOTOS", "3"))
+ROUND_JOIN_GAP = timedelta(minutes=float(os.environ.get("ROUND_JOIN_MINUTES", "10")))
+ROUND_NAMED_MIN = int(os.environ.get("ROUND_NAMED_MIN", "2"))
+ROUND_LOOSE_PHOTOS = int(os.environ.get("ROUND_LOOSE_PHOTOS", "10"))
 ROUND_MARGIN = float(os.environ.get("ROUND_MARGIN", "0.1"))
 ROUND_DOGS = int(os.environ.get("ROUND_DOGS", "4"))
 ROUNDS_SHOWN = int(os.environ.get("ROUNDS_SHOWN", "60"))
@@ -2881,20 +2885,54 @@ def sort_page(request: Request, pair: str = "", db: Session = Depends(get_db)):
 
 
 def photo_rounds(db: Session):
+    choices = json.loads(setting("round_joins", db, "{}"))
     rows = db.execute(text("""
-        select id, moment, sum(starts) over (order by camera, id) as number
+        select id, camera, moment, sum(starts) over (order by camera, id) as number
         from (
             select u.id, u.camera_taken_at as camera, coalesce(u.photo_date, u.taken_at, u.created_at) as moment,
-                case when u.camera_taken_at - lag(u.camera_taken_at) over (order by u.camera_taken_at, u.id) <= make_interval(secs => :gap) then 0 else 1 end as starts
+                case when u.camera_taken_at - lag(u.camera_taken_at) over (order by u.camera_taken_at, u.id) <= make_interval(secs => :gap) or u.id = any(:joined) then 0 else 1 end as starts
             from uploads u
             where u.camera_taken_at is not null and date_trunc('second', u.camera_taken_at) = u.camera_taken_at and not u.old_import and u.date_source <> 'upload'
         ) shots
         order by camera, id
-    """), {"gap": ROUND_GAP_SECONDS}).all()
-    rounds = {}
+    """), {"gap": ROUND_GAP_SECONDS, "joined": [int(upload_id) for upload_id, joined in choices.items() if joined]}).all()
+    pieces, dogs = {}, {}
     for row in rows:
-        rounds.setdefault(row.number, []).append(row)
-    return list(rounds.values())
+        pieces.setdefault(row.number, []).append(row)
+    for upload_id, dog_id, confirmed in db.execute(select(Face.upload_id, Face.dog_id, Face.confirmed).where(Face.upload_id.is_not(None), Face.dog_id.is_not(None), Face.excluded == "")):
+        dogs.setdefault(upload_id, []).append((dog_id, ROUND_NAMED_MIN if confirmed else 1))
+    rounds = []
+    for shots in pieces.values():
+        piece = SimpleNamespace(shots=shots, starts=[], dogs=Counter(), by_hand=any(choices.get(str(shot.id)) for shot in shots))
+        for shot in shots:
+            for dog_id, weight in dogs.get(shot.id, ()):
+                piece.dogs[dog_id] += weight
+        place = next((place for place in range(len(rounds) - 1, -1, -1) if sure_dogs(rounds[place]) or len(rounds[place].shots) >= ROUND_LOOSE_PHOTOS), None)
+        if place is not None and shots[0].camera - rounds[place].shots[-1].camera <= ROUND_JOIN_GAP and sure_dogs(piece) and sure_dogs(piece) == sure_dogs(rounds[place]) and all(choices.get(str(part.shots[0].id), True) for part in [*rounds[place + 1:], piece]):
+            for part in [*rounds[place + 1:], piece]:
+                rounds[place].shots += part.shots
+                rounds[place].starts += [part.shots[0].id, *part.starts]
+                rounds[place].dogs += part.dogs
+                rounds[place].by_hand |= part.by_hand
+            del rounds[place + 1:]
+        else:
+            rounds.append(piece)
+    return rounds
+
+
+def sure_dogs(found: SimpleNamespace):
+    return {dog_id for dog_id, weight in found.dogs.items() if weight >= ROUND_NAMED_MIN}
+
+
+def maybe_same_round(parts: list[SimpleNamespace]):
+    named = [sure_dogs(part) for part in parts if sure_dogs(part)]
+    return parts[-1].shots[0].camera - parts[0].shots[-1].camera <= ROUND_JOIN_GAP and all(one & other for one, other in zip(named, named[1:]))
+
+
+def save_round_joins(upload_ids: list[int], joined: bool | None, db: Session):
+    row = db.get(AppSetting, "round_joins") or AppSetting(name="round_joins", value="{}")
+    row.value = json.dumps({**json.loads(row.value), **{str(upload_id): joined for upload_id in upload_ids}})
+    db.add(row)
 
 
 def round_faces(upload_ids: list[int], db: Session):
@@ -2903,10 +2941,10 @@ def round_faces(upload_ids: list[int], db: Session):
 
 
 def get_round(upload_id: int, db: Session):
-    shots = next((shots for shots in photo_rounds(db) if any(shot.id == upload_id for shot in shots)), None)
-    if not shots:
+    found = next((found for found in photo_rounds(db) if any(shot.id == upload_id for shot in found.shots)), None)
+    if not found:
         raise HTTPException(status_code=404)
-    return shots, round_faces([shot.id for shot in shots], db)
+    return found, round_faces([shot.id for shot in found.shots], db)
 
 
 def round_scores(faces: list[Face], db: Session):
@@ -2928,26 +2966,77 @@ def round_scores(faces: list[Face], db: Session):
 def rounds_page(request: Request, db: Session = Depends(get_db)):
     alone = select(Face.upload_id).where(Face.excluded == "").group_by(Face.upload_id).having(func.count(Face.id) < MANY_DOGS)
     waiting = set(db.scalars(select(Face.upload_id).join(Upload, Upload.id == Face.upload_id).where(Face.dog_id.is_(None), Face.excluded == "", Face.upload_id.in_(alone), Upload.archived_at.is_(None), Upload.status == "done")))
-    found = [(shots, [shot.id for shot in shots if shot.id in waiting]) for shots in reversed(photo_rounds(db))]
-    found = [(shots, ids) for shots, ids in found if len(ids) >= ROUND_MIN_PHOTOS][:ROUNDS_SHOWN]
-    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_([upload_id for _, ids in found for upload_id in ids[::(len(ids) + 4) // 5]] or [-1])))}
+    rounds = photo_rounds(db)
+    found = [(place, found.shots, [shot.id for shot in found.shots if shot.id in waiting]) for place, found in reversed(list(enumerate(rounds)))]
+    found = [(place, shots, ids) for place, shots, ids in found if len(ids) >= ROUND_MIN_PHOTOS][:ROUNDS_SHOWN]
+    uploads = {upload.id: upload for upload in db.scalars(select(Upload).where(Upload.id.in_([upload_id for _, _, ids in found for upload_id in ids[::(len(ids) + 4) // 5]] or [-1])))}
     names = {}
-    for upload_id, name in db.execute(select(Photo.upload_id, Dog.name).join(Dog, Dog.id == Photo.dog_id).where(Photo.upload_id.in_([shot.id for shots, _ in found for shot in shots] or [-1]), Photo.archived_at.is_(None))):
+    for upload_id, name in db.execute(select(Photo.upload_id, Dog.name).join(Dog, Dog.id == Photo.dog_id).where(Photo.upload_id.in_([shot.id for _, shots, _ in found for shot in shots] or [-1]), Photo.archived_at.is_(None))):
         names.setdefault(upload_id, []).append(name)
+    choices = json.loads(setting("round_joins", db, "{}"))
     days = {}
-    for shots, ids in found:
+    later = None
+    for place, shots, ids in found:
         start = shots[0].moment.astimezone(LOCAL_TZ)
-        days.setdefault(start.date(), []).append({"id": shots[0].id, "start": start, "end": shots[-1].moment.astimezone(LOCAL_TZ), "photos": len(shots), "waiting": len(ids), "samples": [uploads[upload_id] for upload_id in ids if upload_id in uploads], "named": sorted({name for shot in shots for name in names.get(shot.id, [])})})
+        if later and later["start"].date() == start.date() and choices.get(str(later["id"]), "") is not None and maybe_same_round(rounds[place:later["place"] + 1]):
+            later["earlier"] = shots[0].id
+        later = {"id": shots[0].id, "place": place, "earlier": None, "joined": "hand" if rounds[place].by_hand else "app" if rounds[place].starts else "", "start": start, "end": shots[-1].moment.astimezone(LOCAL_TZ), "photos": len(shots), "waiting": len(ids), "samples": [uploads[upload_id] for upload_id in ids if upload_id in uploads], "named": sorted({name for shot in shots for name in names.get(shot.id, [])})}
+        days.setdefault(start.date(), []).append(later)
     return templates.TemplateResponse(request, "rounds.html", {"days": days, "pending": db.scalar(select(func.count(Upload.id)).where(Upload.status == "pending"))})
 
 
 @app.get("/rounds/{upload_id}", dependencies=[Depends(require_staff)])
 def round_page(request: Request, upload_id: int, db: Session = Depends(get_db)):
-    shots, faces = get_round(upload_id, db)
+    found, faces = get_round(upload_id, db)
+    shots = found.shots
     scores = round_scores([face for face in faces if not face.confirmed], db)
     here = dogs_here(faces[0].upload, db) if faces else set()
     dogs = sorted(dog_choices(db), key=lambda dog: (dog.id not in here, -float(scores[dog.id].mean()) if dog.id in scores else 1.0))
     return templates.TemplateResponse(request, "round.html", {"shots": shots, "start": shots[0].moment.astimezone(LOCAL_TZ), "end": shots[-1].moment.astimezone(LOCAL_TZ), "faces": faces, "dogs": dogs, "here": here, "names": {dog.id: dog.name for dog in dogs}, "limit": ROUND_DOGS})
+
+
+@app.post("/rounds/{upload_id}/join", dependencies=[Depends(require_staff)])
+def join_rounds(upload_id: int, earlier: int = Form(...), db: Session = Depends(get_db)):
+    rounds = photo_rounds(db)
+    places = [next((place for place, found in enumerate(rounds) if any(shot.id == wanted for shot in found.shots)), None) for wanted in (earlier, upload_id)]
+    if None in places or places[0] >= places[1]:
+        raise HTTPException(status_code=404)
+    save_round_joins([start for found in rounds[places[0]:places[1] + 1] for start in (found.starts if found is rounds[places[0]] else [found.shots[0].id, *found.starts])], True, db)
+    db.commit()
+    return RedirectResponse(f"/rounds#round-{rounds[places[0]].shots[0].id}", status_code=303)
+
+
+@app.post("/rounds/{upload_id}/apart", dependencies=[Depends(require_staff)])
+def keep_round_apart(upload_id: int, db: Session = Depends(get_db)):
+    first = get_round(upload_id, db)[0].shots[0].id
+    save_round_joins([first], None, db)
+    db.commit()
+    return RedirectResponse(f"/rounds#round-{first}", status_code=303)
+
+
+@app.post("/rounds/{upload_id}/split", dependencies=[Depends(require_staff)])
+def split_round(upload_id: int, db: Session = Depends(get_db)):
+    found = get_round(upload_id, db)[0]
+    choices = json.loads(setting("round_joins", db, "{}"))
+    save_round_joins(found.starts + [shot.id for shot in found.shots if choices.get(str(shot.id))], False, db)
+    db.commit()
+    return RedirectResponse(f"/rounds#round-{found.shots[0].id}", status_code=303)
+
+
+@app.on_event("startup")
+def join_told_rounds():
+    with SessionLocal() as db:
+        if db.get(AppSetting, "round_joins"):
+            return
+        rounds = photo_rounds(db)
+        for first, last in ((4989, 5097), (5540, 5590), (5591, 5696)):
+            inside = [found for found in rounds if any(first <= shot.id <= last for shot in found.shots)]
+            save_round_joins([start for found in inside for start in (found.starts if found is inside[0] else [found.shots[0].id, *found.starts])], True, db)
+            print(f"rounds joined as Arturo said uploads={first}-{last} pieces_before={[len(found.shots) for found in inside]}", flush=True)
+        if any(found.shots[0].id == 5098 for found in rounds):
+            save_round_joins([5098], None, db)
+        db.commit()
+        print(f"rounds before={len(rounds)} after={len(photo_rounds(db))} joined_by_app={[(found.shots[0].id, len(found.starts) + 1) for found in photo_rounds(db) if found.starts]}", flush=True)
 
 
 @app.post("/rounds/{upload_id}/sort", dependencies=[Depends(require_staff)])
@@ -2984,7 +3073,8 @@ def sort_round(upload_id: int, dogs: list[int] = Form([]), samples: list[str] = 
 
 @app.post("/rounds/{upload_id}", dependencies=[Depends(require_staff)])
 def save_round(request: Request, upload_id: int, answers: list[str] = Form([]), db: Session = Depends(get_db)):
-    shots, faces = get_round(upload_id, db)
+    found, faces = get_round(upload_id, db)
+    shots = found.shots
     names = dict(db.execute(select(Dog.id, Dog.name)).tuples().all())
     chosen = {int(face_id): int(dog_id) for face_id, _, dog_id in (answer.partition(":") for answer in answers) if face_id.isdigit() and dog_id.isdigit() and int(dog_id) in names}
     faces = [face for face in faces if face.id in chosen and not face.confirmed]
@@ -2995,6 +3085,7 @@ def save_round(request: Request, upload_id: int, answers: list[str] = Form([]), 
         move_face(face, chosen[face.id], db)
         face.candidates, face.group_key, face.confirmed, face.checked_at = [], None, True, datetime.now(UTC)
     log_change(request, db, "round", tokens, title)
+    save_round_joins(found.starts, True, db)
     db.commit()
     MIXED_CACHE.update(key=None)
     start_recognizer()
