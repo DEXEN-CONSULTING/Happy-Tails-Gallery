@@ -1,0 +1,17 @@
+<button type="button" class="helper-open" data-card-open="helper"><svg class="icon" aria-hidden="true"><use href="#i-chat"/></svg>Quick change</button>
+<dialog class="card-sheet helper" id="helper" aria-labelledby="helper-title" data-helper>
+  <div class="helper-head"><h2 id="helper-title">What changed?</h2><button type="button" class="bround" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <form data-helper-form>
+    <label class="sr-only" for="helper-words">What changed</label>
+    <textarea id="helper-words" name="words" rows="2" maxlength="500" enterkeyhint="send" placeholder="Clay went home" data-open-focus></textarea>
+    <div class="helper-buttons">
+      <button type="button" class="button" data-helper-mic aria-pressed="false" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span>Speak</span></button>
+      <button type="submit" class="primary">See the change</button>
+    </div>
+  </form>
+  <ul class="helper-examples" data-helper-examples aria-label="Examples">
+    {% for example in ("Everyone in #2 ate", "Seven didn't eat, half is left", "They pick up Clay at 4", "Add 1 pill in the morning for Seven") %}<li><button type="button">{{ example }}</button></li>{% endfor %}
+  </ul>
+  <p class="helper-wait" data-helper-wait role="status" hidden>Reading it…</p>
+  <div class="helper-answer" data-helper-answer aria-live="polite" hidden></div>
+</dialog>

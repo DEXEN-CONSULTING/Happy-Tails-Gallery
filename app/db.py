@@ -498,3 +498,15 @@ class BoardChangeSeen(Base):
     change_id: Mapped[int] = mapped_column(ForeignKey("board_changes.id", ondelete="CASCADE"), index=True)
     viewer: Mapped[str] = mapped_column(String(120))
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssistantUse(Base):
+    __tablename__ = "assistant_uses"
+    __table_args__ = (UniqueConstraint("day", "person"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    person: Mapped[str] = mapped_column(String(120))
+    orders: Mapped[int] = mapped_column(default=0, server_default="0")
+    input_tokens: Mapped[int] = mapped_column(default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(default=0, server_default="0")

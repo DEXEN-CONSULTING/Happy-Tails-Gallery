@@ -611,5 +611,6 @@
   {% endfor %}{% endfor %}
   {% endif %}
   <p class="muted small-text board-foot" data-board-live="{{ state_url }}">Updates by itself when Claude or the crew change something.</p>
+  {% if helper and live %}{% include "_assistant.html" %}{% endif %}
 </div>
 {% endblock %}

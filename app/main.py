@@ -31,7 +31,7 @@ from starlette.middleware.sessions import SessionMiddleware
 sys.path.append(str(Path(__file__).resolve().parent.parent / "mcp"))
 
 import board_core
-from app import board_seed, storage
+from app import assistant, board_seed, storage
 from app.db import Album, AlbumItem, AppSetting, Base, ChangeSet, Invite, LookAlike, Dog, DogMerge, Face, Person, PersonPhoto, PersonRef, Photo, PhotoDecision, RecognizerSetting, RolePermission, Section, SessionLocal, SyncDevice, Upload, UploadEvent, Visit, engine
 
 BASE_DIR = Path(__file__).parent
@@ -926,7 +926,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         "can_edit": can_edit_board(request), "changes": pending, "changed": changed,
         "board": board, "early": early, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts", "here") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "flag_colors": board_core.FLAG_COLORS, "repeats": board_core.REPEATS, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
-        "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
+        "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab), "helper": assistant.ENABLED and can_edit_board(request),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
     })
 
@@ -1140,6 +1140,36 @@ def board_delete_task(request: Request, task_id: int, next: str = Form("/?tab=ta
     with engine.begin() as conn:
         board_core.delete_task(conn, task_id, by=actor(request))
     return RedirectResponse(next if next.startswith("/") and not next.startswith("//") else "/?tab=tasks", status_code=303)
+
+
+@app.post("/assistant/ask", dependencies=[Depends(require_board_writer)])
+def assistant_ask(request: Request, words: str = Form(...), picked: list[int] = Form([])):
+    if not assistant.ENABLED:
+        raise HTTPException(status_code=404)
+    words = " ".join(words.split())[:assistant.WORDS_MAX]
+    if not words:
+        return {"error": "Say or write what changed."}
+    with engine.begin() as conn:
+        state = assistant.read_board(conn, picked)
+    try:
+        plan = assistant.read_words(engine.begin, state, words, actor(request))
+    except ValueError as error:
+        return {"error": str(error)}
+    found = assistant.propose(state, plan, words, picked)
+    seen = [change["dog"] for change in found["changes"] if change["dog"]] + found["choices"]
+    thumbs = dog_thumb_map([dog["id"] for dog in seen])
+    for dog in seen:
+        dog["thumb"] = storage.small_url(thumbs[dog["id"]]) if thumbs.get(dog["id"]) else ""
+    return found
+
+
+@app.post("/assistant/save", dependencies=[Depends(require_board_writer)])
+def assistant_save(request: Request, order: assistant.Order):
+    try:
+        with engine.begin() as conn:
+            return {"saved": assistant.save(conn, order, actor(request))}
+    except ValueError as error:
+        return {"error": str(error)}
 
 
 @app.get("/dogs/{dog_id}/feeding", dependencies=[Depends(require_staff)])

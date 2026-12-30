@@ -2438,3 +2438,140 @@ document.querySelectorAll(".moves-lane").forEach((lane) => {
       });
   });
 });
+
+document.querySelectorAll("[data-helper]").forEach((sheet) => {
+  const form = sheet.querySelector("[data-helper-form]");
+  const field = form.elements.words;
+  const mic = sheet.querySelector("[data-helper-mic]");
+  const examples = sheet.querySelector("[data-helper-examples]");
+  const wait = sheet.querySelector("[data-helper-wait]");
+  const answer = sheet.querySelector("[data-helper-answer]");
+  const Listener = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let listener = null;
+  let turn = 0;
+  let saved = false;
+  const make = (tag, className, text = "") => Object.assign(document.createElement(tag), { className, textContent: text });
+  const icon = (name) => {
+    const holder = document.createElement("span");
+    holder.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
+    return holder.firstChild;
+  };
+  const face = (dog) => {
+    const photo = dog.thumb ? Object.assign(make("img", "helper-photo"), { src: dog.thumb, alt: "" }) : make("span", "helper-photo");
+    if (!dog.thumb) photo.append(icon("i-paw"));
+    const words = document.createElement("span");
+    words.append(make("strong", "", dog.name), make("small", "", [dog.spot, dog.stay].filter(Boolean).join(" · ")));
+    return [photo, words];
+  };
+  const send = (url, options) => fetch(url, { method: "POST", ...options, headers: { accept: "application/json", ...options.headers } })
+    .then((response) => (response.ok && (response.headers.get("content-type") || "").includes("json") ? response.json() : { error: "That didn't go through. Reload the page and try again." }))
+    .catch(() => ({ error: "No connection. Check it and try again." }));
+  const say = (...parts) => {
+    wait.hidden = true;
+    answer.hidden = false;
+    answer.replaceChildren(...parts);
+    answer.scrollIntoView({ block: "nearest" });
+  };
+  const show = (changes, problems) => {
+    const list = make("ul", "helper-list");
+    const save = make("button", "primary helper-save");
+    const count = () => { save.textContent = list.children.length > 1 ? `Save ${list.children.length} changes` : "Save"; };
+    changes.forEach((item) => {
+      const row = Object.assign(document.createElement("li"), { helperChange: { change: item.change, before: item.before } });
+      if (item.dog) {
+        const head = make("div", "helper-dog");
+        head.append(...face(item.dog));
+        row.append(head);
+      }
+      row.append(make("p", "helper-what", item.title));
+      if (item.before) row.append(make("p", "helper-before", item.before));
+      row.append(make("p", "helper-after", item.after));
+      item.reads.filter((line) => line !== item.after).forEach((line) => row.append(make("p", "helper-reads", line)));
+      if (item.warn) row.append(make("p", "helper-warn", item.warn));
+      const off = Object.assign(make("button", "helper-off"), { type: "button" });
+      off.setAttribute("aria-label", `Leave out: ${item.dog ? `${item.dog.name}, ` : ""}${item.after}`);
+      off.append(icon("i-close"));
+      off.addEventListener("click", () => {
+        row.remove();
+        count();
+        if (!list.children.length) { answer.hidden = true; field.focus(); }
+      });
+      row.append(off);
+      list.append(row);
+    });
+    count();
+    save.type = "button";
+    save.addEventListener("click", async () => {
+      save.disabled = true;
+      save.textContent = "Saving…";
+      const rows = [...list.children];
+      const found = await send("/assistant/save", { headers: { "content-type": "application/json" }, body: JSON.stringify({ changes: rows.map((row) => row.helperChange) }) });
+      if (found.error) {
+        say(make("p", "helper-say", found.error));
+        return;
+      }
+      saved = true;
+      field.value = "";
+      say(make("p", "helper-say", found.saved > 1 ? `Saved ${found.saved} changes.` : "Saved."));
+    });
+    say(...problems.map((problem) => make("p", "helper-warn", problem)), ...(changes.length ? [list, save] : []));
+  };
+  const ask = async (picked = []) => {
+    const words = field.value.trim();
+    if (!words) { field.focus(); return; }
+    const mine = turn += 1;
+    field.blur();
+    examples.hidden = true;
+    answer.hidden = true;
+    wait.hidden = false;
+    const body = new URLSearchParams({ words });
+    picked.forEach((dog) => body.append("picked", dog));
+    const found = await send("/assistant/ask", { body });
+    if (mine !== turn) return;
+    if (found.error) { say(make("p", "helper-say", found.error)); return; }
+    if (found.changes.length || found.problems.length) { show(found.changes, found.problems); return; }
+    say(make("p", "helper-say", found.question), ...found.choices.map((dog) => {
+      const pick = Object.assign(make("button", "helper-pick"), { type: "button" });
+      pick.append(...face(dog));
+      pick.addEventListener("click", () => ask([...picked, dog.id]));
+      return pick;
+    }));
+  };
+  form.addEventListener("submit", (event) => { event.preventDefault(); listener?.abort(); ask(); });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
+  });
+  field.addEventListener("input", () => { turn += 1; wait.hidden = true; answer.hidden = true; });
+  examples.querySelectorAll("button").forEach((button) => button.addEventListener("click", () => { field.value = button.textContent; field.focus(); }));
+  sheet.addEventListener("close", () => {
+    listener?.abort();
+    if (!saved) return;
+    sessionStorage.setItem("board-scroll", String(window.scrollY));
+    location.reload();
+  });
+  if (!Listener) return;
+  mic.hidden = false;
+  mic.addEventListener("click", () => {
+    if (listener) { listener.stop(); return; }
+    let heard = "";
+    listener = Object.assign(new Listener(), { lang: navigator.language || "en-CA", interimResults: true });
+    const label = (text, on) => { mic.querySelector("span").textContent = text; mic.setAttribute("aria-pressed", String(on)); };
+    listener.addEventListener("result", (event) => {
+      heard = [...event.results].map((result) => result[0].transcript).join(" ").trim();
+      field.value = heard;
+    });
+    listener.addEventListener("error", (event) => {
+      heard = "";
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") say(make("p", "helper-say", "The microphone is off for this page. Use the microphone on your keyboard, or type it."));
+    });
+    listener.addEventListener("end", () => {
+      listener = null;
+      label("Speak", false);
+      if (heard) ask();
+    });
+    turn += 1;
+    answer.hidden = true;
+    label("Listening…", true);
+    listener.start();
+  });
+});
