@@ -37,6 +37,8 @@ CLIP_PROMPTS = {
     "framing": ("a close photo of a dog filling the frame", "a dog small in the distance"),
 }
 CLIP_WEIGHTS = {"sharp": 0.25, "eyes": 0.2, "happy": 0.2, "playing": 0.05, "light": 0.15, "framing": 0.15}
+BACKGROUND_SCENES = ("a photo of trees in a forest", "a snowy landscape", "a photo of the sky and clouds", "a sunset over the trees", "a frozen lake", "a field covered in snow", "a close-up of branches or leaves", "a path through the woods", "a close-up of snow or ice", "a scenic view of nature", "a wooden wall or fence texture")
+OTHER_SCENES = ("a photo of a dog", "a dog running in the snow", "a dog far away in a field", "two or more dogs together", "a photo of a cat", "a photo of a person", "a person far away outdoors", "the inside of a room", "a bowl or bag of dog food", "a sheet of paper with handwriting", "a screenshot of a phone", "a car or truck", "a house or building", "a kennel or cage", "a blurry, out of focus photo", "close-up of dog fur", "objects on a table")
 CALIBRATE_MIN = int(os.getenv("CALIBRATE_MIN", "30"))
 SWIPE_BAND = float(os.getenv("SWIPE_BAND", "0.12"))
 BOX_BATCH = int(os.getenv("BOX_BATCH", "150"))
@@ -91,6 +93,7 @@ fix_reported = False
 diagnosed = False
 events_ready = False
 lookalikes_logged = False
+backgrounds_reported = False
 DOG_CLASS = 16
 PERSON_CLASS = 0
 NEUTRAL = (124, 116, 104)
@@ -111,8 +114,11 @@ clip_processor = CLIPProcessor.from_pretrained(CLIP_NAME)
 clip_model = CLIPModel.from_pretrained(CLIP_NAME).eval()
 with torch.no_grad():
     prompt_output = clip_model.get_text_features(**clip_processor(text=[prompt for pair in CLIP_PROMPTS.values() for prompt in pair], padding=True, return_tensors="pt"))
+    scene_output = clip_model.get_text_features(**clip_processor(text=[*BACKGROUND_SCENES, *OTHER_SCENES], padding=True, return_tensors="pt"))
 prompt_matrix = getattr(prompt_output, "pooler_output", prompt_output).numpy()
 prompt_matrix = prompt_matrix / np.linalg.norm(prompt_matrix, axis=1, keepdims=True)
+scene_matrix = getattr(scene_output, "pooler_output", scene_output).numpy()
+scene_matrix = scene_matrix / np.linalg.norm(scene_matrix, axis=1, keepdims=True)
 bucket = os.getenv("S3_BUCKET", "")
 s3 = boto3.client(
     "s3",
@@ -712,7 +718,7 @@ def reference_audit(connection, match):
 
 def score_photos(engine):
     with engine.begin() as connection:
-        rows = connection.execute(text("select id, web_key from uploads where clip is null and status <> 'pending' and archived_at is null order by id desc limit :limit"), {"limit": CLIP_BATCH}).all()
+        rows = connection.execute(text("select id, web_key from uploads where clip is null and status <> 'pending' and (archived_at is null or archive_reason = 'no_dog') order by id desc limit :limit"), {"limit": CLIP_BATCH}).all()
     started = time.perf_counter()
     for row in rows:
         try:
@@ -732,6 +738,18 @@ def score_photos(engine):
     if rows:
         print(f"clip scored photos={len(rows)} ms_each={(time.perf_counter() - started) * 1000 / len(rows):.0f}", flush=True)
     return len(rows) == CLIP_BATCH
+
+
+def find_backgrounds(engine):
+    global backgrounds_reported
+    if backgrounds_reported:
+        return
+    backgrounds_reported = True
+    with engine.begin() as connection:
+        rows = connection.execute(text("select u.id, u.clip, u.status, u.archived_at is not null as archived, (select count(*) from faces f where f.upload_id = u.id) as faces from uploads u where octet_length(u.clip) > 0 and u.status <> 'pending' and coalesce(u.people, 0) = 0 and (u.archived_at is null or u.archive_reason = 'no_dog') and not exists (select 1 from dog_photos p where p.upload_id = u.id) order by u.id desc")).all()
+    print(f"background measure photos={len(rows)} archived={sum(row.archived for row in rows)} without_dog_box={sum(not row.faces for row in rows)}", flush=True)
+    for start in range(0, len(rows), 8):
+        print("background scenes " + " ".join(f"{row.id}:{'A' if row.archived else row.status[0].upper()}{row.faces}:{','.join(str(round(1000 * float(value))) for value in scene_matrix @ np.frombuffer(row.clip, dtype=np.float32))}" for row in rows[start:start + 8]), flush=True)
 
 
 def find_people(engine):
@@ -1302,7 +1320,10 @@ def run():
         more = background_faces(engine) or more
         more = auto_fix(engine) or more
         more = photo_quality(engine) or more
-        more = score_photos(engine) or more
+        scoring = score_photos(engine)
+        if not scoring:
+            find_backgrounds(engine)
+        more = scoring or more
         with engine.begin() as connection:
             calibrate(connection)
             recheck_ties(connection)
