@@ -1972,7 +1972,7 @@ document.querySelectorAll("dialog[data-kcs]").forEach((sheet) => {
       const tab = make("button", `flag flag-${flag} fridge-tab`);
       tab.type = "button";
       tab.dataset.kcsFlag = flag;
-      tab.setAttribute("aria-label", `Take off the ${flag} tab`);
+      tab.setAttribute("aria-label", `What the ${flag} tab means`);
       add.before(tab);
     });
     const list = paper.querySelector(".kcs-lines") || make("ul", "kcs-lines");
@@ -2098,14 +2098,75 @@ document.querySelectorAll("dialog[data-kcs]").forEach((sheet) => {
       palette.hidden = true;
       add.setAttribute("aria-expanded", "false");
     });
-    tabs.addEventListener("click", async (event) => {
+  }
+  const info = sheet.querySelector("[data-kcs-tabinfo]");
+  if (tabs && info) {
+    let meanings = JSON.parse(tabs.dataset.meanings || "{}");
+    let notes = JSON.parse(tabs.dataset.notes || "{}");
+    let open = "";
+    const field = (name) => info.querySelector(`[data-tabinfo-${name}]`);
+    const show = (flag, auto) => {
+      open = flag;
+      const swatch = field("swatch");
+      swatch.className = `kcs-tabinfo-swatch flag flag-${flag}`;
+      field("name").textContent = `${flag[0].toUpperCase()}${flag.slice(1)} tab`;
+      field("meaning").textContent = meanings[flag] || "No meaning set yet for this color.";
+      field("meaning").classList.toggle("is-empty", !meanings[flag]);
+      const read = field("note-read");
+      read.textContent = notes[flag] ? `On this card: ${notes[flag]}` : "";
+      read.hidden = !notes[flag] || Boolean(field("note-input"));
+      if (field("note-input")) {
+        field("meaning-input").value = meanings[flag] || "";
+        field("meaning-field").hidden = flag === "blue";
+        field("note-input").value = notes[flag] || "";
+        field("off").hidden = Boolean(auto);
+      }
+      info.hidden = false;
+      if (palette) { palette.hidden = true; add?.setAttribute("aria-expanded", "false"); }
+      tabs.querySelectorAll("[data-kcs-flag]").forEach((tab) => tab.classList.toggle("is-open", tab.dataset.kcsFlag === flag));
+      if (!calm) info.animate([{ opacity: 0, transform: "translateY(-8px) scale(0.98)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(0.34, 1.3, 0.64, 1)" });
+    };
+    const hide = () => { info.hidden = true; open = ""; tabs.querySelectorAll(".is-open").forEach((tab) => tab.classList.remove("is-open")); };
+    tabs.addEventListener("click", (event) => {
       const tab = event.target.closest("[data-kcs-flag]");
       if (!tab) return;
-      try { await load(); } catch { return; }
-      if (!calm) await tab.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-30px) rotate(12deg)", opacity: 0 }], { duration: 220, easing: "ease-in" }).finished;
-      if (!(await setFlags(state.flags.filter((flag) => flag !== tab.dataset.kcsFlag)))) tab.style.opacity = "";
-      palette.querySelectorAll("[data-kcs-pick]").forEach((pick) => { pick.hidden = state.flags.includes(pick.dataset.kcsPick); });
+      if (open === tab.dataset.kcsFlag) { hide(); return; }
+      show(tab.dataset.kcsFlag, "auto" in tab.dataset);
     });
+    field("close").addEventListener("click", hide);
+    field("save")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const flag = open;
+      button.disabled = true;
+      try {
+        const meaning = field("meaning-input").value.trim();
+        if (flag !== "blue" && meaning !== (meanings[flag] || "")) {
+          const response = await fetch("/board/flag-meaning", { method: "POST", body: new URLSearchParams({ flag, meaning }), headers: { accept: "application/json" } });
+          if (!response.ok) throw new Error();
+          meanings = await response.json();
+          dirty = true;
+        }
+        const note = field("note-input").value.trim();
+        if (note !== (notes[flag] || "")) {
+          if (!(await save({ note_flag: flag, flag_note: note }))) return;
+          notes = state.flag_notes || {};
+        }
+        show(flag);
+      } catch {
+        boardToast("That didn't save. Check the connection and try again.");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    field("off")?.addEventListener("click", async () => {
+      const tab = tabs.querySelector(`[data-kcs-flag="${open}"]`);
+      try { await load(); } catch { return; }
+      hide();
+      if (tab && !calm) await tab.animate([{ transform: "none", opacity: 1 }, { transform: "translateY(-30px) rotate(12deg)", opacity: 0 }], { duration: 220, easing: "ease-in" }).finished;
+      if (!(await setFlags(state.flags.filter((flag) => flag !== tab?.dataset.kcsFlag))) && tab) tab.style.opacity = "";
+      palette?.querySelectorAll("[data-kcs-pick]").forEach((pick) => { pick.hidden = state.flags.includes(pick.dataset.kcsPick); });
+    });
+    sheet.addEventListener("close", hide);
   }
   sheet.addEventListener("close", () => {
     closePanels();

@@ -1917,3 +1917,50 @@ dialog { overscroll-behavior: contain; }
 .mv-done-list .mv-body { min-height: 64px; padding-top: 8px; padding-bottom: 8px; }
 .mv-done-list .mv-slip { display: none; }
 .mv-done-list .mv-state { flex-wrap: nowrap; white-space: nowrap; }
+
+/* Who's here: every dog in its section, small cards, nothing to press */
+.count-here strong { color: var(--ink); }
+.here-steel { padding-bottom: 4px; }
+.here-zone .zone-name { display: flex; align-items: baseline; gap: 8px; }
+.here-count { font-family: var(--sans, inherit); font-size: 0.85rem; font-weight: 700; color: var(--muted); background: rgba(255, 255, 255, 0.6); border-radius: 999px; padding: 2px 8px; }
+.here-empty .zone-name { font-size: 1.4rem; opacity: 0.55; }
+.here-empty { margin-bottom: 10px; }
+.here-none { margin: 0 0 0 6px; font-size: 0.85rem; color: var(--muted); }
+.here-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 12px 10px; }
+.here-card { position: relative; display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 14px 10px 10px; background: #fff; border: 1px solid #d9d9d4; border-left: 6px solid var(--fed); border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1); min-width: 0; }
+.here-card.here-leaving { border-left-color: #6aa7d8; }
+.here-photo { flex: none; width: 40px; height: 40px; border-radius: 50%; object-fit: cover; background: #eeeee9; display: grid; place-items: center; color: #9a9a92; }
+.here-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.here-text strong { font-size: 0.95rem; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.here-until { font-size: 0.75rem; color: var(--muted); }
+.here-tag { align-self: flex-start; font-size: 0.7rem; font-weight: 700; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+.here-tag-dc { background: #efe6fb; color: #5b3f8c; }
+.here-tag-out { background: #e2effa; color: #245a86; }
+.here-tag-in { background: #e5f4e8; color: #2d6a3a; }
+.here-flags { position: absolute; top: -7px; right: 8px; display: flex; gap: 3px; }
+.here-flags .flag { width: 14px; height: 12px; border-radius: 3px 3px 0 0; }
+@media (min-width: 900px) { .here-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); } }
+
+/* What each tab means: the panel in a card, and the strip on the feeding board */
+.kcs-tabs .fridge-tab.is-open { transform: translateY(-6px); box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--ink); }
+.kcs-tabinfo { position: relative; z-index: 5; margin: 0 0 12px; padding: 12px 14px; border-radius: 14px; background: #fff; box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); }
+.kcs-tabinfo[hidden] { display: none; }
+.kcs-tabinfo-head { display: flex; align-items: center; gap: 10px; margin: 0 0 6px; }
+.kcs-tabinfo-swatch { width: 14px; height: 26px; flex: none; }
+.kcs-tabinfo-close { margin-left: auto; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; display: grid; place-items: center; color: var(--muted); }
+.kcs-tabinfo-meaning { margin: 0 0 6px; font-size: 1rem; }
+.kcs-tabinfo-meaning.is-empty, .kcs-tabinfo-note { color: var(--muted); }
+.kcs-tabinfo-note { margin: 0; font-size: 0.9rem; }
+.kcs-tabinfo-field { display: grid; gap: 4px; margin: 8px 0 0; font-size: 0.8rem; color: var(--muted); }
+.kcs-tabinfo-field[hidden] { display: none; }
+.kcs-tabinfo-field input { min-height: 44px; font-size: 1rem; color: var(--ink); }
+.kcs-tabinfo-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.kcs-tabinfo-actions button { min-height: 44px; }
+.kcs-tabinfo-off { background: transparent; border: 1px solid #d6b3b3; color: #8a2f2f; }
+.kcs-tabinfo-off[hidden] { display: none; }
+.tab-legend { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.85rem; color: var(--muted); }
+.tab-legend li { display: flex; align-items: center; gap: 6px; }
+.tab-legend strong { color: var(--ink); font-weight: 600; }
+.tab-legend .flag { width: 10px; height: 18px; flex: none; background-image: none; }
+.kc-hover-flag { display: inline-block; width: 8px; height: 12px; margin-right: 6px; vertical-align: -1px; background-image: none; }
+@media (min-width: 900px) { .board-counts { margin-bottom: 8px; } .tab-legend { justify-content: flex-end; margin-top: -4px; } }

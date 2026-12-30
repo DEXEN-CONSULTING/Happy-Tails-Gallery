@@ -137,6 +137,8 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS board_order INTEGER NOT NULL DEFAULT 0"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_was DATE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_was DATE"))
+    connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS flag_notes TEXT NOT NULL DEFAULT ''"))
+    board_core.ensure_zone(connection, "Lisa's")
     for found in board_core.rows(connection, "SELECT DISTINCT dogs.id FROM dogs JOIN feed_items ON feed_items.dog_id = dogs.id WHERE dogs.feeding_text = ''"):
         connection.execute(text("UPDATE dogs SET feeding_text = :text WHERE id = :id"), {"text": board_core.sheet_text(board_core.sheet(connection, found["id"])), "id": found["id"]})
     connection.execute(text("ALTER TABLE board_tasks ADD COLUMN IF NOT EXISTS done_at TIMESTAMP WITH TIME ZONE"))
@@ -851,7 +853,7 @@ def board_args(request: Request, day: str, meal: str):
 
 def board_back(day: date, meal: str, tab: str = ""):
     params = [] if (day, meal) == board_core.current_round(LOCAL_TZ) else [f"day={day.isoformat()}", f"meal={meal}"]
-    if tab in ("tasks", "moves", "shifts"):
+    if tab in ("tasks", "moves", "shifts", "here"):
         params.append(f"tab={tab}")
     return "/" + ("?" + "&".join(params) if params else "")
 
@@ -865,7 +867,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
     chosen, meal = board_args(request, day, meal)
     allowed = board_core.recent_rounds(LOCAL_TZ)
     if (chosen, meal) != allowed[0] and not (request.session.get("admin") and (chosen, meal) in allowed):
-        return RedirectResponse("/" + (f"?tab={tab}" if tab in ("tasks", "moves", "shifts") else ""), status_code=303)
+        return RedirectResponse("/" + (f"?tab={tab}" if tab in ("tasks", "moves", "shifts", "here") else ""), status_code=303)
     with engine.begin() as conn:
         board_core.prune_rounds(conn, LOCAL_TZ)
         board_core.roll_tasks(conn, *board_core.current_round(LOCAL_TZ))
@@ -887,6 +889,7 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
         task_columns = board_core.tasks(conn)
         dogs = board_core.rows(conn, "SELECT id, name FROM dogs WHERE present ORDER BY lower(name)")
         pending = board_core.changes(conn, actor(request))
+        meanings = board_core.flag_meanings(conn)
     live = (chosen, meal) == board_core.current_round(LOCAL_TZ)
     early = live and (chosen, meal) != board_core.current_round(LOCAL_TZ, clock_only=True)
     now = datetime.now(LOCAL_TZ)
@@ -900,6 +903,10 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
                 event["past"] = offset == 0 and event["time"] and datetime.strptime(event["time"], "%I:%M %p").time() < now.time()
                 event["today"] = offset == 0
             moves.append({"label": "Today" if offset == 0 else "Tomorrow" if offset == 1 else day_value.strftime("%A"), "date": day_value.strftime("%b %-d"), "events": group["events"]})
+    here = None
+    if tab == "here":
+        with engine.connect() as conn:
+            here = board_core.here_now(conn, now.date())
     shift_days, crew = [], []
     with engine.connect() as conn:
         crew = board_core.crew_names(conn)
@@ -912,9 +919,9 @@ def board_page(request: Request, day: str = "", meal: str = "", tab: str = ""):
     for change in pending:
         changed.setdefault(f"{change['target']}:{change['target_id']}", []).append(change)
     return templates.TemplateResponse(request, "board.html", {
-        "shift_days": shift_days, "crew": crew, "me": request.session.get("person") or "", "history": history,
+        "shift_days": shift_days, "here": here, "meanings": meanings, "crew": crew, "me": request.session.get("person") or "", "history": history,
         "can_edit": can_edit_board(request), "changes": pending, "changed": changed,
-        "board": board, "early": early, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
+        "board": board, "early": early, "day": chosen, "meal": meal, "tab": tab if tab in ("tasks", "moves", "shifts", "here") else "feed", "live": live, "moves": moves, "round_times": {"morning": board_core.clock(board_core.MORNING_START), "evening": board_core.clock(board_core.EVENING_START)},
         "meals": board_core.MEALS, "statuses": board_core.STATUSES, "flag_colors": board_core.FLAG_COLORS, "repeats": board_core.REPEATS, "columns": board_core.COLUMNS, "tasks": task_columns, "dogs": dogs,
         "flag_colors": board_core.FLAG_COLORS, "back": board_back(chosen, meal, tab),
         "state_url": "/board/state" if live else f"/board/state?day={chosen.isoformat()}&meal={meal}",
@@ -1003,11 +1010,12 @@ def board_restock(request: Request, dog_id: int = Form(0), day: str = Form(""), 
 def card_state(dog_id: int, db: Session):
     dog = get_dog(dog_id, db)
     with engine.connect() as conn:
-        found = board_core.rows(conn, "SELECT flags, section, arrival, departure, arrival_time, departure_time, feed_note, eats_last, feeding_text FROM dogs WHERE id = :id", id=dog_id)[0]
+        found = board_core.rows(conn, "SELECT flags, flag_notes, section, arrival, departure, arrival_time, departure_time, feed_note, eats_last, feeding_text FROM dogs WHERE id = :id", id=dog_id)[0]
         items = board_core.sheet(conn, dog_id)
         zones = board_core.zone_names(conn)
+        meanings = board_core.flag_meanings(conn)
     return {
-        "flags": board_core.flag_list(found["flags"]), "zone": found["section"], "zones": zones,
+        "flags": board_core.flag_list(found["flags"]), "flag_notes": board_core.flag_notes(found["flag_notes"]), "meanings": meanings, "zone": found["section"], "zones": zones,
         "arrival": found["arrival"].isoformat() if found["arrival"] else "", "departure": found["departure"].isoformat() if found["departure"] else "",
         "arrival_time": found["arrival_time"].strftime("%H:%M") if found["arrival_time"] else "", "departure_time": found["departure_time"].strftime("%H:%M") if found["departure_time"] else "",
         "dates": stay_range(found["arrival"], found["departure"]) if found["arrival"] or found["departure"] else "No dates",
@@ -1023,15 +1031,23 @@ def card_read(dog_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/dogs/{dog_id}/card", dependencies=[Depends(require_board_writer)])
-def card_write(request: Request, dog_id: int, flags: list[str] = Form([]), flags_set: str = Form(""), zone: str | None = Form(None), arrival: str | None = Form(None), departure: str | None = Form(None), arrival_time: str | None = Form(None), departure_time: str | None = Form(None), feed_note: str | None = Form(None), eats_last: str | None = Form(None), instructions: str | None = Form(None), db: Session = Depends(get_db)):
+def card_write(request: Request, dog_id: int, flags: list[str] = Form([]), flags_set: str = Form(""), zone: str | None = Form(None), arrival: str | None = Form(None), departure: str | None = Form(None), arrival_time: str | None = Form(None), departure_time: str | None = Form(None), feed_note: str | None = Form(None), eats_last: str | None = Form(None), instructions: str | None = Form(None), note_flag: str = Form(""), flag_note: str = Form(""), db: Session = Depends(get_db)):
     get_dog(dog_id, db)
     with engine.begin() as conn:
+        if note_flag:
+            board_core.set_flag_note(conn, dog_id, note_flag, flag_note, by=actor(request))
         if instructions is not None:
             board_core.set_sheet(conn, dog_id, board_core.read_sheet(instructions), feed_note=feed_note, eats_last=eats_last == "1" if eats_last is not None else None, by=actor(request), instructions=instructions)
         board_core.update_dog(conn, dog_id, zone=zone, flags=flags if flags_set else None, arrival=arrival, departure=departure, arrival_time=arrival_time, departure_time=departure_time,
                               feed_note=feed_note if instructions is None else None, eats_last=(eats_last == "1") if eats_last is not None and instructions is None else None, by=actor(request))
     db.expire_all()
     return card_state(dog_id, db)
+
+
+@app.post("/board/flag-meaning", dependencies=[Depends(require_board_writer)])
+def board_flag_meaning(request: Request, flag: str = Form(...), meaning: str = Form("")):
+    with engine.begin() as conn:
+        return board_core.set_flag_meaning(conn, flag, meaning, actor(request))
 
 
 @app.post("/board/finish-round", dependencies=[Depends(require_board_writer)])

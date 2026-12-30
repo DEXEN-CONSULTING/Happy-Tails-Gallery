@@ -32,10 +32,11 @@
       {% if card.flags %}<span class="kc-flags" aria-hidden="true">{% for flag in card.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
       {% if card.unsure %}<span class="kc-alert"><svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>Check with Lisa</span>{% endif %}
     </span>
-    {% if found or card.leaving_today or card.arrived_today or card.eats_last or card.feed_note or card.unsure or card.card_note %}
+    {% if found or card.flag_notes or card.leaving_today or card.arrived_today or card.eats_last or card.feed_note or card.unsure or card.card_note %}
     <span class="kc-hover" aria-hidden="true">
       {{ change_lines(found) }}
       {% if card.leaving_today %}<span class="kc-hover-line kc-hover-blue">Goes home today{% if card.departure_time %} at {{ card.departure_time }}{% endif %}</span>{% elif card.arrived_today %}<span class="kc-hover-line">Arrives today{% if card.arrival_time %} at {{ card.arrival_time }}{% endif %}</span>{% endif %}
+      {% for flag, note in card.flag_notes.items() if flag in card.flags %}<span class="kc-hover-line"><span class="flag flag-{{ flag }} kc-hover-flag"></span>{{ note }}</span>{% endfor %}
       {% if card.eats_last %}<span class="kc-hover-line">Eats last</span>{% endif %}
       {% if card.feed_note %}<span class="kc-hover-line">{{ card.feed_note }}</span>{% endif %}
       {% for text in card.unsure %}<span class="kc-hover-line kc-hover-red">{{ text }}</span>{% endfor %}
@@ -57,13 +58,14 @@
 <div class="board-page wide">
   <header class="board-head">
     <div>
-      {% if tab == "feed" %}<p class="board-kicker">{{ meals[meal] }} round · {{ day.strftime("%A, %b %-d") }}</p>{% elif tab == "moves" %}<p class="board-kicker">Who arrives and who goes home, by time</p>{% elif tab == "shifts" %}<p class="board-kicker">Who helps when, and what they're on</p>{% else %}<p class="board-kicker">Responsibilities, most important first</p>{% endif %}
-      <h1>{{ "Feeding" if tab == "feed" else "In & out" if tab == "moves" else "Shifts" if tab == "shifts" else "Kanban" }}</h1>
+      {% if tab == "feed" %}<p class="board-kicker">{{ meals[meal] }} round · {{ day.strftime("%A, %b %-d") }}</p>{% elif tab == "moves" %}<p class="board-kicker">Who arrives and who goes home, by time</p>{% elif tab == "here" %}<p class="board-kicker">Every dog and cat here now, by section</p>{% elif tab == "shifts" %}<p class="board-kicker">Who helps when, and what they're on</p>{% else %}<p class="board-kicker">Responsibilities, most important first</p>{% endif %}
+      <h1>{{ "Feeding" if tab == "feed" else "Who's here" if tab == "here" else "In & out" if tab == "moves" else "Shifts" if tab == "shifts" else "Kanban" }}</h1>
     </div>
   </header>
 
   <nav class="tabs board-tabs" aria-label="Board">
     <a href="/"{% if tab == "feed" %} aria-current="page"{% endif %}>Feeding</a>
+    <a href="/?tab=here"{% if tab == "here" %} aria-current="page"{% endif %}>Who's here</a>
     <a href="/?tab=tasks"{% if tab == "tasks" %} aria-current="page"{% endif %}>Kanban{% if tasks.todo or tasks.doing %} <span class="tab-count">{{ tasks.todo|length + tasks.doing|length }}</span>{% endif %}</a>
     <a href="/?tab=moves"{% if tab == "moves" %} aria-current="page"{% endif %}>In &amp; out</a>
     <a href="/?tab=shifts"{% if tab == "shifts" %} aria-current="page"{% endif %}>Shifts</a>
@@ -86,6 +88,12 @@
   </ul>
 
 
+  {% set used = namespace(flags=[]) %}{% for lane in board.zones %}{% for card in lane.cards %}{% if card.eats_now %}{% for flag in card.flags %}{% if flag not in used.flags %}{% set used.flags = used.flags + [flag] %}{% endif %}{% endfor %}{% endif %}{% endfor %}{% endfor %}
+  {% if used.flags %}
+  <ul class="tab-legend" aria-label="What the tabs mean">
+    {% for flag in flag_colors if flag in used.flags %}<li><span class="flag flag-{{ flag }}" aria-hidden="true"></span><span><strong>{{ flag|capitalize }}</strong> {% if meanings[flag] %}{{ meanings[flag].split(". ")[0] }}{% else %}<em>No meaning yet</em>{% endif %}</span></li>{% endfor %}
+  </ul>
+  {% endif %}
   <div class="steel"{% if can_edit %} data-feed-drag{% endif %}>
     {% for lane in board.zones %}{% set eating = lane.cards|selectattr("eats_now")|list %}{% if eating %}
     <section class="zone" data-section data-zone="{{ lane.name }}">
@@ -135,11 +143,21 @@
           {% if what.startswith("Note for this round") or what.startswith("Cleared the note") %}{% set hit.note = true %}{% endif %}
         {% endfor %}
         <div class="fridge-card kcs-card">
-          <div class="fridge-tabs-on kcs-tabs{% if hit.tabs %} kcs-changed{% endif %}" data-kcs-tabs>
-            {% for flag in card.flags %}{% if edit and not (flag == "blue" and card.leaving_today and "blue" not in card.own_flags) %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-kcs-flag="{{ flag }}" aria-label="Take off the {{ flag }} tab"></button>{% else %}<span class="flag flag-{{ flag }} fridge-tab" aria-hidden="true"></span>{% endif %}{% endfor %}
+          <div class="fridge-tabs-on kcs-tabs{% if hit.tabs %} kcs-changed{% endif %}" data-kcs-tabs data-meanings="{{ meanings|tojson|forceescape }}" data-notes="{{ card.flag_notes|tojson|forceescape }}"{% if edit %} data-edit{% endif %}>
+            {% for flag in card.flags %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-kcs-flag="{{ flag }}"{% if flag == "blue" and card.leaving_today and "blue" not in card.own_flags %} data-auto{% endif %} aria-label="What the {{ flag }} tab means{% if card.flag_notes.get(flag) %}: {{ card.flag_notes[flag] }}{% endif %}"></button>{% endfor %}
             {% if edit %}<button type="button" class="kcs-tab-add" data-kcs-add aria-label="Add a tab" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>{% endif %}
           </div>
           {% if edit %}<div class="kcs-palette" data-kcs-palette hidden>{% for flag in flag_colors %}<button type="button" class="flag flag-{{ flag }} fridge-tab" data-kcs-pick="{{ flag }}" aria-label="Stick the {{ flag }} tab on"></button>{% endfor %}</div>{% endif %}
+          <div class="kcs-tabinfo" data-kcs-tabinfo hidden role="group" aria-label="Tab">
+            <p class="kcs-tabinfo-head"><span class="kcs-tabinfo-swatch flag" data-tabinfo-swatch></span><strong data-tabinfo-name></strong><button type="button" class="kcs-tabinfo-close" data-tabinfo-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></p>
+            <p class="kcs-tabinfo-meaning" data-tabinfo-meaning></p>
+            <p class="kcs-tabinfo-note" data-tabinfo-note-read hidden></p>
+            {% if edit %}
+            <label class="kcs-tabinfo-field" data-tabinfo-meaning-field><span>What this color means on every card</span><input type="text" maxlength="200" data-tabinfo-meaning-input placeholder="Meds, special diet, careful with other dogs…"></label>
+            <label class="kcs-tabinfo-field"><span>Note on {{ card.name }}'s tab</span><input type="text" maxlength="200" data-tabinfo-note-input placeholder="What this card's tab says"></label>
+            <div class="kcs-tabinfo-actions"><button type="button" class="primary" data-tabinfo-save>Save</button><button type="button" class="kcs-tabinfo-off" data-tabinfo-off>Take off this tab</button></div>
+            {% endif %}
+          </div>
           <div class="fridge-body kcs-body kcs-{{ card.status or 'off' }}">
             {% if edit %}<button type="button" class="fridge-dates{% if hit.dates %} kcs-changed{% endif %}" data-kcs-open="dates" aria-label="Change the stay dates">{% else %}<span class="fridge-dates{% if hit.dates %} kcs-changed{% endif %}">{% endif %}<span data-kcs-dates>{% if card.arrival or card.departure %}{{ stay_range(card.arrival, card.departure) }}{% else %}No dates{% endif %}</span>{% if edit %}</button>{% else %}</span>{% endif %}
             {% if edit %}<button type="button" class="fridge-photo-button" data-kcs-open="photo" aria-label="Choose {{ card.name }}'s photo">{% endif %}{% if card.thumb_key %}<img class="fridge-photo" src="{{ small_url(card.thumb_key) }}" alt="" data-kcs-photo>{% else %}<span class="fridge-photo kc-photo-empty" data-kcs-photo><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}{% if edit %}</button>{% endif %}
@@ -351,6 +369,36 @@
   {% endfor %}
   {% endif %}{% endfor %}
   <p class="muted small-text board-next">Times come from the kennel cards. Tell Claude a time, or set it on the dog's feeding sheet.</p>
+  {% elif tab == "here" %}
+  <ul class="board-counts" aria-label="Here now">
+    <li class="count-here"><strong>{{ here.total }}</strong> here now</li>
+    {% if here.arrived %}<li class="count-in"><strong>{{ here.arrived }}</strong> arrived today</li>{% endif %}
+    {% if here.leaving %}<li class="count-out"><strong>{{ here.leaving }}</strong> going home today</li>{% endif %}
+  </ul>
+  <div class="steel here-steel">
+    {% for lane in here.zones %}
+    <section class="zone here-zone{% if not lane.dogs %} here-empty{% endif %}">
+      <h2 class="zone-name">{{ lane.name }}{% if lane.dogs %} <span class="here-count">{{ lane.dogs|length }}</span>{% endif %}</h2>
+      {% if lane.dogs %}
+      <ul class="here-grid">
+        {% for dog in lane.dogs %}
+        <li class="here-card{% if dog.leaving_today %} here-leaving{% endif %}">
+          {% if dog.flags %}<span class="here-flags" aria-hidden="true">{% for flag in dog.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
+          {% if dog.thumb_key %}<img class="here-photo" src="{{ small_url(dog.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="here-photo here-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+          <span class="here-text">
+            <strong>{{ dog.name }}</strong>
+            {% if dog.daycare %}<span class="here-tag here-tag-dc">Daycare</span>
+            {% elif dog.leaving_today %}<span class="here-tag here-tag-out">Goes home today</span>
+            {% elif dog.arrived_today %}<span class="here-tag here-tag-in">Arrived today</span>
+            {% elif dog.departure %}<span class="here-until">Until {{ dog.departure|board_date }}</span>{% endif %}
+          </span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="here-none">Empty</p>{% endif %}
+    </section>
+    {% endfor %}
+  </div>
   {% elif tab == "shifts" %}
   <datalist id="crew">{% for name in crew %}<option value="{{ name }}">{% endfor %}</datalist>
   {% if request.query_params.get("error") == "name" %}<p class="error">Write the volunteer's name to add them to a shift.</p>{% endif %}

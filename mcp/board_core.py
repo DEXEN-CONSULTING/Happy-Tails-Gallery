@@ -18,6 +18,9 @@ STATUSES = {"pending": "To feed", "ready": "Ready to carry", "fed": "Fed", "skip
 COLUMNS = {"todo": "To do", "doing": "Doing", "done": "Done"}
 KINDS = {"food": "Food", "medicine": "Medicine", "extra": "Extra"}
 FLAG_COLORS = ["blue", "lavender", "pink", "orange", "green", "yellow"]
+HIDDEN_ZONES = ("Lisa's",)
+FLAG_FIXED = {"blue": "Goes home today. The board adds it by itself.", "pink": "Medicine", "yellow": "Special food", "orange": "Pay attention, like not friendly or escapes", "lavender": "Moves to another spot", "green": "In a temporary spot"}
+DAYCARE_ZONES = ("#DC", "Daycare")
 NO_ZONE = "No spot yet"
 LEAVING_FLAG = "blue"
 
@@ -236,6 +239,45 @@ def find_dog(conn, ref):
     if not here:
         raise ValueError(f"No dog called {ref}. Use list_dogs, or add_dog to add it.")
     raise ValueError(f"More than one dog matches {ref}: " + ", ".join(f"{dog['name']} (id {dog['id']})" for dog in here) + ". Pass the id.")
+
+
+def flag_meanings(conn):
+    found = rows(conn, "SELECT value FROM app_settings WHERE name = 'flag_meanings'")
+    saved = json.loads(found[0]["value"]) if found and found[0]["value"] else {}
+    return {flag: (saved.get(flag) or FLAG_FIXED.get(flag, "")) for flag in FLAG_COLORS}
+
+
+def set_flag_meaning(conn, flag: str, meaning: str, by: str = ""):
+    if flag not in FLAG_COLORS:
+        raise ValueError(f"No tab color called {flag}")
+    found = rows(conn, "SELECT value FROM app_settings WHERE name = 'flag_meanings'")
+    saved = json.loads(found[0]["value"]) if found and found[0]["value"] else {}
+    saved[flag] = meaning.strip()[:200]
+    conn.execute(text("INSERT INTO app_settings (name, value) VALUES ('flag_meanings', :value) ON CONFLICT (name) DO UPDATE SET value = excluded.value"), {"value": json.dumps(saved)})
+    record_change(conn, by, "feeding", f"The {flag} tab means: {saved[flag] or 'nothing set'}", "zone")
+    return flag_meanings(conn)
+
+
+def flag_notes(value):
+    try:
+        found = json.loads(value or "{}")
+    except ValueError:
+        return {}
+    return {flag: note for flag, note in found.items() if flag in FLAG_COLORS and note} if isinstance(found, dict) else {}
+
+
+def set_flag_note(conn, dog_id: int, flag: str, note: str, by: str = ""):
+    if flag not in FLAG_COLORS:
+        raise ValueError(f"No tab color called {flag}")
+    found = rows(conn, "SELECT name, flag_notes FROM dogs WHERE id = :id", id=dog_id)[0]
+    notes = flag_notes(found["flag_notes"])
+    if note.strip():
+        notes[flag] = note.strip()[:200]
+    else:
+        notes.pop(flag, None)
+    conn.execute(text("UPDATE dogs SET flag_notes = :notes WHERE id = :id"), {"notes": json.dumps(notes), "id": dog_id})
+    record_change(conn, by, "feeding", f"Tags: {flag} tab note {'is now ' + notes[flag] if flag in notes else 'cleared'}", "dog", dog_id, dog_id)
+    return notes
 
 
 def zone_names(conn):
@@ -473,16 +515,16 @@ def set_restocked(conn, day: date, meal: str, dog_ids: list[int] | None, by: str
 
 
 def build_board(conn, day: date, meal: str, cover=None):
-    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.board_order, d.flags, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
+    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.board_order, d.flags, d.flag_notes, d.feed_note, d.eats_last, d.arrival, d.departure, d.arrival_time, d.departure_time, d.present, d.cover_photo_id, d.cover_key,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
         FROM dogs d WHERE d.present OR (d.arrival = :day AND (d.left_at IS NULL OR (d.left_at AT TIME ZONE :tz)::date < :day)) ORDER BY lower(d.name), d.id""", day=day, tz=TZ.key)
-    dogs = [dog for dog in dogs if in_round(dog, day, meal)]
+    dogs = [dog for dog in dogs if in_round(dog, day, meal) and dog["section"] not in HIDDEN_ZONES]
     items = {}
     for item in rows(conn, "SELECT dog_id, id, meal, kind, spot, amount, what, note, unsure, position FROM feed_items ORDER BY position, id"):
         items.setdefault(item["dog_id"], []).append(item)
     cards = {card["dog_id"]: card for card in rows(conn, "SELECT dog_id, status, note, restocked, updated_by, updated_at FROM board_cards WHERE day = :day AND meal = :meal", day=day, meal=meal)}
-    zones = zone_names(conn)
+    zones = [zone for zone in zone_names(conn) if zone not in HIDDEN_ZONES]
     placed, unplaced = {}, []
     for dog in dogs:
         dog_items = items.get(dog["id"], [])
@@ -502,6 +544,7 @@ def build_board(conn, day: date, meal: str, cover=None):
             "zone": dog["section"] or NO_ZONE,
             "flags": flags,
             "own_flags": flag_list(dog["flags"]),
+            "flag_notes": flag_notes(dog["flag_notes"]),
             "leaving_today": leaving,
             "arrived_today": dog["arrival"] == day,
             "arrival": dog["arrival"].isoformat() if dog["arrival"] else None,
@@ -552,6 +595,28 @@ def build_board(conn, day: date, meal: str, cover=None):
     }
     board["version"] = hashlib.sha1(json.dumps(board, sort_keys=True, default=str).encode()).hexdigest()[:12]
     return board
+
+
+def here_now(conn, day: date):
+    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.board_order, d.flags, d.arrival, d.departure, d.cover_photo_id, d.cover_key,
+        (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
+        (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
+        FROM dogs d WHERE d.present AND coalesce(d.section, '') <> ALL(:hidden) ORDER BY lower(d.name), d.id""", hidden=list(HIDDEN_ZONES))
+    zones = [zone for zone in zone_names(conn) if zone not in HIDDEN_ZONES]
+    placed = {}
+    for dog in dogs:
+        flags = flag_list(dog["flags"])
+        if dog["departure"] == day and LEAVING_FLAG not in flags:
+            flags.insert(0, LEAVING_FLAG)
+        placed.setdefault(dog["section"] or NO_ZONE, []).append({
+            "dog_id": dog["id"], "name": dog["name"], "flags": flags, "order": dog["board_order"] or 10 ** 6,
+            "arrival": dog["arrival"].isoformat() if dog["arrival"] else None, "departure": dog["departure"].isoformat() if dog["departure"] else None,
+            "leaving_today": dog["departure"] == day, "arrived_today": dog["arrival"] == day, "daycare": bool(dog["arrival"]) and dog["arrival"] == dog["departure"],
+            "thumb_key": (dog["cover_key"] if dog["cover_key"] and dog["cover_photo_id"] else None) or dog["cover_thumb"] or dog["first_thumb"],
+        })
+    order = zones + [zone for zone in placed if zone not in zones and zone != NO_ZONE] + ([NO_ZONE] if NO_ZONE in placed else [])
+    lanes = [{"name": zone, "dogs": sorted(placed.get(zone, []), key=lambda dog: (dog["order"], dog["name"].lower()))} for zone in order if placed.get(zone) or zone not in DAYCARE_ZONES]
+    return {"zones": lanes, "total": len(dogs), "leaving": sum(1 for dog in dogs if dog["departure"] == day), "arrived": sum(1 for dog in dogs if dog["arrival"] == day)}
 
 
 def roll_tasks(conn, day: date, meal: str):
@@ -756,7 +821,7 @@ def movements(conn, start: date, days: int = 7):
     for note in rows(conn, "SELECT id, dog_id, kind, text, author, created_at FROM move_notes WHERE dog_id = ANY(:ids) ORDER BY created_at, id", ids=[dog["id"] for dog in found] or [0]):
         notes.setdefault(note["dog_id"], []).append({"id": note["id"], "kind": note["kind"], "text": note["text"], "by": note["author"], "at": note["created_at"].isoformat(timespec="minutes")})
     events = []
-    for dog in found:
+    for dog in [dog for dog in found if dog["section"] not in HIDDEN_ZONES]:
         for kind, day, moment in (("arrives", dog["arrival"], dog["arrival_time"]), ("leaves", dog["departure"], dog["departure_time"])):
             if day and start <= day <= end:
                 events.append({
