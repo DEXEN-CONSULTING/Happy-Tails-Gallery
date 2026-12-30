@@ -273,12 +273,12 @@
       <section class="zone moves-lane">
         <h3 class="zone-name">{{ title }}</h3>
         {% if list %}
-        <ul class="kc-grid mv-grid">
-          {% for event in list %}
+        {% set waiting = list|rejectattr("done")|list %}{% set finished = list|selectattr("done")|list|reverse|list %}
+        {% macro mv_card(event, kind, today_group, hide=False) %}
           {% set found = changed.get("dog:" ~ event.dog_id, [])|selectattr("area", "equalto", "in_out")|list %}
           {% set done = event.done %}
           {% set spot = event.goes_to if kind == "arrives" else event.is_in %}
-          <li class="mv mv-{{ kind }}{% if done %} mv-done{% endif %}{% if found %} is-changed{% endif %}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
+          <li data-mv-kind="{{ kind }}" class="mv mv-{{ kind }}{% if done %} mv-done{% endif %}{% if hide %} mv-more{% endif %}{% if found %} is-changed{% endif %}"{% if found %} data-changes="{{ found|map(attribute='id')|join(',') }}"{% endif %}>
             <button type="button" class="mv-open" data-card-open="mv-{{ kind }}-{{ event.dog_id }}-{{ event.day }}" aria-label="{{ event.name }}, {{ 'arrives' if kind == 'arrives' else 'goes home' }} {{ event.time or 'with no time set' }}">
               {% if event.notes %}<span class="kc-slip mv-slip">{% for note in event.notes[:2] %}<span>{{ note.text }}</span>{% endfor %}{% if event.notes|length > 2 %}<span class="kc-slip-off">+{{ event.notes|length - 2 }} more</span>{% endif %}</span>{% endif %}
               <span class="mv-body">
@@ -298,8 +298,14 @@
             </form>
             {% endif %}
           </li>
-          {% endfor %}
-        </ul>
+        {% endmacro %}
+        <ul class="kc-grid mv-grid" data-mv-waiting>{% for event in waiting %}{{ mv_card(event, kind, today_group) }}{% endfor %}</ul>
+        <div class="mv-finished"{% if not finished %} hidden{% endif %} data-mv-finished>
+          <p class="mv-finished-title">{{ "Arrived" if kind == "arrives" else "Gone home" }}</p>
+          <ul class="kc-grid mv-grid mv-done-list" data-mv-done>{% for event in finished %}{{ mv_card(event, kind, today_group, loop.index > 2) }}{% endfor %}</ul>
+          <button type="button" class="mv-show-more" data-mv-more{% if finished|length <= 2 %} hidden{% endif %} aria-expanded="false">Show {{ finished|length - 2 }} more</button>
+        </div>
+        {% if not waiting %}<p class="steel-empty mv-all-done">{{ "Everyone is here." if kind == "arrives" else "Everyone has gone home." }}</p>{% endif %}
         {% else %}<p class="steel-empty">{{ "Nobody arrives." if kind == "arrives" else "Nobody goes home." }}</p>{% endif %}
       </section>
       {% endfor %}

@@ -2311,3 +2311,64 @@ document.querySelectorAll("[data-shoot]").forEach((round) => {
   });
   choose();
 });
+
+document.querySelectorAll(".moves-lane").forEach((lane) => {
+  const waiting = lane.querySelector("[data-mv-waiting]");
+  const finished = lane.querySelector("[data-mv-finished]");
+  if (!waiting || !finished) return;
+  const done = finished.querySelector("[data-mv-done]");
+  const more = finished.querySelector("[data-mv-more]");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const fold = () => {
+    const items = [...done.children];
+    const open = more.getAttribute("aria-expanded") === "true";
+    items.forEach((item, index) => item.classList.toggle("mv-more", index >= 2 && !open));
+    more.hidden = items.length <= 2;
+    more.textContent = open ? "Show less" : `Show ${items.length - 2} more`;
+    finished.hidden = items.length === 0;
+    const empty = lane.querySelector(".mv-all-done");
+    if (empty) empty.hidden = waiting.children.length > 0;
+  };
+  more.addEventListener("click", () => {
+    more.setAttribute("aria-expanded", String(more.getAttribute("aria-expanded") !== "true"));
+    fold();
+    if (!calm && more.getAttribute("aria-expanded") === "true") done.querySelectorAll(".mv").forEach((item, index) => { if (index >= 2) item.animate([{ opacity: 0, transform: "translateY(-8px)" }, { opacity: 1, transform: "none" }], { duration: 220, delay: (index - 2) * 30, easing: "ease-out", fill: "backwards" }); });
+  });
+  lane.addEventListener("submit", (event) => {
+    const form = event.target.closest(".mv-quick");
+    if (!form) return;
+    event.preventDefault();
+    const card = form.closest(".mv");
+    const kind = card.dataset.mvKind;
+    const cards = [...lane.querySelectorAll(".mv")];
+    const before = new Map(cards.map((item) => [item, item.getBoundingClientRect()]));
+    const from = { list: card.parentElement, next: card.nextElementSibling };
+    form.hidden = true;
+    card.classList.add("mv-done");
+    const text = card.querySelector(".mv-text");
+    const state = Object.assign(document.createElement("span"), { className: "mv-state" });
+    state.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>';
+    state.append(kind === "arrives" ? "Here now" : "Gone home now");
+    text.append(state);
+    finished.hidden = false;
+    done.prepend(card);
+    fold();
+    if (!calm) [...lane.querySelectorAll(".mv")].forEach((item) => {
+      const was = before.get(item);
+      if (!was || item.classList.contains("mv-more")) return;
+      const now = item.getBoundingClientRect();
+      const lift = item === card;
+      item.animate(lift ? [{ transform: `translate(${was.left - now.left}px, ${was.top - now.top}px) scale(1.03)` }, { transform: "scale(1.03)", offset: 0.7 }, { transform: "none" }] : [{ transform: `translate(${was.left - now.left}px, ${was.top - now.top}px)` }, { transform: "none" }], { duration: lift ? 520 : 380, easing: "cubic-bezier(0.34, 1.25, 0.64, 1)" });
+    });
+    fetch(form.action, { method: "POST", body: new FormData(form), headers: { accept: "application/json" } })
+      .then((response) => { if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) throw new Error(); })
+      .catch(() => {
+        state.remove();
+        card.classList.remove("mv-done");
+        form.hidden = false;
+        from.list.insertBefore(card, from.next && from.next.parentElement === from.list ? from.next : null);
+        fold();
+        boardToast("That didn't save. Check the connection and try again.");
+      });
+  });
+});

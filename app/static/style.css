@@ -1902,3 +1902,18 @@ dialog { overscroll-behavior: contain; }
 .shoot-ready { margin: 8px 0 0; }
 .shoot-ready summary { min-height: 44px; cursor: pointer; font-weight: 600; }
 .shoot-bar button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* In & out: who's still to come or go stays on top; the ones done fold away */
+.mv-finished { margin-top: 14px; padding-top: 10px; border-top: 1px dashed rgba(0, 0, 0, 0.18); }
+.mv-finished[hidden] { display: none; }
+.mv-finished-title { margin: 0 0 8px; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.mv-done-list .mv { opacity: 0.85; }
+.mv-done-list .mv-body { min-height: 0; }
+.mv.mv-more { display: none; }
+.mv-show-more { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 1px dashed #9fa49c; border-radius: 10px; background: rgba(255, 255, 255, 0.5); color: var(--ink); font-weight: 600; }
+.mv-show-more[hidden], .mv-all-done[hidden] { display: none; }
+.mv-all-done { margin-top: 6px; }
+.mv-done-list .mv, .mv-done-list .mv-open { height: auto; min-height: 0; }
+.mv-done-list .mv-body { min-height: 64px; padding-top: 8px; padding-bottom: 8px; }
+.mv-done-list .mv-slip { display: none; }
+.mv-done-list .mv-state { flex-wrap: nowrap; white-space: nowrap; }
