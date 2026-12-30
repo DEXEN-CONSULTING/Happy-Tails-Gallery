@@ -598,11 +598,17 @@ def build_board(conn, day: date, meal: str, cover=None):
 
 
 def here_now(conn, day: date):
-    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.board_order, d.flags, d.arrival, d.departure, d.cover_photo_id, d.cover_key,
+    dogs = rows(conn, """SELECT d.id, d.name, d.section, d.board_order, d.flags, d.flag_notes, d.feed_note, d.arrival, d.departure, d.arrival_time, d.departure_time, d.cover_photo_id, d.cover_key,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.id = d.cover_photo_id) AS cover_thumb,
         (SELECT p.thumb_key FROM dog_photos p WHERE p.dog_id = d.id AND p.archived_at IS NULL AND p.quality_hidden_at IS NULL ORDER BY coalesce(p.taken_at, p.created_at), p.id LIMIT 1) AS first_thumb
         FROM dogs d WHERE d.present AND coalesce(d.section, '') <> ALL(:hidden) ORDER BY lower(d.name), d.id""", hidden=list(HIDDEN_ZONES))
     zones = [zone for zone in zone_names(conn) if zone not in HIDDEN_ZONES]
+    photos, counts = {}, {}
+    for photo in rows(conn, """SELECT dog_id, thumb_key, total FROM (SELECT dog_id, thumb_key, count(*) OVER (PARTITION BY dog_id) AS total,
+        row_number() OVER (PARTITION BY dog_id ORDER BY coalesce(taken_at, created_at) DESC, id DESC) AS place
+        FROM dog_photos WHERE archived_at IS NULL AND quality_hidden_at IS NULL AND dog_id = ANY(:ids)) found WHERE place <= 6 ORDER BY dog_id, place""", ids=[dog["id"] for dog in dogs] or [0]):
+        photos.setdefault(photo["dog_id"], []).append(photo["thumb_key"])
+        counts[photo["dog_id"]] = photo["total"]
     placed = {}
     for dog in dogs:
         flags = flag_list(dog["flags"])
@@ -611,6 +617,8 @@ def here_now(conn, day: date):
         placed.setdefault(dog["section"] or NO_ZONE, []).append({
             "dog_id": dog["id"], "name": dog["name"], "flags": flags, "order": dog["board_order"] or 10 ** 6,
             "arrival": dog["arrival"].isoformat() if dog["arrival"] else None, "departure": dog["departure"].isoformat() if dog["departure"] else None,
+            "zone": dog["section"] or NO_ZONE, "arrival_time": clock(dog["arrival_time"]), "departure_time": clock(dog["departure_time"]),
+            "flag_notes": flag_notes(dog["flag_notes"]), "care": dog["feed_note"] or "", "photos": photos.get(dog["id"], []), "photo_count": counts.get(dog["id"], 0),
             "leaving_today": dog["departure"] == day, "arrived_today": dog["arrival"] == day, "daycare": bool(dog["arrival"]) and dog["arrival"] == dog["departure"],
             "thumb_key": (dog["cover_key"] if dog["cover_key"] and dog["cover_photo_id"] else None) or dog["cover_thumb"] or dog["first_thumb"],
         })

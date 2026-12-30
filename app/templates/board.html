@@ -382,7 +382,8 @@
       {% if lane.dogs %}
       <ul class="here-grid">
         {% for dog in lane.dogs %}
-        <li class="here-card{% if dog.leaving_today %} here-leaving{% endif %}">
+        <li class="here-item">
+          <button type="button" class="here-card{% if dog.leaving_today %} here-leaving{% endif %}" data-card-open="here-{{ dog.dog_id }}" aria-label="{{ dog.name }}, more about this stay">
           {% if dog.flags %}<span class="here-flags" aria-hidden="true">{% for flag in dog.flags %}<span class="flag flag-{{ flag }}"></span>{% endfor %}</span>{% endif %}
           {% if dog.thumb_key %}<img class="here-photo" src="{{ small_url(dog.thumb_key) }}" alt="" loading="lazy">{% else %}<span class="here-photo here-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
           <span class="here-text">
@@ -392,6 +393,25 @@
             {% elif dog.arrived_today %}<span class="here-tag here-tag-in">Arrived today</span>
             {% elif dog.departure %}<span class="here-until">Until {{ dog.departure|board_date }}</span>{% endif %}
           </span>
+          </button>
+          <dialog class="card-sheet here-sheet" id="here-{{ dog.dog_id }}" aria-labelledby="here-{{ dog.dog_id }}-name">
+            <button type="button" class="bround kcs-close" data-card-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+            <div class="here-sheet-head">
+              {% if dog.thumb_key %}<img class="here-sheet-photo" src="{{ small_url(dog.thumb_key) }}" alt="">{% else %}<span class="here-sheet-photo here-photo-empty"><svg class="icon" aria-hidden="true"><use href="#i-paw"/></svg></span>{% endif %}
+              <div>
+                <h2 id="here-{{ dog.dog_id }}-name">{{ dog.name }}</h2>
+                <p class="here-sheet-zone">{{ dog.zone }}{% if dog.daycare %} <span class="here-tag here-tag-dc">Daycare</span>{% endif %}</p>
+              </div>
+            </div>
+            <dl class="here-stay">
+              <div class="{% if dog.arrived_today %}is-today{% endif %}"><dt>Arrived</dt><dd>{% if dog.arrival %}{{ "Today" if dog.arrived_today else dog.arrival|board_date }}{% if dog.arrival_time %} · {{ dog.arrival_time }}{% endif %}{% else %}No date{% endif %}</dd></div>
+              <div class="{% if dog.leaving_today %}is-today{% endif %}"><dt>Goes home</dt><dd>{% if dog.departure %}{{ "Today" if dog.leaving_today else dog.departure|board_date }}{% if dog.departure_time %} · {{ dog.departure_time }}{% else %} · no time set{% endif %}{% else %}No date yet{% endif %}</dd></div>
+            </dl>
+            {% if dog.flags %}<ul class="here-sheet-tabs">{% for flag in dog.flags %}<li><span class="flag flag-{{ flag }}" aria-hidden="true"></span><span><strong>{{ (meanings[flag] or flag|capitalize).split(". ")[0] }}</strong>{% if dog.flag_notes.get(flag) %} · {{ dog.flag_notes[flag] }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+            {% if dog.care %}<p class="here-sheet-care"><strong>Always remember</strong>{{ dog.care }}</p>{% endif %}
+            {% if dog.photos %}<div class="here-sheet-photos">{% for key in dog.photos %}<img src="{{ small_url(key) }}" alt="" loading="lazy">{% endfor %}</div>{% endif %}
+            <a class="button primary here-sheet-profile" href="/dogs/{{ dog.dog_id }}">{% if dog.photo_count %}Full profile · {{ dog.photo_count }} photo{{ "" if dog.photo_count == 1 else "s" }}{% else %}Full profile{% endif %}<svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></a>
+          </dialog>
         </li>
         {% endfor %}
       </ul>

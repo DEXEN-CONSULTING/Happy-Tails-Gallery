@@ -1964,3 +1964,27 @@ dialog { overscroll-behavior: contain; }
 .tab-legend .flag { width: 10px; height: 18px; flex: none; background-image: none; }
 .kc-hover-flag { display: inline-block; width: 8px; height: 12px; margin-right: 6px; vertical-align: -1px; background-image: none; }
 @media (min-width: 900px) { .board-counts { margin-bottom: 8px; } .tab-legend { justify-content: flex-end; margin-top: -4px; } }
+
+/* Who's here: tap a dog for its stay, tabs, care notes and photos */
+.here-item { min-width: 0; }
+button.here-card { width: 100%; height: 100%; text-align: left; font: inherit; color: var(--ink); cursor: pointer; transition: transform 0.15s ease, box-shadow 0.15s ease; }
+button.here-card:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(0, 0, 0, 0.14); }
+button.here-card:active { transform: scale(0.98); }
+.here-sheet { width: min(520px, calc(100vw - 24px)); padding-top: 58px; }
+.here-sheet-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.here-sheet-head h2 { margin: 0; font-size: 1.5rem; }
+.here-sheet-photo { width: 72px; height: 72px; flex: none; border-radius: 50%; object-fit: cover; background: #eeeee9; display: grid; place-items: center; color: #9a9a92; }
+.here-sheet-zone { margin: 2px 0 0; display: flex; align-items: center; gap: 8px; font-family: var(--hand); font-size: 1.4rem; color: var(--marker); }
+.here-stay { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+.here-stay div { padding: 10px 12px; border-radius: 12px; background: #f3f3ef; }
+.here-stay div.is-today { background: #e2effa; }
+.here-stay dt { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.here-stay dd { margin: 4px 0 0; font-size: 1rem; font-weight: 600; }
+.here-sheet-tabs { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 6px; font-size: 0.95rem; }
+.here-sheet-tabs li { display: flex; align-items: center; gap: 8px; }
+.here-sheet-tabs .flag { width: 10px; height: 20px; flex: none; background-image: none; }
+.here-sheet-care { margin: 0 0 12px; padding: 10px 12px; border-left: 4px solid #e0a54a; border-radius: 6px; background: #fdf6ea; font-size: 0.95rem; }
+.here-sheet-care strong { display: block; font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; color: #8a5a12; margin-bottom: 2px; }
+.here-sheet-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 0 0 14px; }
+.here-sheet-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: #eeeee9; }
+.here-sheet-profile { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; }
