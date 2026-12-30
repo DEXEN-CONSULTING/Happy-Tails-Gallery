@@ -1,0 +1,68 @@
+import hashlib, json, os, pathlib, shutil, subprocess, sys, time
+W = pathlib.Path("/tmp/ht"); W.mkdir(exist_ok=True); SHOTS = W / "shots"; SHOTS.mkdir(exist_ok=True)
+STATE = W / "state.json"; HOME = pathlib.Path.home(); D = HOME / "Pictures/Lisa photos"; D2 = HOME / "Pictures/Second place"
+SUPPORT = HOME / "Library/Application Support/Happy Tails"
+key = lambda i: hashlib.sha256(i.encode()).hexdigest()[:12]
+P = lambda i, item, date="2026-12-28 09.00.00", **k: dict(id=i, item=item, date=date, **k)
+bad = []
+def ok(name, value):
+    print(("PASS " if value else "FAIL ") + name, flush=True)
+    if not value: bad.append(name)
+def state(**s): STATE.write_text(json.dumps(s))
+def sh(*a): return subprocess.run(a, capture_output=True, text=True)
+def pref(k, v): sh("defaults", "write", "ca.happytails.mac", k, v) if v else sh("defaults", "delete", "ca.happytails.mac", k)
+def shot(n): sh("screencapture", "-x", str(SHOTS / f"{n}.png"))
+def reports(): return LOG.read_text().count("POST /sync/report")
+def quit(): sh("pkill", "-x", "HappyTails"); time.sleep(2)
+def start(wait_report=True, seconds=40):
+    n = reports(); sh("open", "/Applications/HappyTails.app"); end = time.time() + seconds
+    while time.time() < end and wait_report and reports() == n: time.sleep(0.5)
+    if not wait_report: time.sleep(8)
+    time.sleep(1.5)
+def files(d=D): return sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file() and f.name != ".DS_Store")
+def have(i, d=D): return [f for f in files(d) if key(i) in f]
+LOG = W / "server.log"
+subprocess.Popen([sys.executable, "-I", str(pathlib.Path(__file__).with_name("server.py")), str(STATE)], stdout=open(LOG, "w"), stderr=subprocess.STDOUT); time.sleep(1)
+D.mkdir(parents=True); (D / "vacation.jpg").write_bytes(b"lisa"); (D / "2026-12-28 09.00.00 trip.jpg").write_bytes(b"lisa2")
+(D / f"2026-12-28 09.00.00 {key('clash')}.jpg").write_bytes(b"lisa3")
+for k, v in dict(server="http://127.0.0.1:8099", token="t", photosFolder=str(D), mode="keep").items(): pref(k, v)
+five = [P("one", "upload/1"), P("two", "photo/2"), P("two", "photo/22"), P("three", "photo/3"), P("clash", "photo/4"), P("short", "photo/6", size=999999)]
+state(mode="keep", photos=five); start(); shot("1-first")
+print(files())
+ok("all photos in one folder, no subfolders", all(len(have(i)) == 1 for i in ("one", "two", "three")) and not [x for x in D.iterdir() if x.is_dir()])
+ok("content is the original", (D / have("one")[0]).read_bytes() == b"one" * 1000)
+ok("photo with two dogs saved once", len(have("two")) == 1)
+ok("own files untouched", (D / "vacation.jpg").read_bytes() == b"lisa" and (D / "2026-12-28 09.00.00 trip.jpg").read_bytes() == b"lisa2" and (D / f"2026-12-28 09.00.00 {key('clash')}.jpg").read_bytes() == b"lisa3")
+ok("incomplete download is not saved and leaves nothing", not have("short"))
+quit()
+(D / "Best").mkdir(); (D / have("three")[0]).rename(D / "Best" / have("three")[0])
+state(mode="keep", photos=[P("one", "photo/77", date="2026-12-20 08.00.00"), P("three", "photo/3"), P("new", "upload/9")]); before = files(); start()
+print(files())
+ok("download only: photo archived on the site stays", len(have("two")) == 1)
+ok("sorted to a dog with another date: no second copy", len(have("one")) == 1)
+ok("photo moved to a subfolder is not downloaded again", len(have("three")) == 1)
+ok("new photo arrives, nothing else changes", sorted(before + have("new")) == files() and len(have("new")) == 1)
+quit(); pref("photosFolder", "/Volumes/Not here/Photos"); start(False)
+ok("missing folder is not created", not pathlib.Path("/Volumes/Not here").exists())
+quit(); D2.mkdir(); pref("photosFolder", str(D2)); before = files(); start()
+ok("another folder gets every photo", all(len(have(i, D2)) == 1 for i in ("one", "three", "new")))
+ok("the earlier folder keeps its photos", files() == before)
+quit(); state(old=True, mode="keep", photos=[]); before = files(D2); start(False)
+ok("old server: nothing changes", files(D2) == before)
+quit(); state(mode="keep", photos=[P("huge", "photo/8", size=10**15), P("one", "photo/77")]); start(False)
+ok("not enough space: nothing downloaded", files(D2) == before)
+quit(); (D2 / f"2026-12-28 09.00.00 {key('byhand')}.jpg").write_bytes(b"x"); (D2 / "own.jpg").write_bytes(b"y"); state(mode="mirror", photos=[P("one", "photo/77")]); start()
+print(files(D2))
+ok("match the app removes only what the app downloaded", not have("three", D2) and not have("new", D2) and have("one", D2) and have("byhand", D2) and (D2 / "own.jpg").exists())
+trash = files(HOME / ".Trash") if os.access(HOME / ".Trash", os.R_OK) else None
+print("trash", trash)
+quit(); pref("photosFolder", ""); state(mode="keep", photos=five[:4]); shutil.rmtree(HOME / "Pictures/Happy Tails", ignore_errors=True)
+start(False); shot("2-choose-folder")
+print(sh("osascript", "-e", 'tell application "System Events" to tell process "HappyTails" to get {name, role} of every window'))
+ok("nothing downloaded before choosing", "/blob/" not in LOG.read_text().split("POST /sync/report")[-1])
+n = reports(); print(sh("osascript", "-e", 'tell application "System Events" to keystroke return')); time.sleep(8); shot("3-chosen")
+print("folder", sh("defaults", "read", "ca.happytails.mac", "photosFolder").stdout, reports() - n)
+ok("choosing the folder starts the download", reports() > n)
+print(sh("osascript", "-e", 'tell application "System Events" to tell process "HappyTails" to click menu bar item 1 of menu bar 2')); time.sleep(2); shot("4-menu")
+print("server log"); print(LOG.read_text()[-3000:])
+print("RESULT", "all passed" if not bad else bad); sys.exit(bool(bad))

@@ -21,11 +21,14 @@ jobs:
         with:
           name: HappyTails
           path: macos/build/HappyTails.zip
-      - name: Publish
-        if: github.ref == 'refs/heads/master'
-        uses: softprops/action-gh-release@v2
+      - name: Test
+        run: |
+          cp -R macos/build/HappyTails.app /Applications/
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads":true}' /Applications/HappyTails.app/Contents/Info.plist
+          codesign --force --deep --sign - /Applications/HappyTails.app
+          python3 macos/test/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          tag_name: mac-${{ github.run_number }}
-          name: Happy Tails for Mac ${{ github.run_number }}
-          files: macos/build/HappyTails.zip
-          make_latest: true
+          name: shots
+          path: /tmp/ht
