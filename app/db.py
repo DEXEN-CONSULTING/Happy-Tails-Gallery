@@ -159,6 +159,8 @@ class Upload(Base):
     liked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     public: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     old_import: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    background: Mapped[bool | None] = mapped_column(Boolean, index=True)
+    background_by: Mapped[str] = mapped_column(String(120), default="", server_default="")
     photo_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fix_detail: Mapped[str] = mapped_column(Text, default="", server_default="")

@@ -64,5 +64,5 @@
   {% if not request.session.guest and show != "away" %}<a class="button primary" href="/dogs/new"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add a dog</a>{% endif %}
 </section>
 {% endfor %}
-<p class="other-link">{% if others %}<a class="link" href="/other-photos">Other photos ({{ others }})</a>{% endif %}{% if others and not request.session.guest %} · {% endif %}{% if not request.session.guest %}<a class="link" href="/cleanup">Clean up photos</a>{% endif %}</p>
+<p class="other-link">{% if others %}<a class="link" href="/other-photos">Other photos ({{ others }})</a>{% endif %}{% if backgrounds %}{% if others %} · {% endif %}<a class="link" href="/backgrounds">Backgrounds ({{ backgrounds }})</a>{% endif %}{% if others and not request.session.guest %} · {% endif %}{% if not request.session.guest %}<a class="link" href="/cleanup">Clean up photos</a>{% endif %}</p>
 {% endblock %}

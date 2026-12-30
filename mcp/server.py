@@ -60,6 +60,7 @@ Photos have a ref: "p123" is a photo of a dog, "o45" is one of the Other photos 
 Albums are groups of photos the team put together for a purpose (a calendar, a share with an owner); when someone names an album, start from it.
 Work fast first, then in full quality:
 1. list_dogs, list_albums and list_photos / list_other_photos / get_album to find candidates (metadata only, no pixels).
+   For a landscape to put behind a design, use list_other_photos with backgrounds true: trees, snow, sky and places with no dogs or people.
 2. view_photos to look at many photos at once as one small contact sheet, and get_photo to look at one more closely.
 3. For the final design use full_url (the original file) or web_url (a 2048 px JPEG). They are signed links that work for 7 days, so a design tool such as Canva can import them by URL. When format is image/heic, use web_url, since most design tools can't open HEIC. When you can't open those links from where you work, get_photo sends the pixels of the original here: size for a bigger picture, crop for one part of it (an eye, a face) at full detail.
 Owner phone numbers and emails are never returned.
@@ -105,6 +106,7 @@ with engine.begin() as connection:
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS arrival_was DATE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS departure_was DATE"))
     connection.execute(text("ALTER TABLE dogs ADD COLUMN IF NOT EXISTS flag_notes TEXT NOT NULL DEFAULT ''"))
+    connection.execute(text("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS background BOOLEAN"))
 
 
 def query(sql: str, **params):
@@ -463,12 +465,13 @@ async def list_photos(dog_id: int | None = None, checked_in: bool | None = None,
 
 
 @mcp.tool(annotations=read_only("List other photos"))
-async def list_other_photos(since: str = "", until: str = "", orientation: str = "", limit: int = 40, offset: int = 0) -> dict:
+async def list_other_photos(since: str = "", until: str = "", orientation: str = "", limit: int = 40, offset: int = 0, backgrounds: bool = False) -> dict:
     """List the Other photos (people, the grounds, anything kept without a dog), newest first, with preview and full quality links.
 
-    since and until are dates (YYYY-MM-DD). orientation is landscape, portrait or square. Use limit (up to 100) and offset to page."""
+    since and until are dates (YYYY-MM-DD). orientation is landscape, portrait or square. Use limit (up to 100) and offset to page.
+    backgrounds true lists only the Backgrounds: landscapes, trees, snow and sky with no dogs or people, to put behind a design or a post."""
     clauses, params = photo_filters("", since, until, orientation)
-    where = " AND ".join(["status = 'kept'", *clauses])
+    where = " AND ".join(["background AND archived_at IS NULL" if backgrounds else "status = 'kept'", *clauses])
     size = max(1, min(limit, PAGE_MAX))
     rows, total = await anyio.to_thread.run_sync(lambda: (
         query(f"{OTHER_PHOTOS} WHERE {where} ORDER BY taken DESC, id DESC LIMIT :limit OFFSET :offset", **params, limit=size, offset=max(0, offset)),

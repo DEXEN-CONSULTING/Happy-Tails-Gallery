@@ -118,6 +118,9 @@ with engine.begin() as connection:
     connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_archived_at ON uploads (archived_at)"))
     for column in ("old_import BOOLEAN NOT NULL DEFAULT false", "photo_date TIMESTAMP WITH TIME ZONE", "date_source VARCHAR(20) NOT NULL DEFAULT ''"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
+    for column in ("background BOOLEAN", "background_by VARCHAR(120) NOT NULL DEFAULT ''", "background_score REAL"):
+        connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
+    connection.execute(text("CREATE INDEX IF NOT EXISTS ix_uploads_background ON uploads (background)"))
     for column in ("fix_checked_at TIMESTAMP WITH TIME ZONE", "fixed_at TIMESTAMP WITH TIME ZONE", "fix_detail TEXT NOT NULL DEFAULT ''", "plain_web_key VARCHAR(300) NOT NULL DEFAULT ''", "plain_thumb_key VARCHAR(300) NOT NULL DEFAULT ''"):
         connection.execute(text(f"ALTER TABLE uploads ADD COLUMN IF NOT EXISTS {column}"))
     for column in ("quality_hidden_at TIMESTAMP WITH TIME ZONE", "quality_reason VARCHAR(20) NOT NULL DEFAULT ''", "quality_checked_at TIMESTAMP WITH TIME ZONE", "dog_focus REAL", "dog_share REAL", "dog_area REAL"):
@@ -1189,7 +1192,7 @@ def index(request: Request, group: str = "", show: str = "", error: str = "", db
     away = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(False)))
     others = db.scalar(select(func.count(Upload.id)).where(Upload.status == "kept", Upload.archived_at.is_(None)))
     here = db.scalar(select(func.count(Dog.id)).where(Dog.present.is_(True)))
-    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "away": away, "others": others, "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
+    return templates.TemplateResponse(request, "index.html", {"sections": sections, "total": len(dogs), "here": here, "away": away, "others": others, "backgrounds": db.scalar(select(func.count(Upload.id)).where(Upload.background.is_(True), Upload.archived_at.is_(None))), "group": group, "show": show, "groups": GALLERY_GROUPS, "shows": GALLERY_SHOWS, "error": error})
 
 
 def archive_upload(upload: Upload, reason: str, db: Session):
@@ -1233,9 +1236,11 @@ def undo_fix(upload_id: int, db: Session = Depends(get_db)):
 
 
 @app.post("/archive/{upload_id}/restore", dependencies=[Depends(require_staff)])
-def restore_upload(request: Request, upload_id: int, next: str = Form("/archive"), db: Session = Depends(get_db)):
+def restore_upload(request: Request, upload_id: int, next: str = Form("/archive"), background: str = Form(""), db: Session = Depends(get_db)):
     upload = db.get(Upload, upload_id)
     if upload and upload.archived_at:
+        if background == "1":
+            set_background(request, upload, True)
         upload.archived_at, upload.archive_reason = None, "restored"
         db.add(UploadEvent(upload_id=upload.id, filename=upload.filename, event="restored", detail="restored from the archive", person=request.session.get("person", "")))
         db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=None))
@@ -1264,6 +1269,18 @@ def archive_by_hand(photo_id: int, db: Session = Depends(get_db)):
 def other_photos(request: Request, db: Session = Depends(get_db)):
     uploads = db.scalars(select(Upload).where(Upload.status == "kept", Upload.archived_at.is_(None)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
     return templates.TemplateResponse(request, "other_photos.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "everyone": dog_choices(db)})
+
+
+def set_background(request: Request, upload: Upload, on: bool):
+    upload.background, upload.background_by = on, request.session.get("person", "") or "Admin"
+    if on and upload.status == "no_dog":
+        upload.status = "kept"
+
+
+@app.get("/backgrounds", dependencies=[Depends(require_viewer)])
+def backgrounds_page(request: Request, db: Session = Depends(get_db)):
+    uploads = db.scalars(select(Upload).where(Upload.background.is_(True), Upload.archived_at.is_(None)).order_by(func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc())).all()
+    return templates.TemplateResponse(request, "backgrounds.html", {"dog": SimpleNamespace(name="Happy Tails", photos=uploads), "public": True, "backgrounds": True, "everyone": dog_choices(db)})
 
 
 @app.get("/likes", dependencies=[Depends(require_staff)])
@@ -1971,6 +1988,7 @@ UPLOAD_OUTCOMES = {
     "group": ("Group photo", ""),
     "no_dog": ("No dog found", ""),
     "other_photos": ("Moved to Other photos", ""),
+    "background": ("In Backgrounds", "positive"),
     "look_alike": ("Archived as a look-alike", "attention"),
     "blurry": ("Archived as out of focus", "attention"),
     "archived": ("Archived", "attention"),
@@ -2293,15 +2311,17 @@ templates.env.globals["like_map"] = like_map
 @app.post("/flags", dependencies=[Depends(require_staff)])
 def set_flag(request: Request, ref: str = Form(...), name: str = Form(...), value: str = Form(""), db: Session = Depends(get_db)):
     kind, _, number = ref.partition(":")
-    image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() and name in ("liked", "public") else None
-    if not image:
+    image = db.get(Photo if kind == "photo" else Upload, int(number)) if kind in ("photo", "upload") and number.isdigit() and name in ("liked", "public", "background") else None
+    if not image or name == "background" and kind == "photo":
         raise HTTPException(status_code=404)
     upload_id = image.upload_id if kind == "photo" else image.id
     if name == "liked":
         likes = set_like(request, db, upload_id, image.id, value == "1")
         db.commit()
         return JSONResponse({"ok": True, "liked": value == "1", "likes": likes})
-    if upload_id:
+    if name == "background":
+        set_background(request, image, value == "1")
+    elif upload_id:
         db.execute(update(Upload).where(Upload.id == upload_id).values({name: value == "1"}))
         db.execute(update(Photo).where(Photo.upload_id == upload_id).values({name: value == "1"}))
     else:
@@ -2608,7 +2628,7 @@ async def send_email(request: Request):
 
 @app.get("/api/best-photos", dependencies=[Depends(require_photos)])
 def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db: Session = Depends(get_db)):
-    query = select(Upload).where(Upload.archived_at.is_(None), Upload.appeal.is_not(None), Upload.appeal >= 0)
+    query = select(Upload).where(Upload.archived_at.is_(None), Upload.appeal.is_not(None), Upload.appeal >= 0, Upload.background.is_not(True))
     if dog_id is not None:
         query = query.where(Upload.id.in_(select(Photo.upload_id).where(Photo.dog_id == dog_id, Photo.archived_at.is_(None), Photo.quality_hidden_at.is_(None))))
     if parse_date(since):
@@ -2616,6 +2636,16 @@ def best_photos(dog_id: int | None = None, limit: int = 24, since: str = "", db:
     uploads = db.scalars(query.order_by(Upload.appeal.desc(), Upload.id.desc()).limit(min(max(limit, 1), 100))).all()
     dogs, names, boxes = photo_dogs(db, [upload.id for upload in uploads])
     return {"photos": [{"upload_id": upload.id, "dogs": dogs.get(upload.id, []), "dog_names": names.get(upload.id, []), "boxes": boxes.get(upload.id, []), **web_size(upload), "auto_fixed": bool(upload.fixed_at), "appeal": round(upload.appeal, 3), "scores": json.loads(upload.clip_scores or "{}"), "taken": upload.when.isoformat(), "liked": upload.liked, "preferred": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
+
+
+@app.get("/api/backgrounds", dependencies=[Depends(require_photos)])
+def background_photos(limit: int = 100, offset: int = 0, orientation: str = "", db: Session = Depends(get_db)):
+    query = select(Upload).where(Upload.background.is_(True), Upload.archived_at.is_(None))
+    if orientation in ("landscape", "portrait"):
+        query = query.where(Upload.width > Upload.height if orientation == "landscape" else Upload.height > Upload.width)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    uploads = db.scalars(query.order_by(Upload.liked.desc(), func.coalesce(Upload.taken_at, Upload.created_at).desc(), Upload.id.desc()).offset(max(offset, 0)).limit(min(max(limit, 1), 500))).all()
+    return {"total": total, "photos": [{"upload_id": upload.id, **web_size(upload), "taken": upload.when.isoformat(), "liked": upload.liked, "is_public": upload.public, "web_url": storage.url(upload.web_key), "full_url": storage.url(upload.original_key)} for upload in uploads]}
 
 
 @app.get("/api/liked-photos", dependencies=[Depends(require_photos)])
@@ -3131,6 +3161,8 @@ def remember_step(upload_id: int | None, db: Session):
         "archive_reason": db.get(Upload, upload_id).archive_reason,
         "liked": db.get(Upload, upload_id).liked,
         "public": db.get(Upload, upload_id).public,
+        "background": db.get(Upload, upload_id).background,
+        "background_by": db.get(Upload, upload_id).background_by,
         "faces": {face.id: {name: (list(value) if isinstance(value, list) else value) for name in UNDO_FIELDS for value in [getattr(face, name)]} for face in db.scalars(select(Face).where(Face.upload_id == upload_id))},
         "dogs": set(db.scalars(select(Photo.dog_id).where(Photo.upload_id == upload_id))),
         "token": token,
@@ -3173,7 +3205,7 @@ def claude_photo(ref: str, db: Session = Depends(get_db)):
 @app.post("/photos/bulk", dependencies=[Depends(require_staff)])
 def bulk_photos(request: Request, refs: list[str] = Form([]), action: str = Form(...), target: str = Form(""), album_id: str = Form(""), new_name: str = Form(""), db: Session = Depends(get_db)):
     dog = db.get(Dog, int(target)) if target.isdigit() else None
-    if action in ("move", "tag") and not dog or action not in ("move", "tag", "like", "unlike", "public", "private", "delete", "album"):
+    if action in ("move", "tag") and not dog or action not in ("move", "tag", "like", "unlike", "public", "private", "delete", "album", "background", "not_background"):
         raise HTTPException(status_code=400)
     album = None
     if action == "album":
@@ -3213,13 +3245,15 @@ def bulk_photos(request: Request, refs: list[str] = Form([]), action: str = Form
         elif action in ("public", "private"):
             upload.public = action == "public"
             db.execute(update(Photo).where(Photo.upload_id == upload.id).values(public=upload.public))
+        elif action in ("background", "not_background"):
+            set_background(request, upload, action == "background")
         elif action == "delete":
             archive_upload(upload, "bad", db)
         elif action == "album":
             add_to_album(album, upload.id, None, request.session.get("person", ""))
         db.flush()
         done += 1
-    log_change(request, db, "bulk", tokens, f"{ {'move': 'Moved', 'tag': 'Tagged', 'like': 'Liked', 'unlike': 'Unliked', 'public': 'Made public', 'private': 'Made private', 'delete': 'Deleted'}.get(action, 'Changed') } selected photos" + (f" to {dog.name}" if dog else ""))
+    log_change(request, db, "bulk", tokens, f"{ {'move': 'Moved', 'tag': 'Tagged', 'like': 'Liked', 'unlike': 'Unliked', 'public': 'Made public', 'private': 'Made private', 'delete': 'Deleted', 'background': 'Added to Backgrounds the', 'not_background': 'Took out of Backgrounds the'}.get(action, 'Changed') } selected photos" + (f" to {dog.name}" if dog else ""))
     db.commit()
     MIXED_CACHE.update(key=None)
     if action in ("move", "tag"):
@@ -3260,6 +3294,8 @@ def restore_step(step: dict, db: Session):
             link_photo(upload, dog_id, db)
     archived_at = datetime.fromisoformat(step["archived_at"]) if isinstance(step["archived_at"], str) else step["archived_at"]
     upload.status, upload.archived_at, upload.archive_reason, upload.liked, upload.public = step["status"], archived_at, step["archive_reason"], step["liked"], step["public"]
+    if "background" in step:
+        upload.background, upload.background_by = step["background"], step["background_by"]
     db.execute(update(Photo).where(Photo.upload_id == upload.id).values(archived_at=archived_at, liked=step["liked"], public=step["public"]))
 
 

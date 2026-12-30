@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Backgrounds · Happy Tails{% endblock %}
+{% block content %}
+<a class="back" href="/dogs"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>All dogs</a>
+<h1>Backgrounds</h1>
+<p class="muted">{{ dog.photos|length }} photo{{ "" if dog.photos|length == 1 else "s" }} of trees, snow, sky and places, with no dogs or people, to use behind a post. New ones come in by themselves.{% if request.session.admin or request.session.staff %} If one doesn't belong, open it and take it out in its menu. To add one, use the same menu in <a href="/other-photos">Other photos</a> or <a href="/photos">All photos</a>, or look in the <a href="/archive?reason=no_dog">archive</a>.{% endif %}</p>
+<section class="card" data-backgrounds>
+  {% if dog.photos %}{% include "_gallery.html" %}{% else %}<p class="muted">No backgrounds yet.</p>{% endif %}
+</section>
+{% endblock %}

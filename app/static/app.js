@@ -190,7 +190,7 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     else requestAnimationFrame(() => frames[current]?.scrollIntoView({ block: "nearest", inline: "center" }));
     download.href = photo.download;
     if (age) age.textContent = photo.age || "";
-    flags.forEach((button) => mark(button, photo[button.dataset.flag]));
+    flags.forEach((button) => { mark(button, photo[button.dataset.flag]); if (button.dataset.flag === "background") button.hidden = photo.ref?.startsWith("photo:"); });
     if (likesLine) { likesLine.textContent = photo.likes ? `Liked by ${photo.likes}` : ""; likesLine.hidden = !photo.likes; }
     if (referenceToggle) mark(referenceToggle, photo.reference);
     if (cover) cover.action = `/photos/${photo.id}/cover`;
@@ -246,6 +246,10 @@ document.querySelectorAll("dialog.viewer").forEach((viewer) => {
     if (!response || !response.ok) { setFlag(source, button, name, before.value, name === "liked" ? before.likes : undefined); return; }
     const result = await response.json().catch(() => ({}));
     if (result.likes) { source.dataset.likes = result.likes.join(", "); showLikes(source); }
+    if (name === "background") {
+      if (source.closest("[data-backgrounds]")) source.closest("li").hidden = !value;
+      if (note && source === photos[current]) { note.hidden = false; note.textContent = value ? "Added to Backgrounds." : "Taken out of Backgrounds. The photo stays in the gallery."; }
+    }
   }));
   viewer.querySelector("[data-claude-share]")?.addEventListener("click", () => {
     const source = photos[current];
@@ -941,10 +945,11 @@ document.querySelectorAll("[data-select-bar]").forEach((bar) => {
     const result = await response.json();
     undoToken = result.undo;
     toast.querySelector("[data-select-undo]").hidden = !undoToken;
-    const words = { move: "Moved", tag: "Tagged", like: "Liked", unlike: "Removed the Like from", public: "Made public", private: "Made private", delete: "Deleted", album: "Added to the album" }[action];
+    const words = { move: "Moved", tag: "Tagged", like: "Liked", unlike: "Removed the Like from", public: "Made public", private: "Made private", delete: "Deleted", album: "Added to the album", background: "Added to Backgrounds:", not_background: "Taken out of Backgrounds:" }[action];
     message.textContent = `${words} ${result.done} photo${result.done === 1 ? "" : "s"}${result.skipped ? `, ${result.skipped} skipped because they have a Like or are public` : ""}.`;
     chosen.forEach((photo) => {
-      if (action === "move" || action === "delete") photo.closest("li").hidden = true;
+      if (["background", "not_background"].includes(action)) photo.dataset.background = action === "background" ? "1" : "";
+      if (["move", "delete", "not_background"].includes(action)) photo.closest("li").hidden = true;
       if (["like", "unlike", "public", "private"].includes(action)) {
         const name = action.includes("like") ? "liked" : "public";
         const value = action === "like" || action === "public" ? "1" : "";

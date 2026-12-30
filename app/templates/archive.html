@@ -20,7 +20,7 @@
         <span class="archive-kept"><img src="{{ small_url(kept[upload.keep_id].thumb_key) }}" alt="" loading="lazy">Kept this sharper one</span>
         {% endif %}
         <small class="muted">{{ upload.when|age }}</small>
-        <form method="post" action="/archive/{{ upload.id }}/restore"><input type="hidden" name="next" value="{{ request.url.path }}{% if reason %}?reason={{ reason }}{% endif %}"><button class="button" type="submit">Restore</button></form>
+        <form method="post" action="/archive/{{ upload.id }}/restore"><input type="hidden" name="next" value="{{ request.url.path }}{% if reason %}?reason={{ reason }}{% endif %}"><button class="button" type="submit">Restore</button>{% if upload.archive_reason == "no_dog" %} <button class="button" type="submit" name="background" value="1">Add to Backgrounds</button>{% endif %}</form>
       </div>
     </li>
     {% endfor %}
